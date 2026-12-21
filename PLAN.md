@@ -2,6 +2,8 @@
 
 A 100% client-side, privacy-first browser PDF tool in the `InYourOwnBrowser` family (alongside GitDoco and TimeDoco). Everything runs locally in the user's browser—no uploads, no accounts, no cloud dependencies.
 
+> **Coding agents:** read [Checkpoints for Coding Agents](#checkpoints-for-coding-agents) before starting each phase. It lists the checks to run, when, and what to do with the result.
+
 ## Guiding Principles
 
 - **UX & simplicity first:** High-value features without option bloat, modal wizards, or cluttered permanent toolbars.
@@ -1194,14 +1196,31 @@ Guardrail for contributors — do **not** integrate or bundle these weights with
 
 ---
 
+## Checkpoints for Coding Agents
+
+Stop and act on each of these at the stage named. Each has a fallback already in this plan, so none of them blocks the build. Record the result in this file (under the matching *Open Questions* item) so later agents don't repeat the check.
+
+1. **Day one of Phase 1: does LiteParse measure from the CropBox or the MediaBox?**
+   - Parse the geometry fixtures (existing `CropBox`, non-zero `MediaBox` origin, `/Rotate` 90/180/270) and compare LiteParse's `textItems` / `contentBounds` / image boxes with pdf.js text positions for the same words.
+   - If it measures from the MediaBox, or applies `/Rotate` differently, **change only `liteParseToSrc()` in `src/pdf/coords.ts`**: offset by the CropBox inside the MediaBox, and/or adjust the rotation it undoes. No caller changes, because everything else uses source space.
+   - Add the comparison as a permanent parity test.
+2. **Before Phase 3: can LiteParse's TeX output be read at all?**
+   - Parse the TeX math fixtures and look for recovered LaTeX in the `markdown` output (v2.26.0 has no dedicated math field or block kind).
+   - If it is there and reliable, build 6c tier 1 on it. If not, **drop tier 1**: every equation goes to the downloaded `pix2text-mfr-int8` model (6c tier 2), which the plan already covers. Do not build a custom TeX font decoder.
+3. **During the build: `ppu-paddle-ocr` exports, and merged forms.**
+   - **OCR package exports:** 6b and 6c need `ppu-paddle-ocr`'s table service and `FormulaService`, which v6.12.0 does not publicly export. Write a short upstream request (what to export and why) and **hand it to the project owner to file**: agents do not open issues or PRs on other projects. Until it ships, vendor those MIT files into `src/vendor/ppu-paddle-ocr/` with their license notice, pin the version, and note the upstream version they came from.
+   - **Merged forms:** when building the Organizer export, test rebuilding `/AcroForm` on the form fixtures: two merged forms with clashing field names, radio groups, checkboxes, and calculated fields. Confirm the fields still fill and save in a real PDF reader. If a case can't be rebuilt reliably, flatten that group's fields and show the inline notice described in *Cross-Feature Consistency Rules*.
+
+---
+
 ## Suggested Phased Roadmap
 
 To keep shipping momentum high and the UX crisp at every milestone:
 
 - **Phase 1 — Core Workspace (Zero ML Downloads):**
-  - **Foundations first (before any feature):** the test fixture corpus and CI budgets; `coords.ts` with its round-trip and pdf.js parity tests; a one-day **LiteParse geometry spike** (does it measure from the CropBox or the MediaBox, and does it apply `/Rotate` as assumed?) wired into `liteParseToSrc()`.
+  - **Foundations first (before any feature):** the test fixture corpus and CI budgets; `coords.ts` with its round-trip and pdf.js parity tests; a one-day **LiteParse geometry spike** (does it measure from the CropBox or the MediaBox, and does it apply `/Rotate` as assumed?) wired into `liteParseToSrc()` (see *Checkpoints for Coding Agents* #1).
   - App shell (React 19 + TS + Vite + Tailwind), `InYourOwnBrowser` design tokens (`IBM Plex`, light/dark, keyboard shortcuts, PWA base), 3-engine setup (`pdfjs-dist`, `@cantoo/pdf-lib`, and `@llamaindex/liteparse-wasm` loaded on first need), state store.
-  - **1. Cross-Document Page Organizer** (merge, reorder, rotate, split, delete, Undo/Redo, images-as-pages with EXIF/WebP/HEIC handling, outline/link rebuild, AcroForm rebuild, signature notice, ZIP/PDF export). Usable on its own with pdf.js + pdf-lib only.
+  - **1. Cross-Document Page Organizer** (merge, reorder, rotate, split, delete, Undo/Redo, images-as-pages with EXIF/WebP/HEIC handling, outline/link rebuild, AcroForm rebuild tested per Checkpoint #3, signature notice, ZIP/PDF export). Usable on its own with pdf.js + pdf-lib only.
   - **2. Cross-Document Search** (`emitWordBoxes: true`, `Intl.Segmenter` tokenizer, hybrid exact + fuzzy, live `DocGroup` projection, "Select matching pages", `isComplex()` scan notice).
   - **5. Smart Crop** (draggable handles, numeric insets stored in source space, Auto-trim, live amber/red warnings via `detectRunningBands()`, multi-page ghost bounds).
   - **6d. Easy Copy Image** (per-page LiteParse raw bytes + `pdfjs-dist` transparent/white crops) & **6a (native-text portion)** inside Magic Copy popover.
@@ -1211,7 +1230,7 @@ To keep shipping momentum high and the UX crisp at every milestone:
   - **7. Easy Redact** (canvas-capped burn-in rasterization, PNG/JPEG by page type, kept-words text layer, `@cantoo/pdf-lib` clean rebuild & metadata scrub, repeat-match pill, three-state LiteParse leak proof).
   - **9. Clean Scan** (pure Canvas deskew & whiten, 3 presets, `fullPageImage` surfacing, native-resolution output, existing text layer kept, before/after split slider, `ocrStale` invalidation).
   - **4. Self-Hostable Flipbook Builder** (`page-flip` HTML mode behind an adapter, custom zoom, ZIP + single-HTML export with 25 MB warning, internal/external links, searchable text layer, edited/redacted PDF toggle, `<iframe>` snippet, optional hosting URL for `og:image`).
-- **Phase 3 — Lazy Local ML & Heavy Extraction:**
+- **Phase 3 — Lazy Local ML & Heavy Extraction:** *(first run Checkpoint #2, and vendor the OCR package files per Checkpoint #3; see Checkpoints for Coding Agents)*
   - **Shared `onnxruntime-web` worker & model cache manager** (SHA-256 verification, COOP/COEP auto-threading, pinned model mirror, vendored `ppu-paddle-ocr` formula/table services).
   - **6a (OCR) & 8. Make Scanned PDFs Searchable** (`ppu-paddle-ocr/web` + `PP-OCRv6_tiny` ~6.15 MB, optional `PP-OCRv5` packs, reusing the Phase 2 invisible text layer).
   - **6b. Robust Table Copy** (instant LiteParse blocks + visual fix-up editor + optional `SLANet_plus` ~8 MB upgrade).
