@@ -146,9 +146,10 @@ export class CrossDocSearchIndex {
     for (const g of groups) {
       for (const p of g.pages) {
         const src = sources[p.sourceId];
-        if (!src || src.kind !== "pdf") continue;
-        const sig = src.signals?.[p.sourcePageIndex];
-        if (sig?.needsOcr && (!p.ocrOverlay?.length || p.ocrStale)) {
+        if (!src) continue;
+        const isScan =
+          src.kind === "image" || Boolean(src.signals?.[p.sourcePageIndex]?.needsOcr);
+        if (isScan && (!p.ocrOverlay?.length || p.ocrStale)) {
           unsearchedScanCount++;
         }
       }

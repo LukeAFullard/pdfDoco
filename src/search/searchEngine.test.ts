@@ -190,4 +190,60 @@ describe("CrossDocSearchIndex", () => {
     expect(fuzzy.orderedHits[0].matchType).toBe("fuzzy");
     expect(fuzzy.orderedHits[0].highlightRects).toContainEqual(wordRect);
   });
+
+  it("counts image sources as unsearched scans and indexes their OCR overlay", () => {
+    const imgSrc: SourceFile = {
+      id: "img1",
+      name: "scan-page.png",
+      kind: "image",
+      imageMime: "image/png",
+      bytes: new Uint8Array(),
+      pageCount: 1,
+      pages: [{ box: { x: 0, y: 0, width: 600, height: 800 }, intrinsicRotation: 0 }],
+      liteParsePages: new Map(),
+      outline: [],
+      hasForm: false,
+      signatureCount: 0,
+    };
+    const groupsBefore: DocGroup[] = [
+      {
+        id: "g-img",
+        name: "scan-page",
+        colorToken: "#2A4BD7",
+        pages: [{ id: "p-img", sourceId: "img1", sourcePageIndex: 0, rotation: 0, redactions: [] }],
+      },
+    ];
+
+    const idx = new CrossDocSearchIndex();
+    const before = idx.search("INVOICE", groupsBefore, { img1: imgSrc });
+    expect(before.unsearchedScanCount).toBe(1);
+    expect(before.orderedHits).toHaveLength(0);
+
+    // Also counts when query is empty so SearchBar shows the notice immediately
+    const emptyQuery = idx.search("", groupsBefore, { img1: imgSrc });
+    expect(emptyQuery.unsearchedScanCount).toBe(1);
+
+    const ocrBox = { x: 0.1, y: 0.1, width: 0.6, height: 0.05 };
+    const groupsAfter: DocGroup[] = [
+      {
+        ...groupsBefore[0],
+        pages: [
+          {
+            ...groupsBefore[0].pages[0],
+            ocrOverlay: [{ text: "SCANNED INVOICE 1042", bbox: ocrBox, confidence: 0.95 }],
+            ocrStale: false,
+          },
+        ],
+      },
+    ];
+
+    const exact = idx.search("INVOICE", groupsAfter, { img1: imgSrc });
+    expect(exact.unsearchedScanCount).toBe(0);
+    expect(exact.orderedHits).toHaveLength(1);
+    const rect = exact.orderedHits[0].highlightRects[0];
+    expect(rect.x).toBeCloseTo(0.3, 6);
+    expect(rect.y).toBeCloseTo(0.1, 6);
+    expect(rect.width).toBeCloseTo(0.2, 6);
+    expect(rect.height).toBeCloseTo(0.05, 6);
+  });
 });

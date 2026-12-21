@@ -9,6 +9,7 @@ import type { StudioMode } from "./components/QuickPeekModal";
 import { PasswordModal } from "./components/PasswordModal";
 import { AboutModal } from "./components/AboutModal";
 import { ModelConsentModal } from "./components/ModelConsentModal";
+import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import { ToastContainer } from "./components/ToastContainer";
 
 const CompareView = lazy(() =>
@@ -689,14 +690,16 @@ export default function App() {
           onBrowse={() => fileInputRef.current?.click()}
         />
       ) : workspaceView === "compare" ? (
-        <Suspense fallback={null}>
-          <CompareView
-            groups={state.groups}
-            sources={state.sources}
-            onAddFiles={() => fileInputRef.current?.click()}
-            onDropFiles={(files) => void handleFiles(files)}
-          />
-        </Suspense>
+        <ViewErrorBoundary label="Compare View" onClose={() => setWorkspaceView("organize")}>
+          <Suspense fallback={null}>
+            <CompareView
+              groups={state.groups}
+              sources={state.sources}
+              onAddFiles={() => fileInputRef.current?.click()}
+              onDropFiles={(files) => void handleFiles(files)}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
       ) : (
         <>
           <SearchBar
@@ -793,68 +796,72 @@ export default function App() {
       )}
 
       {peekIndex >= 0 && (
-        <Suspense fallback={null}>
-          <QuickPeekModal
-            pages={flatPages}
-            groups={state.groups}
-            activeIndex={peekIndex}
-            mode={studioMode}
-            sources={state.sources}
-            selectedIds={state.selectedIds}
-            highlightRects={activePeekHighlights}
-            onChangeMode={setStudioMode}
-            onChangeIndex={(idx) => {
-              const next = flatPages[idx];
-              if (next) setPeekPageId(next.page.id);
-            }}
-            onRotate={(pageId, delta) => dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta })}
-            onApplyCrop={(pageIds, visualInsets) =>
-              dispatch({ type: "SET_CROP", pageIds, visualInsets, sources: state.sources })
-            }
-            onAddRedaction={(pageId, rect) => dispatch({ type: "ADD_REDACTION", pageId, rect })}
-            onAddRedactionsBatch={(items) => dispatch({ type: "ADD_REDACTIONS_BATCH", items })}
-            onUpdateRedaction={(pageId, index, rect) =>
-              dispatch({ type: "UPDATE_REDACTION", pageId, index, rect })
-            }
-            onDeleteRedaction={(pageId, index) =>
-              dispatch({ type: "DELETE_REDACTION", pageId, index })
-            }
-            onApplyCleanScan={(pageIds, opts) =>
-              dispatch({
-                type: "SET_CLEAN_SCAN",
-                pageIds,
-                preset: opts.preset,
-                deskew: opts.deskew,
-                angleByPageId: opts.angleByPageId,
-                clear: opts.clear,
-              })
-            }
-            onMakeSearchable={(pageIds) => void startOcrForPages(pageIds)}
-            onDelete={(pageId) => {
-              dispatch({ type: "DELETE_PAGES", pageIds: [pageId] });
-              const remaining = flatPages.filter((p) => p.page.id !== pageId);
-              if (remaining.length === 0) {
-                setPeekPageId(null);
-              } else {
-                const nextIdx = Math.min(peekIndex, remaining.length - 1);
-                setPeekPageId(remaining[nextIdx].page.id);
+        <ViewErrorBoundary label="Page Studio" onClose={() => setPeekPageId(null)}>
+          <Suspense fallback={null}>
+            <QuickPeekModal
+              pages={flatPages}
+              groups={state.groups}
+              activeIndex={peekIndex}
+              mode={studioMode}
+              sources={state.sources}
+              selectedIds={state.selectedIds}
+              highlightRects={activePeekHighlights}
+              onChangeMode={setStudioMode}
+              onChangeIndex={(idx) => {
+                const next = flatPages[idx];
+                if (next) setPeekPageId(next.page.id);
+              }}
+              onRotate={(pageId, delta) => dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta })}
+              onApplyCrop={(pageIds, visualInsets) =>
+                dispatch({ type: "SET_CROP", pageIds, visualInsets, sources: state.sources })
               }
-            }}
-            onToast={pushToast}
-            onClose={() => setPeekPageId(null)}
-          />
-        </Suspense>
+              onAddRedaction={(pageId, rect) => dispatch({ type: "ADD_REDACTION", pageId, rect })}
+              onAddRedactionsBatch={(items) => dispatch({ type: "ADD_REDACTIONS_BATCH", items })}
+              onUpdateRedaction={(pageId, index, rect) =>
+                dispatch({ type: "UPDATE_REDACTION", pageId, index, rect })
+              }
+              onDeleteRedaction={(pageId, index) =>
+                dispatch({ type: "DELETE_REDACTION", pageId, index })
+              }
+              onApplyCleanScan={(pageIds, opts) =>
+                dispatch({
+                  type: "SET_CLEAN_SCAN",
+                  pageIds,
+                  preset: opts.preset,
+                  deskew: opts.deskew,
+                  angleByPageId: opts.angleByPageId,
+                  clear: opts.clear,
+                })
+              }
+              onMakeSearchable={(pageIds) => void startOcrForPages(pageIds)}
+              onDelete={(pageId) => {
+                dispatch({ type: "DELETE_PAGES", pageIds: [pageId] });
+                const remaining = flatPages.filter((p) => p.page.id !== pageId);
+                if (remaining.length === 0) {
+                  setPeekPageId(null);
+                } else {
+                  const nextIdx = Math.min(peekIndex, remaining.length - 1);
+                  setPeekPageId(remaining[nextIdx].page.id);
+                }
+              }}
+              onToast={pushToast}
+              onClose={() => setPeekPageId(null)}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
       )}
 
       {flipbookGroup && (
-        <Suspense fallback={null}>
-          <FlipbookModal
-            group={flipbookGroup}
-            sources={state.sources}
-            onClose={() => setFlipbookGroupId(null)}
-            onToast={pushToast}
-          />
-        </Suspense>
+        <ViewErrorBoundary label="Flipbook Builder" onClose={() => setFlipbookGroupId(null)}>
+          <Suspense fallback={null}>
+            <FlipbookModal
+              group={flipbookGroup}
+              sources={state.sources}
+              onClose={() => setFlipbookGroupId(null)}
+              onToast={pushToast}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
       )}
 
       {pendingPassword && (

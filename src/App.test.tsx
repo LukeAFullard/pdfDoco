@@ -93,3 +93,35 @@ describe("SearchBar component", () => {
     expect(onJump).toHaveBeenCalledWith("p1");
   });
 });
+
+import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
+
+describe("ViewErrorBoundary", () => {
+  it("catches lazy view errors, shows recovery actions, and resets on Retry", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onClose = vi.fn();
+    let shouldThrow = true;
+
+    function FlakyChild() {
+      if (shouldThrow) throw new Error("Failed to fetch dynamically imported module");
+      return <div>Loaded OK</div>;
+    }
+
+    render(
+      <ViewErrorBoundary label="Page Studio" onClose={onClose}>
+        <FlakyChild />
+      </ViewErrorBoundary>
+    );
+
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByText(/Couldn't open Page Studio/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    shouldThrow = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByText("Loaded OK")).toBeTruthy();
+    spy.mockRestore();
+  });
+});
