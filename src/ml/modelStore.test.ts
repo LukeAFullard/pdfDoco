@@ -56,4 +56,15 @@ describe("modelStore", () => {
 
     expect(await isModelPackCached("slanet-plus")).toBe(false);
   });
+
+  it("pins every MODEL_REGISTRY asset to an immutable commit URL and 64-hex SHA-256", async () => {
+    const { MODEL_REGISTRY, PINNED_MODEL_COMMIT } = await import("./modelRegistry");
+    for (const pack of Object.values(MODEL_REGISTRY)) {
+      for (const asset of pack.assets) {
+        expect(asset.url).not.toContain("/resolve/main");
+        expect(asset.url).toContain(`/resolve/${PINNED_MODEL_COMMIT}/`);
+        expect(asset.sha256).toMatch(/^[a-f0-9]{64}$/);
+      }
+    }
+  });
 });

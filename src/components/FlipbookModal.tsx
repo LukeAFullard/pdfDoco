@@ -20,6 +20,9 @@ import type { DocGroup, SourceFile, ToastTone } from "../state/types";
 interface FlipbookModalProps {
   group: DocGroup;
   sources: Record<string, SourceFile>;
+  onEnsureSourcesParsed?: (
+    sourceIds: string[]
+  ) => Promise<{ sources: Record<string, SourceFile>; failed: Array<{ name: string; error: string }> }>;
   onClose: () => void;
   onToast: (msg: string, tone?: ToastTone) => void;
 }
@@ -44,7 +47,13 @@ async function canvasToWebpOrJpeg(
   return { bytes: new Uint8Array(await jpg.arrayBuffer()), mime: "image/jpeg" };
 }
 
-export function FlipbookModal({ group, sources, onClose, onToast }: FlipbookModalProps) {
+export function FlipbookModal({
+  group,
+  sources,
+  onEnsureSourcesParsed,
+  onClose,
+  onToast,
+}: FlipbookModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState(group.name);
   const [bgColor, setBgColor] = useState("#F2F4F7");
@@ -174,9 +183,23 @@ export function FlipbookModal({ group, sources, onClose, onToast }: FlipbookModa
     setProgress("Preparing pages...");
     try {
       const hasRedactions = group.pages.some((p) => p.redactions.length > 0);
+      let latestSources = sources;
+      if (onEnsureSourcesParsed && (includeSearchText || (includeDownloadPdf && hasRedactions))) {
+        const ids = [...new Set(group.pages.map((p) => p.sourceId))];
+        const parsed = await onEnsureSourcesParsed(ids);
+        latestSources = parsed.sources;
+        if (hasRedactions) {
+          for (const f of parsed.failed) {
+            onToast(
+              `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
+              "warning"
+            );
+          }
+        }
+      }
       const bundle = await buildFlipbookBundle({
         group,
-        sources,
+        sources: latestSources,
         title,
         bgColor,
         quality,
@@ -205,7 +228,7 @@ export function FlipbookModal({ group, sources, onClose, onToast }: FlipbookModa
                 const fontBytes = await loadUnicodeFontBytes();
                 const res = await exportGroupWithRedactions(
                   group,
-                  sources,
+                  latestSources,
                   fontBytes,
                   async (pg, src, dpi, background) => {
                     const c = document.createElement("canvas");
@@ -217,9 +240,15 @@ export function FlipbookModal({ group, sources, onClose, onToast }: FlipbookModa
                     return c;
                   }
                 );
+                if (res.check.status === "elsewhere") {
+                  onToast(
+                    "Note: redacted text still appears unredacted on other pages inside the bundled PDF.",
+                    "warning"
+                  );
+                }
                 return res.bytes;
               }
-              const res = await exportGroupsToPdfBytes([group], sources);
+              const res = await exportGroupsToPdfBytes([group], latestSources);
               return res.bytes;
             }
           : undefined,

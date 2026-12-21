@@ -172,7 +172,10 @@ export async function downloadAndCacheModelPack(
     );
     const actualHash = await sha256Hex(buf);
     const expected = expectedHashes?.[asset.key] ?? asset.sha256;
-    if (expected && actualHash !== expected.toLowerCase()) {
+    if (!expected) {
+      throw new Error(`Missing pinned SHA-256 digest for ${pack.id}/${asset.key}`);
+    }
+    if (actualHash !== expected.toLowerCase()) {
       throw new Error(
         `Integrity check failed for ${pack.id}/${asset.key}: expected SHA-256 ${expected}, got ${actualHash}`
       );

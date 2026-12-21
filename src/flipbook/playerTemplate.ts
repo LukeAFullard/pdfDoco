@@ -54,11 +54,30 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+export function isSafeExternalUrl(uri: string): boolean {
+  try {
+    const parsed = new URL(uri.trim());
+    return (
+      parsed.protocol === "http:" ||
+      parsed.protocol === "https:" ||
+      parsed.protocol === "mailto:"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function normalizeHostingBase(url?: string): string | null {
   if (!url) return null;
   const trimmed = url.trim();
-  if (!/^https?:\/\/.+/i.test(trimmed)) return null;
-  return trimmed.replace(/\/+$/, "");
+  if (!isSafeExternalUrl(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return trimmed.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
 }
 
 export function buildFlipbookCss(bgColor: string, isDark: boolean): string {
@@ -346,8 +365,8 @@ export function createFlipbookIndexHtml(config: FlipbookHtmlConfig): string {
           if (l.targetPage !== undefined) {
             return `<a class="pf-link" href="#page=${l.targetPage}" data-goto-page="${l.targetPage}" style="${style}" aria-label="Go to page ${l.targetPage}"></a>`;
           }
-          if (l.href && /^(https?:|mailto:)/i.test(l.href)) {
-            return `<a class="pf-link" href="${escapeHtml(l.href)}" target="_blank" rel="noopener noreferrer" style="${style}" aria-label="Open link"></a>`;
+          if (l.href && isSafeExternalUrl(l.href)) {
+            return `<a class="pf-link" href="${escapeHtml(l.href.trim())}" target="_blank" rel="noopener noreferrer" style="${style}" aria-label="Open link"></a>`;
           }
           return "";
         })

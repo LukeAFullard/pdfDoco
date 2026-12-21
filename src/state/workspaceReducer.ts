@@ -89,6 +89,12 @@ export type WorkspaceAction =
       signals: PageSignals[];
       pages: ParsedLitePage[];
     }
+  | {
+      type: "SET_SOURCE_PARSE_STATUS";
+      sourceId: string;
+      status: "idle" | "parsing" | "done" | "error";
+      error?: string;
+    }
   | { type: "UNDO" }
   | { type: "REDO" };
 
@@ -501,16 +507,41 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 
     case "SET_PAGE_OCR": {
       let changed = false;
-      const nextGroups = state.groups.map((g) => ({
-        ...g,
-        pages: g.pages.map((p) => {
-          if (p.id !== action.pageId) return p;
-          changed = true;
-          return { ...p, ocrOverlay: action.lines, ocrStale: false };
-        }),
-      }));
-      // Progressive OCR updates pages in place so Undo history remains usable for user edits
-      return changed ? { ...state, groups: nextGroups } : state;
+      let currentCleanRev: number | undefined;
+      for (const g of state.groups) {
+        for (const p of g.pages) {
+          if (p.id === action.pageId) {
+            currentCleanRev = p.cleanScan?.revision;
+            break;
+          }
+        }
+      }
+
+      const patchGroups = (groups: DocGroup[], markChanged: boolean): DocGroup[] =>
+        groups.map((g) => ({
+          ...g,
+          pages: g.pages.map((p) => {
+            if (p.id !== action.pageId) return p;
+            if (markChanged) {
+              changed = true;
+              return { ...p, ocrOverlay: action.lines, ocrStale: false };
+            }
+            // Only patch history snapshots that share the exact same Clean Scan revision
+            if (p.cleanScan?.revision !== currentCleanRev) return p;
+            return { ...p, ocrOverlay: action.lines, ocrStale: false };
+          }),
+        }));
+
+      const nextGroups = patchGroups(state.groups, true);
+      if (!changed) return state;
+      return {
+        ...state,
+        groups: nextGroups,
+        history: {
+          past: state.history.past.map((snap) => ({ groups: patchGroups(snap.groups, false) })),
+          future: state.history.future.map((snap) => ({ groups: patchGroups(snap.groups, false) })),
+        },
+      };
     }
 
     case "DELETE_PAGES": {
@@ -561,6 +592,24 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
             ...src,
             signals: action.signals,
             liteParsePages: nextMap,
+            parseStatus: "done",
+            parseError: undefined,
+          },
+        },
+      };
+    }
+
+    case "SET_SOURCE_PARSE_STATUS": {
+      const src = state.sources[action.sourceId];
+      if (!src) return state;
+      return {
+        ...state,
+        sources: {
+          ...state.sources,
+          [action.sourceId]: {
+            ...src,
+            parseStatus: action.status,
+            parseError: action.error,
           },
         },
       };

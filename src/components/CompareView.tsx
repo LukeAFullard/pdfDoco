@@ -186,6 +186,7 @@ export function CompareView({ groups, sources, onAddFiles, onDropFiles }: Compar
   const [zoomB, setZoomB] = useState(1);
   const [fitWidth, setFitWidth] = useState(true);
   const [diffResult, setDiffResult] = useState<WordDiffResult | null>(null);
+  const [diffError, setDiffError] = useState<string | null>(null);
   const [isDiffing, setIsDiffing] = useState(false);
   const [activeHunkIdx, setActiveHunkIdx] = useState(0);
 
@@ -206,18 +207,48 @@ export function CompareView({ groups, sources, onAddFiles, onDropFiles }: Compar
   const groupA = groups.find((g) => g.id === groupAId);
   const groupB = groups.find((g) => g.id === groupBId);
 
+  const parseSummary = useMemo(() => {
+    const usedIds = new Set<string>([
+      ...(groupA?.pages.map((p) => p.sourceId) ?? []),
+      ...(groupB?.pages.map((p) => p.sourceId) ?? []),
+    ]);
+    let hasPending = false;
+    let failedName: string | null = null;
+    for (const id of usedIds) {
+      const s = sources[id];
+      if (!s || s.kind !== "pdf") continue;
+      if (s.parseStatus === "error") failedName = s.name;
+      else if (s.parseStatus !== "done") hasPending = true;
+    }
+    return { hasPending, failedName };
+  }, [groupA, groupB, sources]);
+
   const showScanHint = useMemo(() => {
     return unOcrdScanRatio(groupA, sources) > 0.5 || unOcrdScanRatio(groupB, sources) > 0.5;
+  }, [groupA, groupB, sources]);
+
+  const hasExtractableText = useMemo(() => {
+    if (!groupA || !groupB) return false;
+    const countWords = (g: DocGroup) =>
+      extractDiffInputFromGroup(g, sources).reduce((sum, p) => sum + p.words.length, 0);
+    return countWords(groupA) > 0 || countWords(groupB) > 0;
   }, [groupA, groupB, sources]);
 
   // Run word-level diff in Web Worker when groups or parsed text change
   useEffect(() => {
     if (diffMode !== "text" || !groupA || !groupB) {
       setDiffResult(null);
+      setDiffError(null);
+      return;
+    }
+    if (parseSummary.hasPending || parseSummary.failedName) {
+      setDiffResult(null);
+      setIsDiffing(false);
       return;
     }
     let cancelled = false;
     setIsDiffing(true);
+    setDiffError(null);
     const pagesA = extractDiffInputFromGroup(groupA, sources);
     const pagesB = extractDiffInputFromGroup(groupB, sources);
     runDiffInWorker(pagesA, pagesB)
@@ -226,8 +257,11 @@ export function CompareView({ groups, sources, onAddFiles, onDropFiles }: Compar
         setDiffResult(res);
         setActiveHunkIdx(0);
       })
-      .catch(() => {
-        if (!cancelled) setDiffResult(null);
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setDiffResult(null);
+          setDiffError((err as Error)?.message || "Text comparison failed");
+        }
       })
       .finally(() => {
         if (!cancelled) setIsDiffing(false);
@@ -235,7 +269,7 @@ export function CompareView({ groups, sources, onAddFiles, onDropFiles }: Compar
     return () => {
       cancelled = true;
     };
-  }, [diffMode, groupA, groupB, sources]);
+  }, [diffMode, groupA, groupB, sources, parseSummary.hasPending, parseSummary.failedName]);
 
   // Group highlight rects by page index
   const { removedByPage, addedByPage } = useMemo(() => {
@@ -615,8 +649,22 @@ export function CompareView({ groups, sources, onAddFiles, onDropFiles }: Compar
         {/* Floating change stepper pill (z-40) */}
         {diffMode === "text" && groupA && groupB && (
           <div className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-panel border border-line bg-sheet/95 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur-sm">
-            {isDiffing ? (
+            {parseSummary.hasPending ? (
+              <span className="px-2 text-ink-soft">Extracting text...</span>
+            ) : parseSummary.failedName ? (
+              <span className="px-2 text-over">
+                Text extraction failed for {parseSummary.failedName} — switch to Visual Diff
+              </span>
+            ) : diffError ? (
+              <span className="px-2 text-over">
+                Text comparison failed — switch to Visual Diff
+              </span>
+            ) : isDiffing ? (
               <span className="px-2 text-ink-soft">Comparing text...</span>
+            ) : !hasExtractableText ? (
+              <span className="px-2 text-near">
+                No extractable text to compare — run OCR or switch to Visual Diff
+              </span>
             ) : diffResult && diffResult.hunks.length > 0 ? (
               <>
                 <button
@@ -639,8 +687,10 @@ export function CompareView({ groups, sources, onAddFiles, onDropFiles }: Compar
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </>
-            ) : (
+            ) : diffResult ? (
               <span className="px-2 text-fits">No text differences found</span>
+            ) : (
+              <span className="px-2 text-ink-soft">Waiting for comparison...</span>
             )}
           </div>
         )}

@@ -16,6 +16,9 @@ interface RedactViewProps {
   group: DocGroup;
   sources: Record<string, SourceFile>;
   zoom: number;
+  onEnsureSourcesParsed?: (
+    sourceIds: string[]
+  ) => Promise<{ sources: Record<string, SourceFile>; failed: Array<{ name: string; error: string }> }>;
   onAddRedaction: (pageId: string, rect: SrcRect) => void;
   onAddRedactionsBatch: (items: Array<{ pageId: string; rect: SrcRect }>) => void;
   onUpdateRedaction: (pageId: string, index: number, rect: SrcRect) => void;
@@ -29,6 +32,7 @@ export function RedactView({
   group,
   sources,
   zoom,
+  onEnsureSourcesParsed,
   onAddRedaction,
   onAddRedactionsBatch,
   onUpdateRedaction,
@@ -55,6 +59,9 @@ export function RedactView({
   } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [leakCheck, setLeakCheck] = useState<LeakCheck | null>(null);
+  const [pendingExport, setPendingExport] = useState<{ bytes: Uint8Array; filename: string } | null>(
+    null
+  );
 
   const geom = source.pages[page.sourcePageIndex];
   const effRot = totalRotation(geom.intrinsicRotation, page.rotation);
@@ -114,11 +121,24 @@ export function RedactView({
     if (totalRedactionBoxes === 0) return;
     setIsExporting(true);
     setLeakCheck(null);
+    setPendingExport(null);
     try {
+      let latestSources = sources;
+      if (onEnsureSourcesParsed) {
+        const ids = [...new Set(group.pages.map((p) => p.sourceId))];
+        const parsed = await onEnsureSourcesParsed(ids);
+        latestSources = parsed.sources;
+        for (const f of parsed.failed) {
+          onToast(
+            `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
+            "warning"
+          );
+        }
+      }
       const fontBytes = await loadUnicodeFontBytes();
       const res = await exportGroupWithRedactions(
         group,
-        sources,
+        latestSources,
         fontBytes,
         async (pg, src, dpi, background) => {
           const c = document.createElement("canvas");
@@ -131,13 +151,14 @@ export function RedactView({
         }
       );
       setLeakCheck(res.check);
-      if (res.check.status === "verified" || res.check.status === "unverifiable") {
-        triggerDownload(res.bytes, `${group.name}-redacted.pdf`, "application/pdf");
-        onToast(`Exported ${group.name}-redacted.pdf`, "success");
+      const outName = `${group.name}-redacted.pdf`;
+      if (res.check.status === "elsewhere") {
+        // Hold download until the user chooses "Redact these too" or "Download anyway"
+        setPendingExport({ bytes: res.bytes, filename: outName });
+        onToast("Matching text still appears unredacted on other pages — download paused.", "warning");
       } else {
-        // Still offer download when matches are elsewhere, with loud inline warning
-        triggerDownload(res.bytes, `${group.name}-redacted.pdf`, "application/pdf");
-        onToast("Exported — matching text still appears unredacted on other pages.", "warning");
+        triggerDownload(res.bytes, outName, "application/pdf");
+        onToast(`Exported ${outName}`, "success");
       }
     } catch (err: unknown) {
       onToast((err as Error)?.message || "Redaction export blocked", "error");
@@ -154,6 +175,14 @@ export function RedactView({
       for (const pageNum of m.pages) {
         const targetPage = group.pages[pageNum - 1];
         if (!targetPage) continue;
+        if (targetPage.ocrOverlay && targetPage.ocrOverlay.length > 0 && !targetPage.ocrStale) {
+          for (const line of targetPage.ocrOverlay) {
+            if (line.text.toLowerCase().includes(needle)) {
+              additions.push({ pageId: targetPage.id, rect: line.bbox });
+            }
+          }
+          continue;
+        }
         const targetSrc = sources[targetPage.sourceId];
         const parsed = targetSrc?.liteParsePages.get(targetPage.sourcePageIndex);
         if (!parsed) continue;
@@ -182,6 +211,7 @@ export function RedactView({
     if (additions.length > 0) {
       onAddRedactionsBatch(additions);
       setLeakCheck(null);
+      setPendingExport(null);
       onToast(`Added ${additions.length} redaction boxes on other pages`, "success");
     }
   };
@@ -267,13 +297,28 @@ export function RedactView({
               </span>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={handleRedactElsewhereMatches}
-            className="rounded-control border border-near px-2.5 py-1 font-medium hover:bg-near/15"
-          >
-            Redact these too
-          </button>
+          <div className="flex items-center gap-2">
+            {pendingExport && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerDownload(pendingExport.bytes, pendingExport.filename, "application/pdf");
+                  onToast(`Downloaded ${pendingExport.filename}`, "warning");
+                  setPendingExport(null);
+                }}
+                className="rounded-control border border-near/50 bg-sheet px-2.5 py-1 font-medium text-ink hover:bg-cobalt-subtle"
+              >
+                Download anyway
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleRedactElsewhereMatches}
+              className="rounded-control border border-near bg-near/10 px-2.5 py-1 font-medium hover:bg-near/20"
+            >
+              Redact these too
+            </button>
+          </div>
         </div>
       )}
       {leakCheck?.status === "unverifiable" && (

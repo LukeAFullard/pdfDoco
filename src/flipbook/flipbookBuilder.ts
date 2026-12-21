@@ -6,10 +6,23 @@ import {
   buildFlipbookCss,
   buildFlipbookJs,
   createFlipbookIndexHtml,
+  isSafeExternalUrl,
   type FlipbookLinkOverlay,
   type FlipbookPageAsset,
   type FlipbookTextSpan,
 } from "./playerTemplate";
+import type { SrcRect } from "../state/types";
+
+export { isSafeExternalUrl };
+
+function rectsTouch(a: SrcRect, b: SrcRect, pad = 0.002): boolean {
+  return (
+    a.x < b.x + b.width + pad &&
+    a.x + a.width > b.x - pad &&
+    a.y < b.y + b.height + pad &&
+    a.y + a.height > b.y - pad
+  );
+}
 
 export type FlipbookQuality = "small" | "balanced" | "sharp";
 
@@ -74,8 +87,9 @@ export interface PreparedFlipbookPage {
 }
 
 /**
- * Projects links (remapping internal GoTo destinations to surviving DocGroup pages and
- * dropping links whose targets were deleted) and text spans into visible page space.
+ * Projects links (remapping internal GoTo destinations to surviving DocGroup pages,
+ * dropping unsafe schemes and links under redactions) and unredacted text spans into
+ * visible page space.
  */
 export function prepareFlipbookPages(
   group: DocGroup,
@@ -92,19 +106,25 @@ export function prepareFlipbookPages(
     const effRot = totalRotation(geom.intrinsicRotation, pageRef.rotation);
     const vis = visiblePageSize(geom.box, pageRef.crop, effRot);
     const aspectRatio = vis.width / Math.max(1, vis.height);
+    const viewRedactions = pageRef.redactions.map((b) =>
+      srcToView(b, geom.box, pageRef.crop, effRot)
+    );
+    const isRedacted = (vr: SrcRect) => viewRedactions.some((rb) => rectsTouch(vr, rb));
 
     const rawLinks = src.links?.[pageRef.sourcePageIndex] ?? [];
     const links: FlipbookLinkOverlay[] = [];
     for (const l of rawLinks) {
       const vr = srcToView(l.rect, geom.box, pageRef.crop, effRot);
       if (vr.x + vr.width <= 0 || vr.x >= 1 || vr.y + vr.height <= 0 || vr.y >= 1) continue;
+      if (isRedacted(vr)) continue;
       if (l.uri) {
+        if (!isSafeExternalUrl(l.uri)) continue;
         links.push({
           xPct: vr.x * 100,
           yPct: vr.y * 100,
           wPct: vr.width * 100,
           hPct: vr.height * 100,
-          href: l.uri,
+          href: l.uri.trim(),
         });
       } else if (l.destPageIndex !== undefined) {
         const mapped = pageMap.get(`${src.id}:${l.destPageIndex}`);
@@ -122,9 +142,11 @@ export function prepareFlipbookPages(
 
     const angle = pageRef.cleanScan?.deskew ? (pageRef.cleanScan.angleDeg ?? 0) : 0;
     const textSpans: FlipbookTextSpan[] = [];
-    if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0) {
+    if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0 && !pageRef.ocrStale) {
       for (const line of pageRef.ocrOverlay) {
         const vr = srcToView(line.bbox, geom.box, pageRef.crop, effRot);
+        if (vr.x + vr.width <= 0 || vr.x >= 1 || vr.y + vr.height <= 0 || vr.y >= 1) continue;
+        if (isRedacted(vr)) continue;
         textSpans.push({
           text: line.text,
           xPct: vr.x * 100,
@@ -133,13 +155,14 @@ export function prepareFlipbookPages(
           hPct: vr.height * 100,
         });
       }
-    } else {
+    } else if (!pageRef.ocrStale) {
       const parsed = src.liteParsePages.get(pageRef.sourcePageIndex);
       if (parsed) {
         for (const w of parsed.words) {
           const baseRect = angle ? rotateRectAroundCenter(w.rect, angle) : w.rect;
           const vr = srcToView(baseRect, geom.box, pageRef.crop, effRot);
           if (vr.x + vr.width <= 0 || vr.x >= 1 || vr.y + vr.height <= 0 || vr.y >= 1) continue;
+          if (isRedacted(vr)) continue;
           textSpans.push({
             text: w.text,
             xPct: vr.x * 100,

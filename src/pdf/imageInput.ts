@@ -120,11 +120,21 @@ export async function ingestImageFile(file: File): Promise<ImageIngestResult> {
       bitmap.close();
       const outBytes = await canvasToBytes(canvas, "image/jpeg");
       const size = computePageSizePt(canvas.width, canvas.height);
+      const nativeW = canvas.width;
+      const nativeH = canvas.height;
       canvas.width = 0;
       canvas.height = 0;
       return {
         status: "ok",
-        source: makeImageSource(file.name, outBytes, "image/jpeg", size.width, size.height),
+        source: makeImageSource(
+          file.name,
+          outBytes,
+          "image/jpeg",
+          size.width,
+          size.height,
+          nativeW,
+          nativeH
+        ),
       };
     } catch {
       return {
@@ -160,7 +170,15 @@ export async function ingestImageFile(file: File): Promise<ImageIngestResult> {
     const size = computePageSizePt(pixelW, pixelH);
     return {
       status: "ok",
-      source: makeImageSource(file.name, outBytes, outMime, size.width, size.height),
+      source: makeImageSource(
+        file.name,
+        outBytes,
+        outMime,
+        size.width,
+        size.height,
+        pixelW,
+        pixelH
+      ),
     };
   } catch (err: unknown) {
     return {
@@ -175,7 +193,9 @@ function makeImageSource(
   bytes: Uint8Array,
   imageMime: "image/png" | "image/jpeg",
   widthPt: number,
-  heightPt: number
+  heightPt: number,
+  nativePixelWidth: number,
+  nativePixelHeight: number
 ): SourceFile {
   return {
     id: makeId("src"),
@@ -188,6 +208,8 @@ function makeImageSource(
       {
         box: { x: 0, y: 0, width: widthPt, height: heightPt },
         intrinsicRotation: 0,
+        nativePixelWidth,
+        nativePixelHeight,
       },
     ],
     liteParsePages: new Map(),

@@ -45,7 +45,7 @@ function sanitizeFilename(name: string): string {
   return cleaned || "document";
 }
 
-function collectOutlineItems(
+export function collectOutlineItems(
   nodes: OutlineNode[],
   pageMap: Map<string, number>,
   sourceId: string,
@@ -72,7 +72,7 @@ function collectOutlineItems(
   return out;
 }
 
-function writeOutlineBranch(
+export function writeOutlineBranch(
   doc: PDFDocument,
   items: ReturnType<typeof collectOutlineItems>,
   parentRef: PDFRef
@@ -113,13 +113,15 @@ function writeOutlineBranch(
 
 /**
  * Rebuilds the document's /AcroForm dictionary from surviving Widget annotations copied by
- * copyPages(), renaming clashing top-level field names across merged sources (`name` -> `name_2`).
+ * copyPages(), walking multi-level /Parent chains to the root field, renaming clashing root
+ * field names across merged sources (`name` -> `name_2`), and preserving /DA, /DR, and /CO.
  *
  * Returns true if rebuilt cleanly, or false if the caller should flatten widgets instead.
  */
-function rebuildAcroFormFromWidgets(
+export function rebuildAcroFormFromWidgets(
   outDoc: PDFDocument,
-  widgetMeta: Array<{ ref: PDFRef; sourceId: string; isMerged: boolean }>
+  widgetMeta: Array<{ ref: PDFRef; sourceId: string; isMerged: boolean }>,
+  loadedPdfs?: Map<string, PDFDocument>
 ): boolean {
   if (widgetMeta.length === 0) return true;
   try {
@@ -127,8 +129,8 @@ function rebuildAcroFormFromWidgets(
     const sourceRenameMap = new Map<string, string>(); // `${sourceId}::${origName}` -> finalName
     const topLevelFieldRefs: PDFRef[] = [];
     const seenFieldRefs = new Set<string>();
+    const activeSourceIds = new Set<string>();
 
-    // Track radio/grouped parent fields cloned per source to keep radio groups intact
     const getUniqueFieldName = (sourceId: string, origName: string): string => {
       const cacheKey = `${sourceId}::${origName}`;
       const cached = sourceRenameMap.get(cacheKey);
@@ -145,52 +147,141 @@ function rebuildAcroFormFromWidgets(
     };
 
     for (const { ref, sourceId } of widgetMeta) {
+      activeSourceIds.add(sourceId);
       const widgetDict = outDoc.context.lookupMaybe(ref, PDFDict);
       if (!widgetDict) continue;
 
-      const parentRef = widgetDict.get(PDFName.of("Parent"));
-      if (parentRef instanceof PDFRef) {
-        // Grouped field (e.g., RadioGroup or split multi-widget field)
+      // Walk multi-level /Parent chain all the way to the root field dictionary
+      let rootRef = ref;
+      let rootDict = widgetDict;
+      const visited = new Set<string>([ref.toString()]);
+      while (true) {
+        const parentRef = rootDict.get(PDFName.of("Parent"));
+        if (!(parentRef instanceof PDFRef)) break;
+        const pKey = parentRef.toString();
+        if (visited.has(pKey)) break; // guard against malformed cyclic /Parent
         const parentDict = outDoc.context.lookupMaybe(parentRef, PDFDict);
-        if (parentDict) {
-          const origNameObj = parentDict.get(PDFName.of("T"));
-          if (origNameObj instanceof PDFString || origNameObj instanceof PDFHexString) {
-            const origName = origNameObj.decodeText();
-            const finalName = getUniqueFieldName(sourceId, origName);
-            if (finalName !== origName) {
-              parentDict.set(PDFName.of("T"), PDFString.of(finalName));
-            }
-          }
-          const refKey = parentRef.toString();
-          if (!seenFieldRefs.has(refKey)) {
-            seenFieldRefs.add(refKey);
-            topLevelFieldRefs.push(parentRef);
-          }
-          continue;
-        }
+        if (!parentDict) break;
+        visited.add(pKey);
+        rootRef = parentRef;
+        rootDict = parentDict;
       }
 
-      // Standalone widget field (e.g., Text field, CheckBox)
-      const origNameObj = widgetDict.get(PDFName.of("T"));
+      const origNameObj = rootDict.get(PDFName.of("T"));
       if (origNameObj instanceof PDFString || origNameObj instanceof PDFHexString) {
         const origName = origNameObj.decodeText();
         const finalName = getUniqueFieldName(sourceId, origName);
         if (finalName !== origName) {
-          widgetDict.set(PDFName.of("T"), PDFString.of(finalName));
+          rootDict.set(PDFName.of("T"), PDFString.of(finalName));
         }
       }
-      const refKey = ref.toString();
-      if (!seenFieldRefs.has(refKey)) {
-        seenFieldRefs.add(refKey);
-        topLevelFieldRefs.push(ref);
+
+      const rootKey = rootRef.toString();
+      if (!seenFieldRefs.has(rootKey)) {
+        seenFieldRefs.add(rootKey);
+        topLevelFieldRefs.push(rootRef);
       }
     }
 
     if (topLevelFieldRefs.length > 0) {
+      // Collect /DA, /DR (merging /Font entries), and best-effort /CO from source /AcroForm dicts
+      let defaultAppearance: PDFString | PDFHexString | undefined;
+      let mergedDr: PDFDict | undefined;
+      let mergedDrFonts: PDFDict | undefined;
+      const calcOrderRefs: PDFRef[] = [];
+      const seenCalcNames = new Set<string>();
+
+      if (loadedPdfs) {
+        for (const sourceId of activeSourceIds) {
+          const srcDoc = loadedPdfs.get(sourceId);
+          const srcAcro = srcDoc?.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+          if (!srcDoc || !srcAcro) continue;
+
+          if (!defaultAppearance) {
+            const da = srcAcro.get(PDFName.of("DA"));
+            if (da instanceof PDFString || da instanceof PDFHexString) {
+              defaultAppearance = PDFString.of(da.decodeText());
+            }
+          }
+
+          const srcDr = srcAcro.lookupMaybe(PDFName.of("DR"), PDFDict);
+          if (srcDr) {
+            const srcFonts = srcDr.lookupMaybe(PDFName.of("Font"), PDFDict);
+            if (!mergedDr) {
+              mergedDr = outDoc.context.obj({});
+              mergedDrFonts = outDoc.context.obj({});
+              mergedDr.set(PDFName.of("Font"), mergedDrFonts);
+            }
+            if (srcFonts && mergedDrFonts) {
+              for (const [k, v] of srcFonts.entries()) {
+                if (!mergedDrFonts.has(k)) {
+                  try {
+                    const cloned = v instanceof PDFRef ? srcDoc.context.lookup(v) : v;
+                    if (cloned) {
+                      mergedDrFonts.set(k, cloned.clone(outDoc.context));
+                    }
+                  } catch {
+                    // ignore uncloneable font resource
+                  }
+                }
+              }
+            }
+          }
+
+          // Best-effort /CO preservation: match calculated field /T names against surviving roots
+          const srcCo = srcAcro.lookupMaybe(PDFName.of("CO"), PDFArray);
+          if (srcCo) {
+            for (let i = 0; i < srcCo.size(); i++) {
+              const coDict = srcDoc.context.lookupMaybe(srcCo.get(i), PDFDict);
+              const tObj = coDict?.get(PDFName.of("T"));
+              if (!(tObj instanceof PDFString || tObj instanceof PDFHexString)) continue;
+              const origName = tObj.decodeText();
+              const mappedName = sourceRenameMap.get(`${sourceId}::${origName}`) ?? origName;
+              if (seenCalcNames.has(mappedName)) continue;
+              const matchedRef = topLevelFieldRefs.find((r) => {
+                const d = outDoc.context.lookupMaybe(r, PDFDict);
+                const dt = d?.get(PDFName.of("T"));
+                return (
+                  (dt instanceof PDFString || dt instanceof PDFHexString) &&
+                  dt.decodeText() === mappedName
+                );
+              });
+              if (matchedRef) {
+                seenCalcNames.add(mappedName);
+                calcOrderRefs.push(matchedRef);
+              }
+            }
+          }
+        }
+      }
+
+      // Guarantee usable /DR and /DA fallback even if source AcroForm omitted them
+      if (!mergedDr || !mergedDrFonts || mergedDrFonts.keys().length === 0) {
+        const helvRef = outDoc.context.register(
+          outDoc.context.obj({
+            Type: "Font",
+            Subtype: "Type1",
+            BaseFont: "Helvetica",
+            Encoding: "WinAnsiEncoding",
+          })
+        );
+        mergedDr = outDoc.context.obj({
+          Font: outDoc.context.obj({ Helv: helvRef }),
+        });
+      }
+      if (!defaultAppearance) {
+        defaultAppearance = PDFString.of("/Helv 0 Tf 0 g");
+      }
+
       const acroForm = outDoc.context.obj({
         Fields: topLevelFieldRefs,
         NeedAppearances: true,
+        DA: defaultAppearance,
+        DR: mergedDr,
       });
+      if (calcOrderRefs.length > 0) {
+        acroForm.set(PDFName.of("CO"), outDoc.context.obj(calcOrderRefs));
+      }
       outDoc.catalog.set(PDFName.of("AcroForm"), outDoc.context.register(acroForm));
     }
     return true;
@@ -200,7 +291,7 @@ function rebuildAcroFormFromWidgets(
 }
 
 /** Fallback: strip interactive widget annotations when AcroForm rebuild fails. */
-function flattenWidgetAnnotations(outDoc: PDFDocument): void {
+export function flattenWidgetAnnotations(outDoc: PDFDocument): void {
   for (const page of outDoc.getPages()) {
     const annots = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
     if (!annots) continue;
@@ -214,10 +305,61 @@ function flattenWidgetAnnotations(outDoc: PDFDocument): void {
   outDoc.catalog.delete(PDFName.of("AcroForm"));
 }
 
+/** Rebuilds surviving internal GoTo link annotations against the remapped output page indices. */
+export function rebuildInternalLinks(
+  outDoc: PDFDocument,
+  allPages: PageRef[],
+  sources: Record<string, SourceFile>,
+  sourcePageMap: Map<string, number>,
+  skipPageIndices?: Set<number>
+): void {
+  const outPages = outDoc.getPages();
+  for (let i = 0; i < allPages.length; i++) {
+    if (skipPageIndices?.has(i)) continue;
+    const pageRef = allPages[i];
+    const source = sources[pageRef.sourceId];
+    if (!source || source.kind !== "pdf") continue;
+    const outPage = outPages[i];
+    const annots = outPage.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
+    if (!annots) continue;
+
+    // Remove stale internal Link annotations referencing old source pages
+    for (let j = annots.size() - 1; j >= 0; j--) {
+      const dict = outDoc.context.lookupMaybe(annots.get(j), PDFDict);
+      if (dict?.get(PDFName.of("Subtype")) !== PDFName.of("Link")) continue;
+      const hasDest = dict.has(PDFName.of("Dest"));
+      const action = dict.lookupMaybe(PDFName.of("A"), PDFDict);
+      const isGoTo = action?.get(PDFName.of("S")) === PDFName.of("GoTo");
+      if (hasDest || isGoTo) {
+        annots.remove(j);
+      }
+    }
+
+    // Re-add valid surviving internal links from pdf.js metadata
+    const pageLinks = source.links?.[pageRef.sourcePageIndex] ?? [];
+    const geom = source.pages[pageRef.sourcePageIndex];
+    for (const link of pageLinks) {
+      if (link.destPageIndex === undefined) continue;
+      const newTargetIdx = sourcePageMap.get(`${source.id}:${link.destPageIndex}`);
+      if (newTargetIdx === undefined) continue;
+      const targetPage = outPages[newTargetIdx];
+      if (!targetPage) continue;
+      const pdfRect = srcToPdf(link.rect, geom.box);
+      const linkDict = outDoc.context.obj({
+        Type: "Annot",
+        Subtype: "Link",
+        Rect: [pdfRect.x, pdfRect.y, pdfRect.x + pdfRect.width, pdfRect.y + pdfRect.height],
+        Border: [0, 0, 0],
+        Dest: [targetPage.ref, PDFName.of("Fit")],
+      });
+      annots.push(outDoc.context.register(linkDict));
+    }
+  }
+}
+
 /**
  * Exports one or more DocGroups combined into a single PDF document.
- * Handles PDF merging, image embedding, rotation, CropBox, outline/internal link rebuilding,
- * decryption (user and owner-only passwords), and AcroForm field name de-duplication.
+ * Batches copyPages() per source so shared fonts/resources are copied once per source.
  */
 export async function exportGroupsToPdfBytes(
   groups: DocGroup[],
@@ -241,6 +383,29 @@ export async function exportGroupsToPdfBytes(
     allPages.map((p) => p.sourceId).filter((id) => sources[id]?.kind === "pdf")
   );
   const isMultiPdfMerge = distinctPdfSources.size > 1;
+
+  // Pre-batch copyPages() per PDF source so shared fonts/XObjects are NOT duplicated per page
+  const batchIndicesBySource = new Map<string, number[]>();
+  for (const pageRef of allPages) {
+    const source = sources[pageRef.sourceId];
+    if (!source || source.kind !== "pdf") continue;
+    if (pageRef.cleanScan && options.renderCleanScan) continue;
+    const list = batchIndicesBySource.get(source.id) ?? [];
+    list.push(pageRef.sourcePageIndex);
+    batchIndicesBySource.set(source.id, list);
+  }
+
+  const copiedQueues = new Map<string, ReturnType<PDFDocument["getPages"]>>();
+  for (const [sourceId, indices] of batchIndicesBySource.entries()) {
+    const source = sources[sourceId];
+    if (!source) continue;
+    const srcDoc = await PDFDocument.load(source.bytes.slice(), {
+      password: source.password ?? (source.wasEncrypted ? "" : undefined),
+      ignoreEncryption: false,
+    });
+    loadedPdfs.set(source.id, srcDoc);
+    copiedQueues.set(source.id, await outDoc.copyPages(srcDoc, indices));
+  }
 
   for (const pageRef of allPages) {
     const source = sources[pageRef.sourceId];
@@ -269,7 +434,6 @@ export async function exportGroupsToPdfBytes(
         height: geom.box.height,
       });
 
-      // Keep OCR overlay (preferred when fresh) or existing scanner-made text layer aligned
       const parsed = source.liteParsePages.get(pageRef.sourcePageIndex);
       if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0 && !pageRef.ocrStale && options.unicodeFontBytes) {
         if (!cleanScanFont) {
@@ -348,16 +512,8 @@ export async function exportGroupsToPdfBytes(
       continue;
     }
 
-    let srcDoc = loadedPdfs.get(source.id);
-    if (!srcDoc) {
-      srcDoc = await PDFDocument.load(source.bytes.slice(), {
-        password: source.password ?? (source.wasEncrypted ? "" : undefined),
-        ignoreEncryption: false,
-      });
-      loadedPdfs.set(source.id, srcDoc);
-    }
-
-    const [copied] = await outDoc.copyPages(srcDoc, [pageRef.sourcePageIndex]);
+    const copied = copiedQueues.get(source.id)?.shift();
+    if (!copied) continue;
     outDoc.addPage(copied);
 
     // Embed invisible OCR overlay in source space (viewers apply CropBox and /Rotate on top)
@@ -394,7 +550,7 @@ export async function exportGroupsToPdfBytes(
 
   // Rebuild /AcroForm when forms are present
   if (widgetMeta.length > 0) {
-    const ok = rebuildAcroFormFromWidgets(outDoc, widgetMeta);
+    const ok = rebuildAcroFormFromWidgets(outDoc, widgetMeta, loadedPdfs);
     if (!ok) {
       flattenWidgetAnnotations(outDoc);
       formsFlattened = true;
@@ -403,47 +559,7 @@ export async function exportGroupsToPdfBytes(
   }
 
   // Rebuild internal GoTo link annotations cleanly against the new page map
-  const outPages = outDoc.getPages();
-  for (let i = 0; i < allPages.length; i++) {
-    const pageRef = allPages[i];
-    const source = sources[pageRef.sourceId];
-    if (!source || source.kind !== "pdf") continue;
-    const outPage = outPages[i];
-    const annots = outPage.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
-    if (!annots) continue;
-
-    // Remove stale internal Link annotations referencing old source pages
-    for (let j = annots.size() - 1; j >= 0; j--) {
-      const dict = outDoc.context.lookupMaybe(annots.get(j), PDFDict);
-      if (dict?.get(PDFName.of("Subtype")) !== PDFName.of("Link")) continue;
-      const hasDest = dict.has(PDFName.of("Dest"));
-      const action = dict.lookupMaybe(PDFName.of("A"), PDFDict);
-      const isGoTo = action?.get(PDFName.of("S")) === PDFName.of("GoTo");
-      if (hasDest || isGoTo) {
-        annots.remove(j);
-      }
-    }
-
-    // Re-add valid surviving internal links from pdf.js metadata
-    const pageLinks = source.links?.[pageRef.sourcePageIndex] ?? [];
-    const geom = source.pages[pageRef.sourcePageIndex];
-    for (const link of pageLinks) {
-      if (link.destPageIndex === undefined) continue;
-      const newTargetIdx = sourcePageMap.get(`${source.id}:${link.destPageIndex}`);
-      if (newTargetIdx === undefined) continue;
-      const targetPage = outPages[newTargetIdx];
-      if (!targetPage) continue;
-      const pdfRect = srcToPdf(link.rect, geom.box);
-      const linkDict = outDoc.context.obj({
-        Type: "Annot",
-        Subtype: "Link",
-        Rect: [pdfRect.x, pdfRect.y, pdfRect.x + pdfRect.width, pdfRect.y + pdfRect.height],
-        Border: [0, 0, 0],
-        Dest: [targetPage.ref, PDFName.of("Fit")],
-      });
-      annots.push(outDoc.context.register(linkDict));
-    }
-  }
+  rebuildInternalLinks(outDoc, allPages, sources, sourcePageMap);
 
   // Rebuild surviving bookmarks/outlines unless suppressed
   if (!options.skipOutline) {

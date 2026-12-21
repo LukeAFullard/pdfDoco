@@ -126,4 +126,23 @@ describe("smartCrop", () => {
     expect(check.affectedBodyPages).toHaveLength(0);
     expect(check.affectedHeaderPages).toHaveLength(0);
   });
+
+  it("protects vector graphics via contentBounds even when text/figure boxes are narrower", () => {
+    const { source, pages } = makeCropFixture();
+    // Simulate a vector chart extending far past text boxes on page 0
+    source.liteParsePages.get(0)!.contentBounds = { x: 0.03, y: 0.1, width: 0.94, height: 0.8 };
+
+    const auto = computeAutoTrimVisualInsets([pages[0]], { s1: source }, 12);
+    expect(auto.left).toBeCloseTo(0.03 * 600 - 12, 1);
+
+    const check = evaluateCropCollisions(
+      { top: 0, right: 0, bottom: 0, left: 40 },
+      [{ page: pages[0], pageNumber: 1 }],
+      "pg0",
+      { s1: source }
+    );
+    expect(check.affectedBodyPages).toHaveLength(1);
+    expect(check.totalImageClips).toBe(1);
+    expect(check.redBoxes.length).toBeGreaterThanOrEqual(1);
+  });
 });

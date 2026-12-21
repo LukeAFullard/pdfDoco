@@ -93,9 +93,8 @@ export function computeGhostUnionBounds(
     const src = sources[p.sourceId];
     if (!src) continue;
     const content = getPageVisualContentRects(p, src);
-    if (content.body.length || content.bands.length || content.figures.length) {
-      all.push(...content.body, ...content.bands, ...content.figures);
-    } else if (content.fallbackBounds) {
+    all.push(...content.body, ...content.bands, ...content.figures);
+    if (content.fallbackBounds) {
       all.push(content.fallbackBounds);
     }
   }
@@ -104,7 +103,7 @@ export function computeGhostUnionBounds(
 
 /**
  * Computes safe visual crop insets in PDF points across target pages with breathing padding.
- * Uses parsed lines/figures and clamped contentBounds in rotated reading space.
+ * Always includes contentBounds so vector charts/diagrams without text or raster blocks are protected.
  */
 export function computeAutoTrimVisualInsets(
   pages: PageRef[],
@@ -123,13 +122,11 @@ export function computeAutoTrimVisualInsets(
     const effRot = totalRotation(geom.intrinsicRotation, p.rotation);
     const visSize = visiblePageSize(geom.box, undefined, effRot);
     const content = getPageVisualContentRects(p, src);
-    const union = unionRects(
-      content.body.length || content.bands.length || content.figures.length
-        ? [...content.body, ...content.bands, ...content.figures]
-        : content.fallbackBounds
-          ? [content.fallbackBounds]
-          : []
-    );
+    const rects: SrcRect[] = [...content.body, ...content.bands, ...content.figures];
+    if (content.fallbackBounds) {
+      rects.push(content.fallbackBounds);
+    }
+    const union = unionRects(rects);
     if (!union) continue;
 
     minLeft = Math.min(minLeft, Math.max(0, union.x * visSize.width - paddingPt));
@@ -171,8 +168,7 @@ export interface CropCollisionReport {
 
 /**
  * Evaluates visual crop insets against all target pages, returning amber (header/footer)
- * and red (body text / figure) collision outlines for the active preview page plus affected
- * page lists for the clickable status pill.
+ * and red (body text, figures, or vector contentBounds) collision outlines.
  */
 export function evaluateCropCollisions(
   visualInsets: CropInsetsPt,
@@ -226,6 +222,26 @@ export function evaluateCropCollisions(
       if (isRectOutsideCrop(fig, cropRect) && rectsOverlap(fig, { x: 0, y: 0, width: 1, height: 1 })) {
         imageClips++;
         if (page.id === activePageId) redBoxes.push(fig);
+      }
+    }
+
+    // Warn when vector/unclassified contentBounds extend outside crop beyond text/figure boxes
+    if (content.fallbackBounds && isRectOutsideCrop(content.fallbackBounds, cropRect)) {
+      const knownUnion = unionRects([...content.body, ...content.bands, ...content.figures]);
+      const eps = 0.005;
+      const extendsBeyondKnown =
+        !knownUnion ||
+        content.fallbackBounds.x < knownUnion.x - eps ||
+        content.fallbackBounds.y < knownUnion.y - eps ||
+        content.fallbackBounds.x + content.fallbackBounds.width >
+          knownUnion.x + knownUnion.width + eps ||
+        content.fallbackBounds.y + content.fallbackBounds.height >
+          knownUnion.y + knownUnion.height + eps;
+      if (extendsBeyondKnown && (imageClips === 0 || !knownUnion)) {
+        imageClips++;
+        if (page.id === activePageId) redBoxes.push(content.fallbackBounds);
+      } else if (extendsBeyondKnown && page.id === activePageId) {
+        redBoxes.push(content.fallbackBounds);
       }
     }
 

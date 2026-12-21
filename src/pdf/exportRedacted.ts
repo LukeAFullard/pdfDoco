@@ -1,19 +1,28 @@
 import {
+  PDFArray,
+  PDFDict,
   PDFDocument,
   PDFName,
   PDFNumber,
   PDFRef,
   PDFString,
+  degrees,
   type PDFFont,
 } from "@cantoo/pdf-lib";
 import fontkit from "@cantoo/fontkit";
 import type { DocGroup, OutlineNode, PageRef, SourceFile, SrcRect } from "../state/types";
-import { srcToView, totalRotation, visiblePageSize } from "./coords";
+import { insetsToCropBox, srcToView, totalRotation, visiblePageSize } from "./coords";
 import { embedInvisibleTextLayer } from "./invisibleTextLayer";
 import { rotateRectAroundCenter } from "./cleanScan";
 import { safeDpiForSize } from "./renderPage";
 import { verifyRedactionInWorker } from "./liteparseClient";
-import { exportGroupsToPdfBytes } from "./exportPdf";
+import {
+  collectOutlineItems,
+  flattenWidgetAnnotations,
+  rebuildAcroFormFromWidgets,
+  rebuildInternalLinks,
+  writeOutlineBranch,
+} from "./exportPdf";
 
 /** iOS Safari refuses canvases above ~16.7 MP (A3 at 300 DPI is ~17.4 MP). */
 export const MAX_CANVAS_PIXELS = 16_000_000;
@@ -35,7 +44,7 @@ export interface RedactExportPage {
   visibleHeightPt: number;
   /** Redaction boxes projected onto the visible page (coords.srcToView), normalized. */
   boxes: SrcRect[];
-  /** Native or OCR words in reading order, projected onto the visible page, normalized. */
+  /** Native words or whole fresh OCR lines projected onto the visible page, normalized. */
   words: Array<{ text: string; rect: SrcRect }>;
   /** Scan or photo page (JPEG); otherwise PNG. */
   photographic: boolean;
@@ -129,7 +138,7 @@ export async function exportAndVerifyRedactedPdf(
     canvas.width = 0;
     canvas.height = 0;
 
-    // Phrases for the leak check: the words each box covered, in reading order.
+    // Phrases for the leak check: the words/OCR lines each box covered, in reading order.
     for (const b of p.boxes) {
       const coveredText = p.words
         .filter((w) => touches(w.rect, b))
@@ -140,7 +149,7 @@ export async function exportAndVerifyRedactedPdf(
       }
     }
 
-    // Keep the page searchable with every word that touches NO box.
+    // Keep the page searchable with every word/line that touches NO box.
     const kept = p.words.filter((w) => !p.boxes.some((b) => touches(w.rect, b)));
     if (kept.length > 0) {
       font ??= await out.embedFont(unicodeFontBytes, { subset: true });
@@ -198,6 +207,15 @@ export async function exportAndVerifyRedactedPdf(
   }
 
   const bytes = await out.save({ useObjectStreams: true });
+  return verifyRedactedBytes(bytes, phrases, survivingBookmarks, verifyBytes);
+}
+
+async function verifyRedactedBytes(
+  bytes: Uint8Array,
+  phrases: Array<{ outPage: number; text: string }>,
+  survivingBookmarks: string[],
+  verifyBytes: VerifyBytesFn
+): Promise<{ bytes: Uint8Array; check: LeakCheck; phrasesChecked: string[] }> {
   const phrasesChecked = [...new Set(phrases.map((p) => p.text))];
   if (phrases.length === 0) {
     return { bytes, check: { status: "unverifiable" }, phrasesChecked };
@@ -230,21 +248,22 @@ export async function exportAndVerifyRedactedPdf(
   };
 }
 
-function getPageWordsInSourceSpace(pageRef: PageRef, source: SourceFile): Array<{ text: string; rect: SrcRect }> {
+/**
+ * Returns native word boxes or whole fresh OCR line boxes in canonical source space.
+ * Never splits OCR lines into synthetic equal-width words (prevents partial-box leaks),
+ * and never reads ocrOverlay once ocrStale is set.
+ */
+export function getPageWordsInSourceSpace(
+  pageRef: PageRef,
+  source: SourceFile
+): Array<{ text: string; rect: SrcRect; isWholeOcrLine?: boolean }> {
   const angle = pageRef.cleanScan?.deskew ? (pageRef.cleanScan.angleDeg ?? 0) : 0;
-  if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0) {
-    const out: Array<{ text: string; rect: SrcRect }> = [];
-    for (const line of pageRef.ocrOverlay) {
-      const parts = line.text.split(/\s+/).filter(Boolean);
-      const w = line.bbox.width / Math.max(1, parts.length);
-      parts.forEach((text, i) => {
-        out.push({
-          text,
-          rect: { x: line.bbox.x + i * w, y: line.bbox.y, width: w, height: line.bbox.height },
-        });
-      });
-    }
-    return out;
+  if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0 && !pageRef.ocrStale) {
+    return pageRef.ocrOverlay.map((line) => ({
+      text: line.text,
+      rect: line.bbox,
+      isWholeOcrLine: true,
+    }));
   }
   const parsed = source.liteParsePages.get(pageRef.sourcePageIndex);
   if (!parsed) return [];
@@ -262,7 +281,7 @@ export interface RepeatMatchResult {
 
 /**
  * Finds other unredacted occurrences of the phrase covered by `box` across the DocGroup.
- * Returns `canSearch: false` when the box lies on a scan without native text or OCR.
+ * Returns `canSearch: false` when the box lies on a scan without native text or fresh OCR.
  */
 export function findRepeatMatchesForBox(
   box: SrcRect,
@@ -280,8 +299,9 @@ export function findRepeatMatchesForBox(
 
   const covered = wordsHere.filter((w) => touches(w.rect, box));
   const phrase = covered.map((w) => w.text).join(" ").trim();
-  const targetTokens = covered.map((w) => norm(w.text)).filter(Boolean);
-  if (targetTokens.length === 0 || norm(phrase).length < 3) {
+  const normPhrase = norm(phrase);
+  const targetTokens = normPhrase.split(/\s+/).filter(Boolean);
+  if (targetTokens.length === 0 || normPhrase.length < 3) {
     return { phrase, matches: [], canSearch: true };
   }
 
@@ -289,6 +309,18 @@ export function findRepeatMatchesForBox(
   group.pages.forEach((otherPage, idx) => {
     const otherSrc = sources[otherPage.sourceId];
     if (!otherSrc) return;
+
+    // Fresh OCR lines: match normalized phrase substring and return the full line bbox
+    if (otherPage.ocrOverlay && otherPage.ocrOverlay.length > 0 && !otherPage.ocrStale) {
+      for (const line of otherPage.ocrOverlay) {
+        if (!norm(line.text).includes(normPhrase)) continue;
+        if (otherPage.id === pageRef.id && touches(line.bbox, box)) continue;
+        if (otherPage.redactions.some((r) => touches(line.bbox, r))) continue;
+        matches.push({ pageId: otherPage.id, pageNumber: idx + 1, rect: line.bbox });
+      }
+      return;
+    }
+
     const otherWords = getPageWordsInSourceSpace(otherPage, otherSrc);
     if (otherWords.length < targetTokens.length) return;
 
@@ -314,7 +346,6 @@ export function findRepeatMatchesForBox(
         height: Math.max(0, maxY - minY),
       };
 
-      // Skip if already covered by an existing redaction box on that page
       const alreadyRedacted = otherPage.redactions.some((r) => touches(union, r));
       if (otherPage.id === pageRef.id && touches(union, box)) continue;
       if (alreadyRedacted) continue;
@@ -331,26 +362,11 @@ function flattenOutlineTitles(nodes: OutlineNode[]): string[] {
   return nodes.flatMap((n) => [n.title, ...flattenOutlineTitles(n.children)]);
 }
 
-function collectFlatOutlines(
-  nodes: OutlineNode[],
-  sourceId: string,
-  pageMap: Map<string, number>
-): Array<{ title: string; targetPageIndex: number }> {
-  const out: Array<{ title: string; targetPageIndex: number }> = [];
-  for (const n of nodes) {
-    const mapped =
-      n.sourcePageIndex !== null ? pageMap.get(`${sourceId}:${n.sourcePageIndex}`) : undefined;
-    if (mapped !== undefined) {
-      out.push({ title: n.title, targetPageIndex: mapped });
-    }
-    out.push(...collectFlatOutlines(n.children, sourceId, pageMap));
-  }
-  return out;
-}
-
 /**
- * Exports a DocGroup with true unrecoverable redactions, keeping untouched pages as crisp
- * vector PDFs and running the 3-state LiteParse leak proof on the final output bytes.
+ * Exports a DocGroup with true unrecoverable redactions into a single PDFDocument directly:
+ * - Untouched lossless PDF pages are batch-copied via copyPages() once per source (no bloat).
+ * - Untouched pages keep surviving AcroForms (/DA, /DR, /CO), internal links, and nested bookmarks.
+ * - Redacted pages are rasterized with opaque black boxes, whole-line OCR exclusion, and verified clean.
  */
 export async function exportGroupWithRedactions(
   group: DocGroup,
@@ -366,75 +382,291 @@ export async function exportGroupWithRedactions(
   renderCleanScan?: (
     page: PageRef,
     source: SourceFile
-  ) => Promise<{ bytes: Uint8Array; mime: "image/png" | "image/jpeg"; angleDeg: number }>
+  ) => Promise<{ bytes: Uint8Array; mime: "image/png" | "image/jpeg"; angleDeg: number }>,
+  encodeCanvasOverride?: (
+    canvas: HTMLCanvasElement,
+    mime: "image/png" | "image/jpeg",
+    quality: number
+  ) => Promise<Uint8Array>
 ): Promise<{ bytes: Uint8Array; check: LeakCheck; phrasesChecked: string[] }> {
-  // Pre-build untouched single-page PDFs lazily so forms, links, crops & clean scan stay lossless
-  const sourcePageMap = new Map<string, number>();
-  group.pages.forEach((p, idx) => sourcePageMap.set(`${p.sourceId}:${p.sourcePageIndex}`, idx));
+  // Brand-new document: no incremental saves, XMP, PageLabels or old /Info survive.
+  const out = await PDFDocument.create();
+  out.setTitle("");
+  out.setAuthor("");
+  out.setSubject("");
+  out.setKeywords([]);
+  out.setCreator("");
+  out.setProducer("");
+  out.registerFontkit(fontkit);
+  let font: PDFFont | null = null;
 
-  const seenSources = new Set<string>();
-  const keptBookmarkTitles: string[] = [];
-  const outlinesToWrite: Array<{ title: string; targetPageIndex: number }> = [];
-  for (const p of group.pages) {
-    if (seenSources.has(p.sourceId)) continue;
-    seenSources.add(p.sourceId);
-    const src = sources[p.sourceId];
+  const phrases: Array<{ outPage: number; text: string }> = [];
+  const loadedPdfs = new Map<string, PDFDocument>();
+  const sourcePageMap = new Map<string, number>();
+  const widgetMeta: Array<{ ref: PDFRef; sourceId: string; isMerged: boolean }> = [];
+  const redactedPageIndices = new Set<number>();
+  const sourceOrder: string[] = [];
+  const seenSourceIds = new Set<string>();
+
+  const distinctPdfSources = new Set(
+    group.pages.map((p) => p.sourceId).filter((id) => sources[id]?.kind === "pdf")
+  );
+  const isMultiPdfMerge = distinctPdfSources.size > 1;
+
+  // Pre-batch copyPages() per PDF source for all UNTOUCHED lossless PDF pages
+  const untouchedIndicesBySource = new Map<string, number[]>();
+  for (const pageRef of group.pages) {
+    const src = sources[pageRef.sourceId];
     if (!src) continue;
-    keptBookmarkTitles.push(...flattenOutlineTitles(src.outline));
-    outlinesToWrite.push(...collectFlatOutlines(src.outline, src.id, sourcePageMap));
+    if (!seenSourceIds.has(src.id)) {
+      seenSourceIds.add(src.id);
+      sourceOrder.push(src.id);
+    }
+    if (pageRef.redactions.length > 0) continue;
+    if (pageRef.cleanScan && renderCleanScan) continue;
+    if (src.kind !== "pdf") continue;
+    const list = untouchedIndicesBySource.get(src.id) ?? [];
+    list.push(pageRef.sourcePageIndex);
+    untouchedIndicesBySource.set(src.id, list);
   }
 
-  const redactPages: RedactExportPage[] = group.pages.map((pageRef) => {
+  const copiedQueues = new Map<string, ReturnType<PDFDocument["getPages"]>>();
+  for (const [sourceId, indices] of untouchedIndicesBySource.entries()) {
+    const src = sources[sourceId];
+    if (!src) continue;
+    const srcDoc = await PDFDocument.load(src.bytes.slice(), {
+      password: src.password ?? (src.wasEncrypted ? "" : undefined),
+      ignoreEncryption: false,
+    });
+    loadedPdfs.set(sourceId, srcDoc);
+    copiedQueues.set(sourceId, await out.copyPages(srcDoc, indices));
+  }
+
+  const encoder = encodeCanvasOverride ?? defaultEncodeCanvas;
+
+  for (let i = 0; i < group.pages.length; i++) {
+    const pageRef = group.pages[i];
     const src = sources[pageRef.sourceId];
+    if (!src) continue;
     const geom = src.pages[pageRef.sourcePageIndex];
-    const effRot = totalRotation(geom.intrinsicRotation, pageRef.rotation);
-    const vis = visiblePageSize(geom.box, pageRef.crop, effRot);
-    const srcWords = getPageWordsInSourceSpace(pageRef, src);
-    const viewWords = srcWords
-      .map((w) => ({ text: w.text, rect: srcToView(w.rect, geom.box, pageRef.crop, effRot) }))
-      .filter(
-        (w) =>
-          w.rect.x + w.rect.width > 0 &&
-          w.rect.x < 1 &&
-          w.rect.y + w.rect.height > 0 &&
-          w.rect.y < 1
+    const outPageIdx = out.getPageCount();
+    sourcePageMap.set(`${src.id}:${pageRef.sourcePageIndex}`, outPageIdx);
+
+    if (pageRef.redactions.length > 0) {
+      redactedPageIndices.add(outPageIdx);
+      const effRot = totalRotation(geom.intrinsicRotation, pageRef.rotation);
+      const vis = visiblePageSize(geom.box, pageRef.crop, effRot);
+      const srcWords = getPageWordsInSourceSpace(pageRef, src);
+      const viewWords = srcWords
+        .map((w) => ({ text: w.text, rect: srcToView(w.rect, geom.box, pageRef.crop, effRot) }))
+        .filter(
+          (w) =>
+            w.rect.x + w.rect.width > 0 &&
+            w.rect.x < 1 &&
+            w.rect.y + w.rect.height > 0 &&
+            w.rect.y < 1
+        );
+      const viewBoxes = pageRef.redactions.map((b) =>
+        srcToView(b, geom.box, pageRef.crop, effRot)
       );
-    const viewBoxes = pageRef.redactions.map((b) => srcToView(b, geom.box, pageRef.crop, effRot));
-    const isScan =
-      src.kind === "image" || Boolean(src.signals?.[pageRef.sourcePageIndex]?.fullPageImage);
-    const photographic = isScan && pageRef.cleanScan?.preset !== "bw";
+      const isScan =
+        src.kind === "image" || Boolean(src.signals?.[pageRef.sourcePageIndex]?.fullPageImage);
+      const photographic = isScan && pageRef.cleanScan?.preset !== "bw";
 
-    return {
-      visibleWidthPt: vis.width,
-      visibleHeightPt: vis.height,
-      boxes: viewBoxes,
-      words: viewWords,
-      photographic,
-      renderToCanvas: (dpi, background) => renderPageToCanvas(pageRef, src, dpi, background),
-      copyUntouchedInto: async (outDoc) => {
-        const singleGroup: DocGroup = {
-          id: group.id,
-          name: group.name,
-          colorToken: group.colorToken,
-          pages: [pageRef],
-        };
-        const single = await exportGroupsToPdfBytes([singleGroup], sources, {
-          skipOutline: true,
-          renderCleanScan,
-          unicodeFontBytes,
+      const dpi = safeDpiForSize(vis.width, vis.height, 300);
+      const canvas = await renderPageToCanvas(pageRef, src, dpi, "#ffffff");
+      const ctx = canvas.getContext?.("2d");
+      if (ctx) {
+        ctx.fillStyle = "#000000";
+        for (const r of viewBoxes) {
+          ctx.fillRect(
+            Math.floor(r.x * canvas.width),
+            Math.floor(r.y * canvas.height),
+            Math.ceil(r.width * canvas.width) + 1,
+            Math.ceil(r.height * canvas.height) + 1
+          );
+        }
+      }
+
+      const mime: "image/png" | "image/jpeg" = photographic ? "image/jpeg" : "image/png";
+      const imgBytes = await encoder(canvas, mime, 0.9);
+      const img = photographic ? await out.embedJpg(imgBytes) : await out.embedPng(imgBytes);
+      const page = out.addPage([vis.width, vis.height]);
+      page.drawImage(img, { x: 0, y: 0, width: vis.width, height: vis.height });
+      canvas.width = 0;
+      canvas.height = 0;
+
+      for (const b of viewBoxes) {
+        const coveredText = viewWords
+          .filter((w) => touches(w.rect, b))
+          .map((w) => w.text)
+          .join(" ");
+        if (norm(coveredText).length >= 3) {
+          phrases.push({ outPage: outPageIdx, text: coveredText });
+        }
+      }
+
+      const kept = viewWords.filter((w) => !viewBoxes.some((b) => touches(w.rect, b)));
+      if (kept.length > 0) {
+        font ??= await out.embedFont(unicodeFontBytes, { subset: true });
+        embedInvisibleTextLayer(
+          page,
+          kept.map((w) => ({ text: w.text, bbox: w.rect })),
+          font,
+          { x: 0, y: 0, width: vis.width, height: vis.height }
+        );
+      }
+      continue;
+    }
+
+    // Untouched Clean Scan page
+    if (pageRef.cleanScan && renderCleanScan) {
+      const cleaned = await renderCleanScan(pageRef, src);
+      const embedded =
+        cleaned.mime === "image/png"
+          ? await out.embedPng(cleaned.bytes)
+          : await out.embedJpg(cleaned.bytes);
+      const outPage = out.addPage([geom.box.width, geom.box.height]);
+      outPage.drawImage(embedded, {
+        x: 0,
+        y: 0,
+        width: geom.box.width,
+        height: geom.box.height,
+      });
+      if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0 && !pageRef.ocrStale) {
+        font ??= await out.embedFont(unicodeFontBytes, { subset: true });
+        embedInvisibleTextLayer(outPage, pageRef.ocrOverlay, font, {
+          x: 0,
+          y: 0,
+          width: geom.box.width,
+          height: geom.box.height,
         });
-        const loaded = await PDFDocument.load(single.bytes);
-        const [copied] = await outDoc.copyPages(loaded, [0]);
-        outDoc.addPage(copied);
-      },
-    };
-  });
+      } else {
+        const parsed = src.liteParsePages.get(pageRef.sourcePageIndex);
+        if (parsed && parsed.words.length > 0) {
+          font ??= await out.embedFont(unicodeFontBytes, { subset: true });
+          const angle = pageRef.cleanScan.deskew ? cleaned.angleDeg : 0;
+          embedInvisibleTextLayer(
+            outPage,
+            parsed.words.map((w) => ({
+              text: w.text,
+              bbox: angle ? rotateRectAroundCenter(w.rect, angle) : w.rect,
+            })),
+            font,
+            { x: 0, y: 0, width: geom.box.width, height: geom.box.height }
+          );
+        }
+      }
+      if (pageRef.crop) {
+        const cropBox = insetsToCropBox(
+          { x: 0, y: 0, width: geom.box.width, height: geom.box.height },
+          pageRef.crop
+        );
+        outPage.setCropBox(cropBox.x, cropBox.y, cropBox.width, cropBox.height);
+      }
+      const finalRot = totalRotation(geom.intrinsicRotation, pageRef.rotation);
+      if (finalRot !== 0) outPage.setRotation(degrees(finalRot));
+      continue;
+    }
 
-  return exportAndVerifyRedactedPdf(
-    redactPages,
-    keptBookmarkTitles,
-    unicodeFontBytes,
-    verifyBytes,
-    outlinesToWrite
+    // Untouched image page
+    if (src.kind === "image") {
+      const embedded =
+        src.imageMime === "image/png"
+          ? await out.embedPng(src.bytes)
+          : await out.embedJpg(src.bytes);
+      const outPage = out.addPage([geom.box.width, geom.box.height]);
+      outPage.drawImage(embedded, {
+        x: 0,
+        y: 0,
+        width: geom.box.width,
+        height: geom.box.height,
+      });
+      if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0 && !pageRef.ocrStale) {
+        font ??= await out.embedFont(unicodeFontBytes, { subset: true });
+        embedInvisibleTextLayer(outPage, pageRef.ocrOverlay, font, {
+          x: 0,
+          y: 0,
+          width: geom.box.width,
+          height: geom.box.height,
+        });
+      }
+      if (pageRef.crop) {
+        const cropBox = insetsToCropBox(geom.box, pageRef.crop);
+        outPage.setCropBox(cropBox.x, cropBox.y, cropBox.width, cropBox.height);
+      }
+      if (pageRef.rotation !== 0) outPage.setRotation(degrees(pageRef.rotation));
+      continue;
+    }
+
+    // Untouched lossless PDF page (copied in one batch per source)
+    const copied = copiedQueues.get(src.id)?.shift();
+    if (!copied) continue;
+    out.addPage(copied);
+
+    if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0 && !pageRef.ocrStale) {
+      font ??= await out.embedFont(unicodeFontBytes, { subset: true });
+      embedInvisibleTextLayer(copied, pageRef.ocrOverlay, font, geom.box);
+    }
+
+    const annots = copied.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
+    if (annots) {
+      for (let j = 0; j < annots.size(); j++) {
+        const raw = annots.get(j);
+        if (raw instanceof PDFRef) {
+          const dict = out.context.lookupMaybe(raw, PDFDict);
+          if (dict?.get(PDFName.of("Subtype")) === PDFName.of("Widget")) {
+            widgetMeta.push({ ref: raw, sourceId: src.id, isMerged: isMultiPdfMerge });
+          }
+        }
+      }
+    }
+
+    if (pageRef.crop) {
+      const cropBox = insetsToCropBox(geom.box, pageRef.crop);
+      copied.setCropBox(cropBox.x, cropBox.y, cropBox.width, cropBox.height);
+    }
+    const finalRot = totalRotation(geom.intrinsicRotation, pageRef.rotation);
+    copied.setRotation(degrees(finalRot));
+  }
+
+  // Rebuild AcroForms on untouched pages (with /DA, /DR, /CO & nested /Parent chains)
+  if (widgetMeta.length > 0) {
+    const ok = rebuildAcroFormFromWidgets(out, widgetMeta, loadedPdfs);
+    if (!ok) {
+      flattenWidgetAnnotations(out);
+    }
+  }
+
+  // Preserve surviving internal links on untouched pages (never on redacted pages)
+  rebuildInternalLinks(out, group.pages, sources, sourcePageMap, redactedPageIndices);
+
+  // Preserve full nested bookmark tree while pruning any title matching redacted phrases
+  const blockedLower = phrases.map((ph) => norm(ph.text)).filter(Boolean);
+  const keptBookmarkTitles = sourceOrder.flatMap((id) =>
+    flattenOutlineTitles(sources[id]?.outline ?? [])
   );
+  const survivingBookmarks = keptBookmarkTitles.filter(
+    (title) => !blockedLower.some((b) => norm(title).includes(b))
+  );
+
+  const combinedOutlines = sourceOrder.flatMap((sourceId) => {
+    const source = sources[sourceId];
+    if (!source || source.outline.length === 0) return [];
+    return collectOutlineItems(source.outline, sourcePageMap, sourceId, blockedLower);
+  });
+  if (combinedOutlines.length > 0) {
+    const outlineDict = out.context.obj({ Type: "Outlines" });
+    const outlineRef = out.context.register(outlineDict);
+    const built = writeOutlineBranch(out, combinedOutlines, outlineRef);
+    if (built) {
+      outlineDict.set(PDFName.of("First"), built.first);
+      outlineDict.set(PDFName.of("Last"), built.last);
+      outlineDict.set(PDFName.of("Count"), PDFNumber.of(built.count));
+      out.catalog.set(PDFName.of("Outlines"), outlineRef);
+    }
+  }
+
+  const bytes = await out.save({ useObjectStreams: true });
+  return verifyRedactedBytes(bytes, phrases, survivingBookmarks, verifyBytes);
 }

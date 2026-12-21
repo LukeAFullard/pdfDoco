@@ -287,4 +287,24 @@ describe("workspaceReducer", () => {
     expect(updated.groups[0].pages[0].ocrStale).toBe(false);
     expect(updated.history.past.length).toBe(pastLenBefore);
   });
+
+  it("preserves OCR overlay across UNDO/REDO when Clean Scan revision matches", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "scan.pdf", 1) }],
+    });
+    const pgId = s1.groups[0].pages[0].id;
+    const rotated = workspaceReducer(s1, { type: "ROTATE_PAGES", pageIds: [pgId], delta: 90 });
+    const lines = [
+      { text: "keep me", bbox: { x: 0.1, y: 0.2, width: 0.4, height: 0.04 }, confidence: 0.99 },
+    ];
+    const withOcr = workspaceReducer(rotated, { type: "SET_PAGE_OCR", pageId: pgId, lines });
+    const undone = workspaceReducer(withOcr, { type: "UNDO" });
+    expect(undone.groups[0].pages[0].rotation).toBe(0);
+    expect(undone.groups[0].pages[0].ocrOverlay).toEqual(lines);
+    expect(undone.groups[0].pages[0].ocrStale).toBe(false);
+    const redone = workspaceReducer(undone, { type: "REDO" });
+    expect(redone.groups[0].pages[0].rotation).toBe(90);
+    expect(redone.groups[0].pages[0].ocrOverlay).toEqual(lines);
+  });
 });

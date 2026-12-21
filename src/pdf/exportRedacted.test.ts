@@ -290,4 +290,200 @@ describe("exportRedacted", () => {
     expect(res.matches[0].pageId).toBe("p2");
     expect(res.matches[0].pageNumber).toBe(2);
   });
+
+  it("removes the entire OCR line when a redaction box touches part of it and ignores stale OCR", async () => {
+    const { exportGroupWithRedactions } = await import("./exportRedacted");
+    const fontBytes = await loadUnicodeFontBytes();
+    const verifyBytes = await createLiteParseVerifier();
+    const pngBytes = makeWhitePng();
+
+    const baseDoc = await PDFDocument.create();
+    baseDoc.addPage([600, 800]);
+    const baseBytes = await baseDoc.save();
+
+    const src: SourceFile = {
+      id: "ocr-s1",
+      name: "scan.pdf",
+      kind: "pdf",
+      bytes: baseBytes,
+      pageCount: 1,
+      pages: [{ box: { x: 0, y: 0, width: 600, height: 800 }, intrinsicRotation: 0 }],
+      signals: [{ needsOcr: true, fullPageImage: false, textLength: 0, reasons: ["scan"] }],
+      liteParsePages: new Map(),
+      outline: [],
+      hasForm: false,
+      signatureCount: 0,
+    };
+
+    // Box only touches the LEFT edge of the 4-word OCR line
+    const group: DocGroup = {
+      id: "g-ocr-red",
+      name: "scan",
+      colorToken: "#2A4BD7",
+      pages: [
+        {
+          id: "p1",
+          sourceId: "ocr-s1",
+          sourcePageIndex: 0,
+          rotation: 0,
+          redactions: [{ x: 0.1, y: 0.2, width: 0.08, height: 0.04 }],
+          ocrOverlay: [
+            { text: "Alpha SecretWord Gamma Delta", bbox: { x: 0.1, y: 0.2, width: 0.6, height: 0.04 }, confidence: 0.95 },
+            { text: "Keep this line visible", bbox: { x: 0.1, y: 0.5, width: 0.5, height: 0.04 }, confidence: 0.95 },
+          ],
+          ocrStale: false,
+        },
+      ],
+    };
+
+    const res = await exportGroupWithRedactions(
+      group,
+      { "ocr-s1": src },
+      fontBytes,
+      async () => makeFakeCanvas(),
+      verifyBytes,
+      undefined,
+      async () => pngBytes
+    );
+    expect(res.check.status).toBe("verified");
+    const parsed = await verifyBytes(res.bytes);
+    expect(parsed.pageTexts[0]).not.toContain("SecretWord");
+    expect(parsed.pageTexts[0]).not.toContain("Delta");
+    expect(parsed.pageTexts[0]).toContain("Keep this line visible");
+
+    // Stale OCR must never be used or embedded
+    group.pages[0].ocrStale = true;
+    const staleRes = await exportGroupWithRedactions(
+      group,
+      { "ocr-s1": src },
+      fontBytes,
+      async () => makeFakeCanvas(),
+      verifyBytes,
+      undefined,
+      async () => pngBytes
+    );
+    expect(staleRes.check.status).toBe("unverifiable");
+    const staleParsed = await verifyBytes(staleRes.bytes);
+    expect(staleParsed.pageTexts[0]).not.toContain("Keep this line visible");
+  });
+
+  it("preserves untouched AcroForm, internal links, and nested bookmark tree on redacted export", async () => {
+    const { exportGroupWithRedactions } = await import("./exportRedacted");
+    const { PDFName, PDFDict } = await import("@cantoo/pdf-lib");
+    const fontBytes = await loadUnicodeFontBytes();
+    const verifyBytes = await createLiteParseVerifier();
+    const pngBytes = makeWhitePng();
+
+    // Create a 2-page PDF with a form field on page 2 and text on page 1
+    const doc = await PDFDocument.create();
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+    const p1 = doc.addPage([600, 800]);
+    p1.drawText("ConfidentialAlpha", { x: 60, y: 630, size: 14, font: helv });
+    const p2 = doc.addPage([600, 800]);
+    p2.drawText("Public destination page", { x: 60, y: 700, size: 14, font: helv });
+    const form = doc.getForm();
+    const field = form.createTextField("applicant_name");
+    field.setText("Alice");
+    field.addToPage(p2, { x: 60, y: 600, width: 200, height: 24 });
+    const pdfBytes = await doc.save();
+
+    const src: SourceFile = {
+      id: "mix",
+      name: "mix.pdf",
+      kind: "pdf",
+      bytes: pdfBytes,
+      pageCount: 2,
+      pages: [
+        { box: { x: 0, y: 0, width: 600, height: 800 }, intrinsicRotation: 0 },
+        { box: { x: 0, y: 0, width: 600, height: 800 }, intrinsicRotation: 0 },
+      ],
+      links: [
+        [],
+        [{ rect: { x: 0.1, y: 0.1, width: 0.3, height: 0.05 }, destPageIndex: 1 }],
+      ],
+      liteParsePages: new Map([
+        [
+          0,
+          {
+            pageIndex: 0,
+            width: 600,
+            height: 800,
+            text: "ConfidentialAlpha",
+            markdown: "ConfidentialAlpha",
+            words: [
+              { text: "ConfidentialAlpha", rect: { x: 0.1, y: 0.19, width: 0.3, height: 0.04 }, lineIndex: 0 },
+            ],
+            lines: [],
+            blocks: [],
+            figureBoxes: [],
+          },
+        ],
+      ]),
+      outline: [
+        {
+          title: "Chapter 1",
+          sourcePageIndex: 0,
+          children: [
+            { title: "ConfidentialAlpha Details", sourcePageIndex: 0, children: [] },
+            { title: "Section 1.2 Form", sourcePageIndex: 1, children: [] },
+          ],
+        },
+      ],
+      hasForm: true,
+      signatureCount: 0,
+    };
+
+    const group: DocGroup = {
+      id: "g-mix",
+      name: "mix",
+      colorToken: "#2A4BD7",
+      pages: [
+        {
+          id: "m1",
+          sourceId: "mix",
+          sourcePageIndex: 0,
+          rotation: 0,
+          redactions: [{ x: 0.08, y: 0.17, width: 0.35, height: 0.08 }],
+        },
+        {
+          id: "m2",
+          sourceId: "mix",
+          sourcePageIndex: 1,
+          rotation: 0,
+          redactions: [],
+        },
+      ],
+    };
+
+    const res = await exportGroupWithRedactions(
+      group,
+      { mix: src },
+      fontBytes,
+      async () => makeFakeCanvas(),
+      verifyBytes,
+      undefined,
+      async () => pngBytes
+    );
+    expect(res.check.status).toBe("verified");
+
+    const out = await PDFDocument.load(res.bytes);
+    expect(out.getPageCount()).toBe(2);
+    // Untouched form field survived with /DA and /DR
+    const acro = out.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+    expect(acro).toBeDefined();
+    expect(acro!.has(PDFName.of("DA"))).toBe(true);
+    expect(acro!.has(PDFName.of("DR"))).toBe(true);
+    expect(out.getForm().getTextField("applicant_name").getText()).toBe("Alice");
+
+    // Nested bookmark survived (Chapter 1 -> Section 1.2 Form), redacted title pruned
+    const outlines = out.catalog.lookupMaybe(PDFName.of("Outlines"), PDFDict);
+    expect(outlines).toBeDefined();
+    const first = out.context.lookupMaybe(outlines!.get(PDFName.of("First")), PDFDict);
+    expect(first?.has(PDFName.of("First"))).toBe(true);
+    const childTitle = out.context
+      .lookupMaybe(first!.get(PDFName.of("First")), PDFDict)
+      ?.get(PDFName.of("Title"))
+      ?.toString();
+    expect(childTitle).toContain("Section 1.2 Form");
+  });
 });

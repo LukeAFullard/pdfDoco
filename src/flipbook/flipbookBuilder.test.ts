@@ -159,4 +159,66 @@ describe("flipbookBuilder", () => {
     expect(big.bytes).toBeGreaterThan(SINGLE_HTML_SOFT_LIMIT_BYTES);
     expect(big.exceedsSingleHtmlSoftLimit).toBe(true);
   });
+
+  it("drops words, OCR lines, stale OCR, and links under redaction boxes and blocks unsafe URLs", () => {
+    const { group, sources } = makeTestGroupAndSources();
+    sources.s1.links![0].push(
+      { rect: { x: 0.4, y: 0.1, width: 0.2, height: 0.05 }, uri: "javascript:alert(1)" },
+      { rect: { x: 0.4, y: 0.2, width: 0.2, height: 0.05 }, uri: "data:text/html,hi" },
+      { rect: { x: 0.4, y: 0.3, width: 0.2, height: 0.05 }, uri: "mailto:hello@example.com" },
+      { rect: { x: 0.4, y: 0.4, width: 0.2, height: 0.05 }, uri: "http://example.org" }
+    );
+    sources.s1.liteParsePages.get(0)!.words.push({
+      text: "SecretWord",
+      rect: { x: 0.12, y: 0.11, width: 0.15, height: 0.03 },
+      lineIndex: 1,
+    });
+    // Redact over https://example.com AND SecretWord
+    group.pages[0].redactions = [{ x: 0.1, y: 0.1, width: 0.2, height: 0.05 }];
+
+    const prepared = prepareFlipbookPages(group, sources);
+    expect(prepared[0].textSpans.map((t) => t.text)).toEqual(["Welcome"]);
+    expect(prepared[0].links.map((l) => l.href ?? `p:${l.targetPage}`)).toEqual([
+      "p:2",
+      "mailto:hello@example.com",
+      "http://example.org",
+    ]);
+
+    // Verify playerTemplate also strips javascript: URLs even if passed directly
+    const html = createFlipbookIndexHtml({
+      title: "Safe Test",
+      bgColor: "#ffffff",
+      isDark: false,
+      pages: [
+        {
+          pageNumber: 1,
+          aspectRatio: 0.75,
+          src: "pages/page-001.webp",
+          links: [
+            { xPct: 1, yPct: 1, wPct: 10, hPct: 5, href: "javascript:alert(1)" },
+            { xPct: 1, yPct: 10, wPct: 10, hPct: 5, href: "https://ok.example" },
+          ],
+          textSpans: [],
+        },
+      ],
+      includeSearchText: true,
+      includeDownloadPdf: false,
+      inlineAssets: false,
+    });
+    expect(html).not.toContain("javascript:");
+    expect(html).toContain("https://ok.example");
+
+    // Stale OCR must be dropped; fresh OCR lines touching redaction must be dropped
+    group.pages[0].ocrOverlay = [
+      { text: "Redacted OCR line", bbox: { x: 0.1, y: 0.11, width: 0.5, height: 0.03 }, confidence: 0.9 },
+      { text: "Public OCR line", bbox: { x: 0.1, y: 0.6, width: 0.5, height: 0.03 }, confidence: 0.9 },
+    ];
+    group.pages[0].ocrStale = false;
+    expect(prepareFlipbookPages(group, sources)[0].textSpans.map((s) => s.text)).toEqual([
+      "Public OCR line",
+    ]);
+
+    group.pages[0].ocrStale = true;
+    expect(prepareFlipbookPages(group, sources)[0].textSpans).toEqual([]);
+  });
 });

@@ -94,4 +94,43 @@ describe("cleanScan", () => {
     expect(back.x).toBeCloseTo(rect.x, 1);
     expect(back.y).toBeCloseTo(rect.y, 1);
   });
+
+  it("estimates native scan export DPI clamped to [150, 600] and within 16 MP ceiling", async () => {
+    const { estimateCleanScanExportDpi } = await import("./renderPage");
+    const makeImgSrc = (widthPt: number, heightPt: number, nativePixelWidth: number) => ({
+      id: "img",
+      name: "scan.png",
+      kind: "image" as const,
+      imageMime: "image/png" as const,
+      bytes: new Uint8Array(),
+      pageCount: 1,
+      pages: [
+        {
+          box: { x: 0, y: 0, width: widthPt, height: heightPt },
+          intrinsicRotation: 0 as const,
+          nativePixelWidth,
+        },
+      ],
+      liteParsePages: new Map(),
+      outline: [],
+      hasForm: false,
+      signatureCount: 0,
+    });
+    const pageRef = {
+      id: "p1",
+      sourceId: "img",
+      sourcePageIndex: 0,
+      rotation: 0 as const,
+      redactions: [],
+    };
+
+    // 8 in wide @ 100 DPI -> clamped up to 150 DPI
+    expect(await estimateCleanScanExportDpi(pageRef, makeImgSrc(576, 792, 800))).toBe(150);
+    // 8 in wide @ 400 DPI -> preserved at 400 DPI (8*11*160000 = 14.08 MP < 16 MP)
+    expect(await estimateCleanScanExportDpi(pageRef, makeImgSrc(576, 792, 3200))).toBe(400);
+    // 8 in wide @ 900 DPI -> clamped to 600 DPI then capped by 16 MP canvas ceiling (~426 DPI)
+    const capped = await estimateCleanScanExportDpi(pageRef, makeImgSrc(576, 792, 7200));
+    expect(capped).toBeLessThanOrEqual(430);
+    expect(capped).toBeGreaterThanOrEqual(400);
+  });
 });

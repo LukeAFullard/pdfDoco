@@ -162,4 +162,17 @@ describe("getMlRuntimeInfo", () => {
       if (prevCores) Object.defineProperty(navigator, "hardwareConcurrency", prevCores);
     }
   });
+
+  it("does not hijack Space when a button has focus", () => {
+    render(<App />);
+    const privacyBtn = screen.getByRole("button", { name: /Privacy & licenses/i });
+    privacyBtn.focus();
+    const spaceEvent = new KeyboardEvent("keydown", {
+      key: " ",
+      bubbles: true,
+      cancelable: true,
+    });
+    privacyBtn.dispatchEvent(spaceEvent);
+    expect(spaceEvent.defaultPrevented).toBe(false);
+  });
 });

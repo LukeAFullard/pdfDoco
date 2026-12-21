@@ -39,6 +39,9 @@ export interface SourcePageGeom {
   box: PdfBox;
   /** The file's own /Rotate. */
   intrinsicRotation: Rotation;
+  /** Original pixel dimensions when known (e.g. uploaded image sources). */
+  nativePixelWidth?: number;
+  nativePixelHeight?: number;
 }
 
 export interface LinkAnnotationInfo {
@@ -158,6 +161,9 @@ export interface SourceFile {
   pages: SourcePageGeom[];
   /** Per-page link annotations read via pdfjs-dist. Indexed by 0-based page. */
   links?: LinkAnnotationInfo[][];
+  /** Background LiteParse lifecycle state for PDFs. */
+  parseStatus?: "idle" | "parsing" | "done" | "error";
+  parseError?: string;
   /** Indexed by 0-based page. Filled lazily by LiteParse `isComplex()`. */
   signals?: PageSignals[];
   /** Keyed by 0-based sourcePageIndex. Populated lazily by LiteParse worker. */

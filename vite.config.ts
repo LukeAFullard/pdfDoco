@@ -22,8 +22,8 @@ export default defineConfig({
       injectRegister: "auto",
       includeAssets: ["favicon.svg"],
       workbox: {
-        // Precache app shell and bundled UI .woff2 fonts offline; keep large WASM and PDF embedding fonts lazy.
-        globPatterns: ["**/*.{js,css,html,woff2,svg}"],
+        // Precache app shell, .mjs workers (pdf.worker/ort), and bundled UI .woff2 fonts offline; keep large WASM and PDF embedding fonts lazy.
+        globPatterns: ["**/*.{js,mjs,css,html,woff2,svg}"],
         globIgnores: ["**/*.wasm", "fonts/**"],
         runtimeCaching: [
           {

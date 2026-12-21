@@ -272,4 +272,155 @@ describe("exportPdf", () => {
 
     expect(staleExtracted).not.toContain("PDFDOCO_INVISIBLE_OCR_SENTINEL");
   });
+
+  it("batches copyPages so shared fonts are not duplicated per page", async () => {
+    const { StandardFonts } = await import("@cantoo/pdf-lib");
+    const big = await PDFDocument.create();
+    // Embed real LiberationSans TTF (~400 KB) shared across all 20 pages
+    const fontBytes = new Uint8Array(
+      readFileSync(join(process.cwd(), "public", "fonts", "LiberationSans-Regular.ttf"))
+    );
+    const { default: fk } = await import("@cantoo/fontkit");
+    big.registerFontkit(fk);
+    const embeddedFont = await big.embedFont(fontBytes, { subset: true });
+    for (let i = 0; i < 20; i++) {
+      const p = big.addPage([600, 800]);
+      p.drawText(`Page ${i + 1} sharing one embedded TTF font across twenty pages`, {
+        x: 50,
+        y: 700,
+        size: 14,
+        font: embeddedFont,
+      });
+    }
+    const bigBytes = await big.save({ useObjectStreams: true });
+    const src: SourceFile = {
+      id: "big",
+      name: "big.pdf",
+      kind: "pdf",
+      bytes: bigBytes,
+      pageCount: 20,
+      pages: Array.from({ length: 20 }, () => ({
+        box: { x: 0, y: 0, width: 600, height: 800 },
+        intrinsicRotation: 0,
+      })),
+      liteParsePages: new Map(),
+      outline: [],
+      hasForm: false,
+      signatureCount: 0,
+    };
+    const g = makeGroup("g-big", "Big", src);
+    const res = await exportGroupsToPdfBytes([g], { big: src });
+    // Batched copyPages keeps exported size near original instead of duplicating font 20x
+    expect(res.bytes.byteLength).toBeLessThan(bigBytes.byteLength * 2.5);
+    expect(StandardFonts.Helvetica).toBeDefined();
+  });
+
+  it("preserves /DA, /DR, and multi-level nested /Parent form fields when merging", async () => {
+    const fa = await loadFixtureSource("fa", "forms-a.pdf");
+    const fb = await loadFixtureSource("fb", "forms-b.pdf");
+    const merged = makeGroup("g1", "MergedForms", fa);
+    merged.pages.push({
+      id: "fb-p0",
+      sourceId: fb.id,
+      sourcePageIndex: 0,
+      rotation: 0,
+      redactions: [],
+    });
+
+    const res = await exportGroupsToPdfBytes([merged], { fa, fb });
+    const out = await PDFDocument.load(res.bytes);
+    const acro = out.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+    expect(acro).toBeDefined();
+    expect(acro!.has(PDFName.of("DA"))).toBe(true);
+    expect(acro!.has(PDFName.of("DR"))).toBe(true);
+
+    // Explicit 2-level nested /Parent hierarchy: root -> mid -> leaf widget
+    const makeNested = async (val: string) => {
+      const { PDFString } = await import("@cantoo/pdf-lib");
+      const d = await PDFDocument.create();
+      const pg = d.addPage([600, 800]);
+      const root = d.context.obj({ T: PDFString.of("section"), Kids: [] });
+      const rootRef = d.context.register(root);
+      const mid = d.context.obj({ T: PDFString.of("group"), Parent: rootRef, Kids: [] });
+      const midRef = d.context.register(mid);
+      const leaf = d.context.obj({
+        Type: "Annot",
+        Subtype: "Widget",
+        FT: "Tx",
+        T: PDFString.of("leaf"),
+        V: PDFString.of(val),
+        Rect: [50, 700, 200, 724],
+        Parent: midRef,
+      });
+      const leafRef = d.context.register(leaf);
+      mid.set(PDFName.of("Kids"), d.context.obj([leafRef]));
+      root.set(PDFName.of("Kids"), d.context.obj([midRef]));
+      pg.node.set(PDFName.of("Annots"), d.context.obj([leafRef]));
+      d.catalog.set(
+        PDFName.of("AcroForm"),
+        d.context.register(d.context.obj({ Fields: [rootRef] }))
+      );
+      return await d.save();
+    };
+    const naBytes = await makeNested("one");
+    const nbBytes = await makeNested("two");
+    const mkSrc = (id: string, bytes: Uint8Array): SourceFile => ({
+      id,
+      name: `${id}.pdf`,
+      kind: "pdf",
+      bytes,
+      pageCount: 1,
+      pages: [{ box: { x: 0, y: 0, width: 600, height: 800 }, intrinsicRotation: 0 }],
+      liteParsePages: new Map(),
+      outline: [],
+      hasForm: true,
+      signatureCount: 0,
+    });
+    const na = mkSrc("na", naBytes);
+    const nb = mkSrc("nb", nbBytes);
+    const nestedGroup: DocGroup = {
+      id: "gn",
+      name: "Nested",
+      colorToken: "#2A4BD7",
+      pages: [
+        { id: "n1", sourceId: "na", sourcePageIndex: 0, rotation: 0, redactions: [] },
+        { id: "n2", sourceId: "nb", sourcePageIndex: 0, rotation: 0, redactions: [] },
+      ],
+    };
+    const nRes = await exportGroupsToPdfBytes([nestedGroup], { na, nb });
+    const nOut = await PDFDocument.load(nRes.bytes);
+    const names = nOut.getForm().getFields().map((f) => f.getName()).sort();
+    expect(names).toEqual(["section.group.leaf", "section_2.group.leaf"]);
+  });
+
+  it("embeds CJK, Arabic, Devanagari, and Korean OCR text losslessly via glyphless Type0 ToUnicode CMap", async () => {
+    const src = await loadFixtureSource("uni", "geom-mixed-sizes.pdf");
+    const fontBytes = new Uint8Array(
+      readFileSync(join(process.cwd(), "public", "fonts", "LiberationSans-Regular.ttf"))
+    );
+    const g = makeGroup("g-uni", "UnicodeOcr", src, [0]);
+    g.pages[0].ocrOverlay = [
+      { text: "東京都の報告書", bbox: { x: 0.1, y: 0.15, width: 0.4, height: 0.04 }, confidence: 0.99 },
+      { text: "فاتورة", bbox: { x: 0.1, y: 0.25, width: 0.3, height: 0.04 }, confidence: 0.99 },
+      { text: "नमस्ते", bbox: { x: 0.1, y: 0.35, width: 0.3, height: 0.04 }, confidence: 0.99 },
+      { text: "영수증", bbox: { x: 0.1, y: 0.45, width: 0.3, height: 0.04 }, confidence: 0.99 },
+    ];
+    g.pages[0].ocrStale = false;
+
+    const res = await exportGroupsToPdfBytes([g], { uni: src }, { unicodeFontBytes: fontBytes });
+    const task = pdfjsLib.getDocument({ data: res.bytes.slice(), verbosity: 0 });
+    const pj = await task.promise;
+    const p1 = await pj.getPage(1);
+    const content = await p1.getTextContent();
+    const extracted = content.items
+      .map((item) => ("str" in item ? item.str : ""))
+      .join(" ");
+    p1.cleanup();
+    await task.destroy();
+
+    expect(extracted).toContain("東京都の報告書");
+    expect(extracted).toContain("فاتورة");
+    expect(extracted).toContain("नमस्ते");
+    expect(extracted).toContain("영수증");
+  });
 });

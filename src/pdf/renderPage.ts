@@ -43,6 +43,51 @@ export function safeDpiForSize(widthPt: number, heightPt: number, desiredDpi = 3
 }
 
 /**
+ * Estimates a scan's native DPI from stored image dimensions or PDF paintImageXObject ops,
+ * clamped to [150, 600] and capped within Safari's 16 MP canvas ceiling.
+ */
+export async function estimateCleanScanExportDpi(
+  page: PageRef,
+  source: SourceFile
+): Promise<number> {
+  const geom = source.pages[page.sourcePageIndex];
+  const widthIn = Math.max(0.1, geom.box.width / 72);
+  let pixelWidth = geom.nativePixelWidth ?? 0;
+
+  if (!pixelWidth && source.kind === "pdf") {
+    try {
+      const doc = getCachedPdfDoc(source.id);
+      if (doc) {
+        const pdfPage = await doc.getPage(page.sourcePageIndex + 1);
+        try {
+          const ops = await pdfPage.getOperatorList();
+          // OPS.paintImageXObject === 85 in pdf.js
+          for (let i = 0; i < ops.fnArray.length; i++) {
+            if (ops.fnArray[i] === 85) {
+              const name = ops.argsArray[i]?.[0];
+              if (typeof name === "string" && pdfPage.objs.has(name)) {
+                const img = pdfPage.objs.get(name) as { width?: number } | undefined;
+                if (img?.width && img.width > pixelWidth) {
+                  pixelWidth = img.width;
+                }
+              }
+            }
+          }
+        } finally {
+          pdfPage.cleanup();
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  const rawDpi = pixelWidth > 0 ? Math.round(pixelWidth / widthIn) : 300;
+  const clamped = Math.max(150, Math.min(600, rawDpi));
+  return safeDpiForSize(geom.box.width, geom.box.height, clamped);
+}
+
+/**
  * Renders an unrotated, uncropped source raster (used as input for Clean Scan caching).
  */
 async function renderRawSourceToCanvas(

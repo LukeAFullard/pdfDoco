@@ -53,6 +53,9 @@ interface QuickPeekModalProps {
     opts: { preset: CleanScanSpec["preset"]; deskew: boolean; angleByPageId?: Record<string, number>; clear?: boolean }
   ) => void;
   onMakeSearchable?: (pageIds: string[]) => void;
+  onEnsureSourcesParsed?: (
+    sourceIds: string[]
+  ) => Promise<{ sources: Record<string, SourceFile>; failed: Array<{ name: string; error: string }> }>;
   onDelete: (pageId: string) => void;
   onToast: (msg: string, tone?: ToastTone) => void;
   onClose: () => void;
@@ -76,6 +79,7 @@ export function QuickPeekModal({
   onDeleteRedaction,
   onApplyCleanScan,
   onMakeSearchable,
+  onEnsureSourcesParsed,
   onDelete,
   onToast,
   onClose,
@@ -404,6 +408,7 @@ export function QuickPeekModal({
             group={activeGroup}
             sources={sources}
             zoom={zoom}
+            onEnsureSourcesParsed={onEnsureSourcesParsed}
             onAddRedaction={onAddRedaction}
             onAddRedactionsBatch={onAddRedactionsBatch}
             onUpdateRedaction={onUpdateRedaction}

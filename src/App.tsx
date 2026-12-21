@@ -26,21 +26,18 @@ import { cachePdfDoc, evictUnusedPdfDocs, loadPdfMetadata } from "./pdf/pdfjs";
 import { parseDocumentInWorker } from "./pdf/liteparseClient";
 import { ingestImageFile } from "./pdf/imageInput";
 import {
-  exportGroupsAsZip,
-  exportGroupsToPdfBytes,
-  triggerDownload,
-  type CleanScanExportRaster,
-} from "./pdf/exportPdf";
-import { exportGroupWithRedactions } from "./pdf/exportRedacted";
-import { ensureCleanedSourceCanvas, renderWorkspacePageToCanvas, safeDpiForSize } from "./pdf/renderPage";
+  ensureCleanedSourceCanvas,
+  estimateCleanScanExportDpi,
+  renderWorkspacePageToCanvas,
+} from "./pdf/renderPage";
 import { evictUnusedCleanScans } from "./pdf/cleanScanCache";
-import { loadUnicodeFontBytes } from "./pdf/unicodeFont";
 import { runProgressivePageOcr, selectPagesNeedingOcr } from "./pdf/ocrRunner";
 import { isModelPackCached } from "./ml/modelStore";
 import { terminateMlWorker } from "./ml/mlClient";
 import type { ModelPackId } from "./ml/modelRegistry";
 import { CrossDocSearchIndex } from "./search/searchEngine";
-import type { PageRef, SourceFile, ToastMessage, ToastTone } from "./state/types";
+import type { CleanScanExportRaster } from "./pdf/exportPdf";
+import type { DocGroup, PageRef, SourceFile, SrcRect, ToastMessage, ToastTone } from "./state/types";
 
 const MAX_SOFT_BYTES = 500 * 1024 * 1024; // 500 MB soft browser memory warning
 
@@ -49,6 +46,13 @@ interface PendingPassword {
   bytes: Uint8Array;
   wrongPassword: boolean;
   resolve: (source: SourceFile | null) => void;
+}
+
+interface PendingRedactionElsewhere {
+  bytes: Uint8Array;
+  filename: string;
+  group: DocGroup;
+  matches: Array<{ text: string; pages: number[] }>;
 }
 
 function getInitialTheme(): "light" | "dark" {
@@ -70,6 +74,15 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(
+    target.closest(
+      'button, a[href], summary, input, textarea, select, [role="button"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"]'
+    )
+  );
+}
+
 export default function App() {
   const [state, dispatch] = useReducer(workspaceReducer, initialWorkspaceState);
   const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
@@ -83,6 +96,8 @@ export default function App() {
   const [indexingCount, setIndexingCount] = useState(0);
   const [showAbout, setShowAbout] = useState(false);
   const [pendingPassword, setPendingPassword] = useState<PendingPassword | null>(null);
+  const [pendingRedactionElsewhere, setPendingRedactionElsewhere] =
+    useState<PendingRedactionElsewhere | null>(null);
   const [ocrProgress, setOcrProgress] = useState<{ current: number; total: number } | null>(null);
   const [pendingOcrConsent, setPendingOcrConsent] = useState<{
     pageIds: string[];
@@ -95,6 +110,9 @@ export default function App() {
   const searchIndexRef = useRef<CrossDocSearchIndex>(new CrossDocSearchIndex());
   const dragDepthRef = useRef(0);
   const ocrAbortRef = useRef<AbortController | null>(null);
+  const sourcesRef = useRef<Record<string, SourceFile>>(state.sources);
+  sourcesRef.current = state.sources;
+  const parsePromisesRef = useRef<Map<string, Promise<SourceFile | null>>>(new Map());
 
   const pushToast = useCallback((message: string, tone: ToastTone = "info") => {
     const id = makeId("toast");
@@ -159,22 +177,78 @@ export default function App() {
     return [...activeIds].some((id) => state.sources[id]?.wasEncrypted);
   }, [state.groups, state.sources]);
 
-  const kickOffBackgroundParse = useCallback(
-    (source: SourceFile) => {
-      if (source.kind !== "pdf") return;
-      setIndexingCount((c) => c + 1);
-      parseDocumentInWorker(source.bytes, source.pages, source.password)
-        .then(({ signals, pages }) => {
-          dispatch({ type: "UPDATE_SOURCE_PARSE", sourceId: source.id, signals, pages });
-        })
-        .catch(() => {
-          // Non-fatal: Organizer & PDF export still work cleanly without LiteParse
-        })
-        .finally(() => {
-          setIndexingCount((c) => Math.max(0, c - 1));
+  const kickOffBackgroundParse = useCallback((source: SourceFile): Promise<SourceFile | null> => {
+    if (source.kind !== "pdf") return Promise.resolve(source);
+    const existing = parsePromisesRef.current.get(source.id);
+    if (existing) return existing;
+
+    dispatch({ type: "SET_SOURCE_PARSE_STATUS", sourceId: source.id, status: "parsing" });
+    setIndexingCount((c) => c + 1);
+
+    const promise = parseDocumentInWorker(source.bytes, source.pages, source.password)
+      .then(({ signals, pages }) => {
+        dispatch({ type: "UPDATE_SOURCE_PARSE", sourceId: source.id, signals, pages });
+        const nextMap = new Map(sourcesRef.current[source.id]?.liteParsePages ?? source.liteParsePages);
+        for (const p of pages) nextMap.set(p.pageIndex, p);
+        const updated: SourceFile = {
+          ...(sourcesRef.current[source.id] ?? source),
+          signals,
+          liteParsePages: nextMap,
+          parseStatus: "done",
+          parseError: undefined,
+        };
+        sourcesRef.current = { ...sourcesRef.current, [source.id]: updated };
+        return updated;
+      })
+      .catch((err: unknown) => {
+        const msg = (err as Error)?.message || "Text extraction failed";
+        dispatch({
+          type: "SET_SOURCE_PARSE_STATUS",
+          sourceId: source.id,
+          status: "error",
+          error: msg,
         });
+        const failedSrc: SourceFile = {
+          ...(sourcesRef.current[source.id] ?? source),
+          parseStatus: "error",
+          parseError: msg,
+        };
+        sourcesRef.current = { ...sourcesRef.current, [source.id]: failedSrc };
+        return null;
+      })
+      .finally(() => {
+        setIndexingCount((c) => Math.max(0, c - 1));
+      });
+
+    parsePromisesRef.current.set(source.id, promise);
+    return promise;
+  }, []);
+
+  const ensureSourcesParsed = useCallback(
+    async (
+      sourceIds: string[]
+    ): Promise<{ sources: Record<string, SourceFile>; failed: Array<{ name: string; error: string }> }> => {
+      const failed: Array<{ name: string; error: string }> = [];
+      for (const id of new Set(sourceIds)) {
+        const src = sourcesRef.current[id];
+        if (!src || src.kind !== "pdf") continue;
+        if (src.parseStatus === "done") continue;
+        if (src.parseStatus === "error") {
+          failed.push({ name: src.name, error: src.parseError ?? "Text extraction failed" });
+          continue;
+        }
+        const res = await kickOffBackgroundParse(src);
+        if (!res) {
+          const latest = sourcesRef.current[id];
+          failed.push({
+            name: latest?.name ?? src.name,
+            error: latest?.parseError ?? "Text extraction failed",
+          });
+        }
+      }
+      return { sources: { ...sourcesRef.current }, failed };
     },
-    []
+    [kickOffBackgroundParse]
   );
 
   const ingestPdfFile = useCallback(
@@ -354,6 +428,7 @@ export default function App() {
         return;
       }
       if (e.key === " ") {
+        if (isInteractiveTarget(e.target)) return;
         if (peekPageId) {
           e.preventDefault();
           setPeekPageId(null);
@@ -391,8 +466,8 @@ export default function App() {
   const renderCleanScanForExport = useCallback(
     async (page: PageRef, source: SourceFile): Promise<CleanScanExportRaster> => {
       const geom = source.pages[page.sourcePageIndex];
-      const safeDpi = safeDpiForSize(geom.box.width, geom.box.height, 300);
-      const targetWidth = Math.max(1, Math.round((geom.box.width / 72) * safeDpi));
+      const nativeDpi = await estimateCleanScanExportDpi(page, source);
+      const targetWidth = Math.max(1, Math.round((geom.box.width / 72) * nativeDpi));
       const { canvas, angleDeg } = await ensureCleanedSourceCanvas(page, source, targetWidth);
       const mime: "image/png" | "image/jpeg" =
         page.cleanScan?.preset === "bw" ? "image/png" : "image/jpeg";
@@ -487,12 +562,29 @@ export default function App() {
         const hasRedactions = allExportPages.some((p) => p.redactions.length > 0);
         const hasCleanScans = allExportPages.some((p) => Boolean(p.cleanScan));
         const hasOcrOverlays = allExportPages.some((p) => Boolean(p.ocrOverlay?.length));
-        const fontBytes =
+
+        let latestSources = state.sources;
+        if (hasRedactions) {
+          const parsed = await ensureSourcesParsed(allExportPages.map((p) => p.sourceId));
+          latestSources = parsed.sources;
+          for (const f of parsed.failed) {
+            pushToast(
+              `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
+              "warning"
+            );
+          }
+        }
+
+        const [{ exportGroupsToPdfBytes, triggerDownload }, fontMod] = await Promise.all([
+          import("./pdf/exportPdf"),
           hasRedactions || hasCleanScans || hasOcrOverlays
-            ? await loadUnicodeFontBytes()
-            : undefined;
+            ? import("./pdf/unicodeFont")
+            : Promise.resolve(null),
+        ]);
+        const fontBytes = fontMod ? await fontMod.loadUnicodeFontBytes() : undefined;
 
         if (hasRedactions) {
+          const { exportGroupWithRedactions } = await import("./pdf/exportRedacted");
           const virtualGroup =
             groupsToExport.length === 1
               ? groupsToExport[0]
@@ -508,7 +600,7 @@ export default function App() {
 
           const res = await exportGroupWithRedactions(
             virtualGroup,
-            state.sources,
+            latestSources,
             fontBytes!,
             async (pg, src, dpi, background) => {
               const c = document.createElement("canvas");
@@ -522,14 +614,18 @@ export default function App() {
             undefined,
             hasCleanScans ? renderCleanScanForExport : undefined
           );
+          if (res.check.status === "elsewhere") {
+            setPendingRedactionElsewhere({
+              bytes: res.bytes,
+              filename: outName,
+              group: virtualGroup,
+              matches: res.check.matches,
+            });
+            return;
+          }
           triggerDownload(res.bytes, outName, "application/pdf");
           if (res.check.status === "verified") {
             pushToast(`Verified: no redacted text found in ${outName}`, "success");
-          } else if (res.check.status === "elsewhere") {
-            pushToast(
-              `Exported ${outName} — redacted text still appears unredacted on other pages.`,
-              "warning"
-            );
           } else {
             pushToast(
               `Exported ${outName} — nothing to verify (no readable text under boxes).`,
@@ -539,7 +635,7 @@ export default function App() {
           return;
         }
 
-        const res = await exportGroupsToPdfBytes(groupsToExport, state.sources, {
+        const res = await exportGroupsToPdfBytes(groupsToExport, latestSources, {
           renderCleanScan: hasCleanScans ? renderCleanScanForExport : undefined,
           unicodeFontBytes: fontBytes,
         });
@@ -552,7 +648,7 @@ export default function App() {
         setIsExporting(false);
       }
     },
-    [state.sources, renderCleanScanForExport, pushToast]
+    [state.sources, ensureSourcesParsed, renderCleanScanForExport, pushToast]
   );
 
   const handleExportMerged = useCallback(() => {
@@ -568,11 +664,34 @@ export default function App() {
       const hasAnyClean = state.groups.some((g) => g.pages.some((p) => Boolean(p.cleanScan)));
       const hasAnyRedact = state.groups.some((g) => g.pages.some((p) => p.redactions.length > 0));
       const hasAnyOcr = state.groups.some((g) => g.pages.some((p) => Boolean(p.ocrOverlay?.length)));
-      const fontBytes =
-        hasAnyClean || hasAnyRedact || hasAnyOcr ? await loadUnicodeFontBytes() : undefined;
+
+      let latestSources = state.sources;
+      if (hasAnyRedact) {
+        const allIds = state.groups.flatMap((g) => g.pages.map((p) => p.sourceId));
+        const parsed = await ensureSourcesParsed(allIds);
+        latestSources = parsed.sources;
+        for (const f of parsed.failed) {
+          pushToast(
+            `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
+            "warning"
+          );
+        }
+      }
+
+      const [{ exportGroupsAsZip, exportGroupsToPdfBytes, triggerDownload }, fontMod] =
+        await Promise.all([
+          import("./pdf/exportPdf"),
+          hasAnyClean || hasAnyRedact || hasAnyOcr
+            ? import("./pdf/unicodeFont")
+            : Promise.resolve(null),
+        ]);
+      const fontBytes = fontMod ? await fontMod.loadUnicodeFontBytes() : undefined;
 
       if (hasAnyRedact) {
-        const { zipSync } = await import("fflate");
+        const [{ exportGroupWithRedactions }, { zipSync }] = await Promise.all([
+          import("./pdf/exportRedacted"),
+          import("fflate"),
+        ]);
         const files: Record<string, Uint8Array> = {};
         const warnings: string[] = [];
         for (const g of state.groups) {
@@ -581,7 +700,7 @@ export default function App() {
           if (g.pages.some((p) => p.redactions.length > 0)) {
             const res = await exportGroupWithRedactions(
               g,
-              state.sources,
+              latestSources,
               fontBytes!,
               async (pg, src, dpi, background) => {
                 const c = document.createElement("canvas");
@@ -595,12 +714,22 @@ export default function App() {
               undefined,
               hasAnyClean ? renderCleanScanForExport : undefined
             );
-            files[`${base}-redacted.pdf`] = res.bytes;
             if (res.check.status === "elsewhere") {
-              warnings.push(`${g.name}: redacted text still appears on other pages.`);
+              setPendingRedactionElsewhere({
+                bytes: res.bytes,
+                filename: `${base}-redacted.pdf`,
+                group: g,
+                matches: res.check.matches,
+              });
+              pushToast(
+                `Paused ZIP export: redacted text still appears unredacted in "${g.name}".`,
+                "warning"
+              );
+              return;
             }
+            files[`${base}-redacted.pdf`] = res.bytes;
           } else {
-            const res = await exportGroupsToPdfBytes([g], state.sources, {
+            const res = await exportGroupsToPdfBytes([g], latestSources, {
               renderCleanScan: hasAnyClean ? renderCleanScanForExport : undefined,
               unicodeFontBytes: fontBytes,
             });
@@ -614,7 +743,7 @@ export default function App() {
         return;
       }
 
-      const res = await exportGroupsAsZip(state.groups, state.sources, {
+      const res = await exportGroupsAsZip(state.groups, latestSources, {
         renderCleanScan: hasAnyClean ? renderCleanScanForExport : undefined,
         unicodeFontBytes: fontBytes,
       });
@@ -626,7 +755,7 @@ export default function App() {
     } finally {
       setIsExporting(false);
     }
-  }, [state.groups, state.sources, renderCleanScanForExport, pushToast]);
+  }, [state.groups, state.sources, ensureSourcesParsed, renderCleanScanForExport, pushToast]);
 
   const hasPages = flatPages.length > 0;
   const activePeekHighlights = peekPageId
@@ -834,6 +963,7 @@ export default function App() {
                 })
               }
               onMakeSearchable={(pageIds) => void startOcrForPages(pageIds)}
+              onEnsureSourcesParsed={ensureSourcesParsed}
               onDelete={(pageId) => {
                 dispatch({ type: "DELETE_PAGES", pageIds: [pageId] });
                 const remaining = flatPages.filter((p) => p.page.id !== pageId);
@@ -857,6 +987,7 @@ export default function App() {
             <FlipbookModal
               group={flipbookGroup}
               sources={state.sources}
+              onEnsureSourcesParsed={ensureSourcesParsed}
               onClose={() => setFlipbookGroupId(null)}
               onToast={pushToast}
             />
@@ -885,6 +1016,122 @@ export default function App() {
           }}
           onCancel={() => pendingPassword.resolve(null)}
         />
+      )}
+
+      {pendingRedactionElsewhere && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Redacted text found on other pages"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-[1px]"
+        >
+          <div className="w-full max-w-md rounded-panel border border-line bg-sheet p-5 text-ink shadow-xl">
+            <h2 className="text-sm font-semibold text-ink">
+              Redacted text still appears elsewhere
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
+              Download is paused so unredacted copies aren&apos;t shared accidentally:
+            </p>
+            <ul className="mt-3 max-h-40 space-y-1.5 overflow-y-auto rounded-control border border-line bg-page p-2.5 text-xs">
+              {pendingRedactionElsewhere.matches.map((m, i) => (
+                <li key={i} className="text-ink">
+                  &ldquo;<span className="font-medium">{m.text}</span>&rdquo;{" "}
+                  <span className="text-ink-soft">
+                    on p. {m.pages.join(", ")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingRedactionElsewhere(null)}
+                className="h-8 rounded-control border border-line px-3 text-xs font-medium text-ink hover:bg-cobalt-subtle"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const pending = pendingRedactionElsewhere;
+                  setPendingRedactionElsewhere(null);
+                  void import("./pdf/exportPdf").then(({ triggerDownload }) => {
+                    triggerDownload(pending.bytes, pending.filename, "application/pdf");
+                    pushToast(`Downloaded ${pending.filename}`, "warning");
+                  });
+                }}
+                className="h-8 rounded-control border border-near/50 bg-near-bg px-3 text-xs font-medium text-near hover:bg-near/20"
+              >
+                Download anyway
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const pending = pendingRedactionElsewhere;
+                  const additions: Array<{ pageId: string; rect: SrcRect }> = [];
+                  for (const m of pending.matches) {
+                    const needle = m.text.toLowerCase().trim();
+                    const parts = needle.split(/\s+/).filter(Boolean);
+                    for (const pageNum of m.pages) {
+                      const targetPage = pending.group.pages[pageNum - 1];
+                      if (!targetPage) continue;
+                      if (
+                        targetPage.ocrOverlay &&
+                        targetPage.ocrOverlay.length > 0 &&
+                        !targetPage.ocrStale
+                      ) {
+                        for (const line of targetPage.ocrOverlay) {
+                          if (line.text.toLowerCase().includes(needle)) {
+                            additions.push({ pageId: targetPage.id, rect: line.bbox });
+                          }
+                        }
+                        continue;
+                      }
+                      const targetSrc = state.sources[targetPage.sourceId];
+                      const parsed = targetSrc?.liteParsePages.get(targetPage.sourcePageIndex);
+                      if (!parsed) continue;
+                      for (let i = 0; i <= parsed.words.length - parts.length; i++) {
+                        let ok = true;
+                        for (let k = 0; k < parts.length; k++) {
+                          if (parsed.words[i + k].text.toLowerCase().trim() !== parts[k]) {
+                            ok = false;
+                            break;
+                          }
+                        }
+                        if (!ok) continue;
+                        const slice = parsed.words.slice(i, i + parts.length);
+                        const minX = Math.min(...slice.map((w) => w.rect.x));
+                        const minY = Math.min(...slice.map((w) => w.rect.y));
+                        const maxX = Math.max(...slice.map((w) => w.rect.x + w.rect.width));
+                        const maxY = Math.max(...slice.map((w) => w.rect.y + w.rect.height));
+                        additions.push({
+                          pageId: targetPage.id,
+                          rect: { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+                        });
+                      }
+                    }
+                  }
+                  setPendingRedactionElsewhere(null);
+                  if (additions.length > 0) {
+                    dispatch({ type: "ADD_REDACTIONS_BATCH", items: additions });
+                    pushToast(
+                      `Added ${additions.length} redaction boxes — re-export to verify clean`,
+                      "success"
+                    );
+                  } else {
+                    pushToast(
+                      "Could not locate matching boxes automatically — open Redact mode to cover them manually.",
+                      "warning"
+                    );
+                  }
+                }}
+                className="h-8 rounded-control bg-cobalt px-3 text-xs font-medium text-white hover:bg-cobalt-hover dark:text-[#0F141A]"
+              >
+                Redact these too
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {pendingOcrConsent && (
