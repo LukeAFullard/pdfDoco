@@ -15,11 +15,14 @@ import { Scissors } from "lucide-react";
 import { GroupHeader } from "./GroupHeader";
 import { PageCard } from "./PageCard";
 import type { DocGroup, SourceFile } from "../state/types";
+import type { PageSearchHit } from "../search/searchEngine";
 
 interface OrganizerCanvasProps {
   groups: DocGroup[];
   sources: Record<string, SourceFile>;
   selectedIds: string[];
+  searchHits?: Map<string, PageSearchHit>;
+  hasActiveSearch?: boolean;
   onSelectPage: (pageId: string, e: React.MouseEvent) => void;
   onRotatePage: (pageId: string) => void;
   onPeekPage: (pageId: string) => void;
@@ -37,6 +40,8 @@ function SortableGroup({
   group,
   sources,
   selectedSet,
+  searchHits,
+  hasActiveSearch,
   onSelectPage,
   onRotatePage,
   onPeekPage,
@@ -49,6 +54,8 @@ function SortableGroup({
   group: DocGroup;
   sources: Record<string, SourceFile>;
   selectedSet: Set<string>;
+  searchHits?: Map<string, PageSearchHit>;
+  hasActiveSearch?: boolean;
   onSelectPage: (pageId: string, e: React.MouseEvent) => void;
   onRotatePage: (pageId: string) => void;
   onPeekPage: (pageId: string) => void;
@@ -94,6 +101,7 @@ function SortableGroup({
           {group.pages.map((page, idx) => {
             const source = sources[page.sourceId];
             if (!source) return null;
+            const hit = searchHits?.get(page.id);
             return (
               <div key={page.id} className="relative">
                 <PageCard
@@ -102,6 +110,8 @@ function SortableGroup({
                   source={source}
                   groupColor={group.colorToken}
                   isSelected={selectedSet.has(page.id)}
+                  searchMatchCount={hit?.matchCount}
+                  isSearchDimmed={Boolean(hasActiveSearch && !hit)}
                   onSelect={(e) => {
                     e.stopPropagation();
                     onSelectPage(page.id, e);
@@ -139,6 +149,8 @@ export function OrganizerCanvas({
   groups,
   sources,
   selectedIds,
+  searchHits,
+  hasActiveSearch,
   onSelectPage,
   onRotatePage,
   onPeekPage,
@@ -236,6 +248,8 @@ export function OrganizerCanvas({
               group={group}
               sources={sources}
               selectedSet={selectedSet}
+              searchHits={searchHits}
+              hasActiveSearch={hasActiveSearch}
               onSelectPage={onSelectPage}
               onRotatePage={onRotatePage}
               onPeekPage={onPeekPage}

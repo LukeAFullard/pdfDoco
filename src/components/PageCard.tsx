@@ -12,6 +12,8 @@ interface PageCardProps {
   source: SourceFile;
   groupColor: string;
   isSelected: boolean;
+  searchMatchCount?: number;
+  isSearchDimmed?: boolean;
   onSelect: (e: React.MouseEvent) => void;
   onRotate: () => void;
   onPeek: () => void;
@@ -24,6 +26,8 @@ export function PageCard({
   source,
   groupColor,
   isSelected,
+  searchMatchCount,
+  isSearchDimmed,
   onSelect,
   onRotate,
   onPeek,
@@ -97,7 +101,7 @@ export function PageCard({
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.35 : 1,
+    opacity: isDragging ? 0.35 : isSearchDimmed ? 0.38 : 1,
   };
 
   return (
@@ -115,10 +119,12 @@ export function PageCard({
         onPeek();
       }}
       data-page-id={page.id}
-      className={`group relative flex cursor-grab flex-col rounded-panel border bg-sheet p-2 transition-colors select-none active:cursor-grabbing ${
+      className={`group relative flex cursor-grab flex-col rounded-panel border bg-sheet p-2 transition-all select-none active:cursor-grabbing ${
         isSelected
           ? "border-cobalt ring-2 ring-cobalt/30"
-          : "border-line hover:border-cobalt/50"
+          : searchMatchCount
+            ? "border-accent ring-1 ring-accent/40"
+            : "border-line hover:border-cobalt/50"
       }`}
     >
       {/* Thumbnail surface */}
@@ -133,10 +139,7 @@ export function PageCard({
             src={imgUrl}
             alt={`${source.name} page ${pageNumberInGroup}`}
             draggable={false}
-            style={{
-              transform: `rotate(${page.rotation}deg)`,
-              maxWidth: page.rotation === 90 || page.rotation === 270 ? "100%" : "100%",
-            }}
+            style={{ transform: `rotate(${page.rotation}deg)` }}
             className="h-full w-full object-contain"
           />
         ) : (
@@ -154,6 +157,13 @@ export function PageCard({
         >
           <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
         </span>
+
+        {/* Search hit badge */}
+        {searchMatchCount !== undefined && searchMatchCount > 0 && (
+          <span className="tabular absolute bottom-1.5 left-1.5 rounded-control bg-near-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-near shadow-sm">
+            {searchMatchCount} {searchMatchCount === 1 ? "hit" : "hits"}
+          </span>
+        )}
 
         {/* Hover quick actions */}
         <div
@@ -173,7 +183,7 @@ export function PageCard({
           <button
             type="button"
             onClick={onPeek}
-            title="Quick peek (Space)"
+            title="Open Page Studio (Space)"
             aria-label={`Preview page ${pageNumberInGroup}`}
             className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
           >
@@ -204,6 +214,7 @@ export function PageCard({
           </span>
         </div>
         <span className="tabular truncate font-mono text-[10px] text-ink-soft" title={source.name}>
+          {page.crop ? "cropped " : ""}
           {effectiveRot !== 0 ? `${effectiveRot}°` : ""}
         </span>
       </div>

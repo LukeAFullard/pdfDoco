@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { SearchOutput } from "./search/searchEngine";
 
 vi.mock("./pdf/pdfjs", () => ({
   loadPdfMetadata: vi.fn(),
@@ -9,7 +10,15 @@ vi.mock("./pdf/pdfjs", () => ({
   startRenderPdfPage: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
 }));
 
+vi.mock("./pdf/liteparseClient", () => ({
+  parseDocumentInWorker: vi.fn(() => new Promise(() => {})),
+  extractPageImagesInWorker: vi.fn(() => Promise.resolve([])),
+  checkPdfComplexity: vi.fn(() => Promise.resolve([])),
+  terminateLiteParseWorker: vi.fn(),
+}));
+
 import App from "./App";
+import { SearchBar } from "./components/SearchBar";
 
 describe("App smoke test", () => {
   it("renders calm empty drop zone with privacy line and no clutter", () => {
@@ -21,12 +30,59 @@ describe("App smoke test", () => {
     expect(screen.queryByRole("toolbar", { name: /Selected pages actions/i })).toBeNull();
   });
 
-  it("opens and closes Privacy & Licenses modal", () => {
+  it("opens and closes Privacy & Licenses modal listing minisearch", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /Privacy & licenses/i }));
     expect(screen.getByText(/Privacy & Open-Source Licenses/i)).toBeTruthy();
-    expect(screen.getByText(/pdfjs-dist/i)).toBeTruthy();
+    expect(screen.getByText(/minisearch/i)).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     expect(screen.queryByText(/Privacy & Open-Source Licenses/i)).toBeNull();
+  });
+});
+
+describe("SearchBar component", () => {
+  it("shows hit counts, fuzzy label, scan notice, and triggers Select matching pages", () => {
+    const onSelect = vi.fn();
+    const onJump = vi.fn();
+    const output: SearchOutput = {
+      query: "invocie",
+      isPhrase: false,
+      hitsByPageId: new Map(),
+      orderedHits: [
+        {
+          pageId: "p1",
+          groupId: "g1",
+          groupName: "Invoices",
+          pageNumberInGroup: 2,
+          matchCount: 3,
+          matchType: "fuzzy",
+          snippet: "Invoice #402 due net 30",
+          highlightRects: [],
+        },
+      ],
+      totalMatches: 3,
+      unsearchedScanCount: 2,
+    };
+
+    render(
+      <SearchBar
+        query="invocie"
+        isIndexing={false}
+        output={output}
+        onChangeQuery={vi.fn()}
+        onSelectMatchingPages={onSelect}
+        onJumpToHit={onJump}
+      />
+    );
+
+    expect(screen.getByText(/3 matches · 1 page/i)).toBeTruthy();
+    expect(screen.getByText("fuzzy")).toBeTruthy();
+    expect(screen.getByText(/2 scanned pages weren't searched/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Select matching pages/i }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText(/Invoice #402 due net 30/i));
+    expect(onJump).toHaveBeenCalledWith("p1");
   });
 });

@@ -123,4 +123,45 @@ describe("workspaceReducer", () => {
     });
     expect(s3.groups[0].name).toBe("renamed-doc");
   });
+
+  it("applies SET_CROP converting visual insets for rotated pages and supports Undo/Redo", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "crop.pdf", 1) }],
+    });
+    const pgId = s1.groups[0].pages[0].id;
+    const rotated = workspaceReducer(s1, { type: "ROTATE_PAGES", pageIds: [pgId], delta: 90 });
+    const cropped = workspaceReducer(rotated, {
+      type: "SET_CROP",
+      pageIds: [pgId],
+      visualInsets: { top: 20, right: 10, bottom: 30, left: 40 },
+      sources: rotated.sources,
+    });
+    // At 90° clockwise, visual top=20 maps to source left=20
+    expect(cropped.groups[0].pages[0].crop).toEqual({
+      top: 10,
+      right: 30,
+      bottom: 40,
+      left: 20,
+    });
+    const undone = workspaceReducer(cropped, { type: "UNDO" });
+    expect(undone.groups[0].pages[0].crop).toBeUndefined();
+    const cleared = workspaceReducer(cropped, {
+      type: "SET_CROP",
+      pageIds: [pgId],
+      visualInsets: undefined,
+      sources: cropped.sources,
+    });
+    expect(cleared.groups[0].pages[0].crop).toBeUndefined();
+  });
+
+  it("supports SELECT_IDS for cross-document search results", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "s.pdf", 3) }],
+    });
+    const ids = [s1.groups[0].pages[0].id, s1.groups[0].pages[2].id];
+    const s2 = workspaceReducer(s1, { type: "SELECT_IDS", pageIds: [...ids, "nonexistent"] });
+    expect(s2.selectedIds).toEqual(ids);
+  });
 });

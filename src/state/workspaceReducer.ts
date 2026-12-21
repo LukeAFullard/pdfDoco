@@ -1,4 +1,13 @@
-import type { DocGroup, PageRef, Rotation, SourceFile } from "./types";
+import type {
+  CropInsetsPt,
+  DocGroup,
+  PageRef,
+  PageSignals,
+  ParsedLitePage,
+  Rotation,
+  SourceFile,
+} from "./types";
+import { totalRotation, visualToSourceInsets } from "../pdf/coords";
 
 export const GROUP_COLORS = [
   "#2A4BD7",
@@ -45,12 +54,25 @@ export type WorkspaceAction =
   | { type: "SPLIT_GROUP_AT"; groupId: string; index: number }
   | { type: "EXTRACT_SELECTED_TO_GROUP"; name?: string }
   | { type: "ROTATE_PAGES"; pageIds: string[]; delta: 90 | -90 }
+  | {
+      type: "SET_CROP";
+      pageIds: string[];
+      visualInsets: CropInsetsPt | undefined;
+      sources: Record<string, SourceFile>;
+    }
   | { type: "DELETE_PAGES"; pageIds: string[] }
   | { type: "SELECT_SINGLE"; pageId: string }
+  | { type: "SELECT_IDS"; pageIds: string[] }
   | { type: "TOGGLE_SELECT"; pageId: string }
   | { type: "SELECT_RANGE"; pageId: string }
   | { type: "SELECT_ALL" }
   | { type: "CLEAR_SELECTION" }
+  | {
+      type: "UPDATE_SOURCE_PARSE";
+      sourceId: string;
+      signals: PageSignals[];
+      pages: ParsedLitePage[];
+    }
   | { type: "UNDO" }
   | { type: "REDO" };
 
@@ -308,6 +330,52 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return changed ? pushHistory(state, nextGroups) : state;
     }
 
+    case "SET_CROP": {
+      const idSet = new Set(action.pageIds);
+      if (idSet.size === 0) return state;
+      let changed = false;
+
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (!idSet.has(p.id)) return p;
+          if (!action.visualInsets) {
+            if (!p.crop) return p;
+            changed = true;
+            return { ...p, crop: undefined };
+          }
+          const src = action.sources[p.sourceId] ?? state.sources[p.sourceId];
+          const geom = src?.pages[p.sourcePageIndex];
+          if (!geom) return p;
+          const effRot = totalRotation(geom.intrinsicRotation, p.rotation);
+          const raw = visualToSourceInsets(action.visualInsets, effRot);
+          const minRemaining = 36;
+          let left = Math.max(0, raw.left);
+          let right = Math.max(0, raw.right);
+          let top = Math.max(0, raw.top);
+          let bottom = Math.max(0, raw.bottom);
+          if (geom.box.width - left - right < minRemaining) {
+            const avail = Math.max(0, geom.box.width - minRemaining);
+            const scale = left + right > 0 ? avail / (left + right) : 0;
+            left *= scale;
+            right *= scale;
+          }
+          if (geom.box.height - top - bottom < minRemaining) {
+            const avail = Math.max(0, geom.box.height - minRemaining);
+            const scale = top + bottom > 0 ? avail / (top + bottom) : 0;
+            top *= scale;
+            bottom *= scale;
+          }
+          const nextCrop: CropInsetsPt = { top, right, bottom, left };
+          const allZero = top === 0 && right === 0 && bottom === 0 && left === 0;
+          changed = true;
+          return { ...p, crop: allZero ? undefined : nextCrop };
+        }),
+      }));
+
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
     case "DELETE_PAGES": {
       const idSet = new Set(action.pageIds);
       if (idSet.size === 0) return state;
@@ -331,6 +399,35 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         selectedIds: [action.pageId],
         lastSelectedId: action.pageId,
       };
+
+    case "SELECT_IDS": {
+      const valid = pruneSelection(action.pageIds, state.groups);
+      return {
+        ...state,
+        selectedIds: valid,
+        lastSelectedId: valid.length > 0 ? valid[valid.length - 1] : null,
+      };
+    }
+
+    case "UPDATE_SOURCE_PARSE": {
+      const src = state.sources[action.sourceId];
+      if (!src) return state;
+      const nextMap = new Map(src.liteParsePages);
+      for (const p of action.pages) {
+        nextMap.set(p.pageIndex, p);
+      }
+      return {
+        ...state,
+        sources: {
+          ...state.sources,
+          [action.sourceId]: {
+            ...src,
+            signals: action.signals,
+            liteParsePages: nextMap,
+          },
+        },
+      };
+    }
 
     case "TOGGLE_SELECT": {
       const exists = state.selectedIds.includes(action.pageId);

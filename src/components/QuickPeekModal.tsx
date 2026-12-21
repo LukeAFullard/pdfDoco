@@ -1,34 +1,54 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  Crop,
+  Eye,
   Minus,
   Plus,
   RotateCcw,
   RotateCw,
+  ScanText,
   Trash2,
   X,
 } from "lucide-react";
 import { getCachedPdfDoc, startRenderPdfPage } from "../pdf/pdfjs";
-import type { PageRef, SourceFile } from "../state/types";
+import { srcToView, totalRotation, visiblePageSize } from "../pdf/coords";
+import { MagicCopyView } from "./MagicCopyView";
+import { SmartCropView } from "./SmartCropView";
+import type { CropInsetsPt, PageRef, SourceFile, SrcRect, ToastTone } from "../state/types";
+
+export type StudioMode = "preview" | "magic-copy" | "crop";
 
 interface QuickPeekModalProps {
-  pages: Array<{ page: PageRef; groupName: string; indexInGroup: number }>;
+  pages: Array<{ page: PageRef; groupId: string; groupName: string; indexInGroup: number }>;
   activeIndex: number;
+  mode: StudioMode;
   sources: Record<string, SourceFile>;
+  selectedIds: string[];
+  highlightRects?: SrcRect[];
+  onChangeMode: (mode: StudioMode) => void;
   onChangeIndex: (idx: number) => void;
   onRotate: (pageId: string, delta: 90 | -90) => void;
+  onApplyCrop: (pageIds: string[], visualInsets: CropInsetsPt | undefined) => void;
   onDelete: (pageId: string) => void;
+  onToast: (msg: string, tone?: ToastTone) => void;
   onClose: () => void;
 }
 
 export function QuickPeekModal({
   pages,
   activeIndex,
+  mode,
   sources,
+  selectedIds,
+  highlightRects,
+  onChangeMode,
   onChangeIndex,
   onRotate,
+  onApplyCrop,
   onDelete,
+  onToast,
   onClose,
 }: QuickPeekModalProps) {
   const [zoom, setZoom] = useState(1);
@@ -38,8 +58,18 @@ export function QuickPeekModal({
   const entry = pages[activeIndex];
   const source = entry ? sources[entry.page.sourceId] : undefined;
 
+  const groupPages = useMemo(() => {
+    if (!entry) return [];
+    return pages
+      .filter((p) => p.groupId === entry.groupId)
+      .map((p) => ({ page: p.page, pageNumber: p.indexInGroup + 1 }));
+  }, [pages, entry]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+
       if (e.key === "ArrowLeft" && activeIndex > 0) {
         onChangeIndex(activeIndex - 1);
       } else if (e.key === "ArrowRight" && activeIndex < pages.length - 1) {
@@ -48,14 +78,16 @@ export function QuickPeekModal({
         setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))));
       } else if (e.key === "-") {
         setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))));
+      } else if (e.key.toLowerCase() === "m") {
+        onChangeMode(mode === "magic-copy" ? "preview" : "magic-copy");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activeIndex, pages.length, onChangeIndex]);
+  }, [activeIndex, pages.length, mode, onChangeIndex, onChangeMode]);
 
   useEffect(() => {
-    if (!entry || !source || source.kind !== "image") {
+    if (mode !== "preview" || !entry || !source || source.kind !== "image") {
       setImgUrl(null);
       return;
     }
@@ -65,10 +97,10 @@ export function QuickPeekModal({
     const url = URL.createObjectURL(blob);
     setImgUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [entry, source]);
+  }, [mode, entry, source]);
 
   useEffect(() => {
-    if (!entry || !source || source.kind !== "pdf") return;
+    if (mode !== "preview" || !entry || !source || source.kind !== "pdf") return;
     const doc = getCachedPdfDoc(source.id);
     const canvas = canvasRef.current;
     if (!doc || !canvas) return;
@@ -79,56 +111,98 @@ export function QuickPeekModal({
       crop: entry.page.crop,
       background: "#ffffff",
     });
-    render.promise.catch(() => {
-      // cancelled
-    });
+    render.promise.catch(() => {});
     return () => render.cancel();
-  }, [entry, source, zoom]);
+  }, [mode, entry, source, zoom]);
 
   if (!entry || !source) return null;
+
+  const geom = source.pages[entry.page.sourcePageIndex];
+  const effRot = totalRotation(geom.intrinsicRotation, entry.page.rotation);
+  const visSize = visiblePageSize(geom.box, entry.page.crop, effRot);
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Quick peek preview"
+      aria-label="Page Studio"
       className="fixed inset-0 z-50 flex flex-col bg-ink/70 backdrop-blur-[2px]"
       onClick={onClose}
     >
       {/* Top toolbar */}
       <div
-        className="flex h-12 shrink-0 items-center justify-between border-b border-line bg-sheet px-4"
+        className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-sheet px-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-ink">{entry.groupName}</span>
           <span className="tabular font-mono text-xs text-ink-soft">
-            p. {entry.indexInGroup + 1} · {activeIndex + 1} / {pages.length}
+            p. {entry.indexInGroup + 1} · {activeIndex + 1}/{pages.length}
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        {/* Quiet mode switcher */}
+        <div className="flex items-center gap-0.5 rounded-control border border-line bg-page p-0.5 text-xs">
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-            aria-label="Zoom out"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+            onClick={() => onChangeMode("preview")}
+            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
+              mode === "preview" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
+            }`}
           >
-            <Minus className="h-4 w-4" />
+            <Eye className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Preview</span>
           </button>
-          <span className="tabular w-12 text-center font-mono text-xs text-ink">
-            {Math.round(zoom * 100)}%
-          </span>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
-            aria-label="Zoom in"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+            onClick={() => onChangeMode("magic-copy")}
+            title="Magic Copy (M)"
+            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
+              mode === "magic-copy"
+                ? "bg-sheet text-ink shadow-sm"
+                : "text-ink-soft hover:text-ink"
+            }`}
           >
-            <Plus className="h-4 w-4" />
+            <ScanText className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Magic Copy</span>
           </button>
+          <button
+            type="button"
+            onClick={() => onChangeMode("crop")}
+            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
+              mode === "crop" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
+            }`}
+          >
+            <Crop className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Smart Crop</span>
+          </button>
+        </div>
 
-          <span className="mx-1.5 h-4 w-px bg-line" aria-hidden="true" />
+        <div className="flex items-center gap-1">
+          {mode !== "crop" && (
+            <>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                aria-label="Zoom out"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+              >
+                <Minus className="h-4 w-4" />
+              </button>
+              <span className="tabular hidden w-11 text-center font-mono text-xs text-ink md:inline">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+                aria-label="Zoom in"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+              <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
+            </>
+          )}
 
           <button
             type="button"
@@ -158,12 +232,12 @@ export function QuickPeekModal({
             <Trash2 className="h-4 w-4" />
           </button>
 
-          <span className="mx-1.5 h-4 w-px bg-line" aria-hidden="true" />
+          <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
 
           <button
             type="button"
             onClick={onClose}
-            title="Close (Esc or Space)"
+            title="Close (Esc)"
             aria-label="Close preview"
             className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
           >
@@ -172,9 +246,9 @@ export function QuickPeekModal({
         </div>
       </div>
 
-      {/* Preview surface */}
+      {/* Mode body */}
       <div
-        className="relative flex flex-1 items-center justify-center overflow-auto p-6"
+        className="relative flex flex-1 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -187,25 +261,72 @@ export function QuickPeekModal({
           <ChevronLeft className="h-5 w-5" />
         </button>
 
-        <div className="rounded-panel border border-line bg-white p-1 shadow-lg">
-          {source.kind === "pdf" ? (
-            <canvas
-              ref={canvasRef}
-              style={{ width: `${Math.round(760 * zoom)}px`, maxWidth: "none" }}
-              className="block h-auto"
-            />
-          ) : imgUrl ? (
-            <img
-              src={imgUrl}
-              alt={source.name}
+        {mode === "preview" && (
+          <div className="flex flex-1 items-center justify-center overflow-auto p-6">
+            <div
+              className="relative rounded-panel border border-line bg-white p-1 shadow-lg"
               style={{
                 width: `${Math.round(760 * zoom)}px`,
-                transform: `rotate(${entry.page.rotation}deg)`,
+                aspectRatio: `${visSize.width} / ${visSize.height}`,
               }}
-              className="block h-auto"
-            />
-          ) : null}
-        </div>
+            >
+              {source.kind === "pdf" ? (
+                <canvas ref={canvasRef} className="block h-full w-full" />
+              ) : imgUrl ? (
+                <img
+                  src={imgUrl}
+                  alt={source.name}
+                  style={{ transform: `rotate(${entry.page.rotation}deg)` }}
+                  className="block h-full w-full object-contain"
+                />
+              ) : null}
+
+              {/* Word-level search highlights projected through srcToView */}
+              {highlightRects?.map((r, i) => {
+                const vr = srcToView(r, geom.box, entry.page.crop, effRot);
+                return (
+                  <div
+                    key={i}
+                    className="pointer-events-none absolute rounded-[2px] border border-near bg-near/30"
+                    style={{
+                      left: `${vr.x * 100}%`,
+                      top: `${vr.y * 100}%`,
+                      width: `${vr.width * 100}%`,
+                      height: `${vr.height * 100}%`,
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {mode === "magic-copy" && (
+          <MagicCopyView page={entry.page} source={source} zoom={zoom} onToast={onToast} />
+        )}
+
+        {mode === "crop" && (
+          <SmartCropView
+            activePage={entry.page}
+            groupPages={groupPages}
+            selectedIds={selectedIds}
+            sources={sources}
+            onJumpToPage={(pageId) => {
+              const idx = pages.findIndex((p) => p.page.id === pageId);
+              if (idx !== -1) onChangeIndex(idx);
+            }}
+            onApplyCrop={(pageIds, visualInsets) => {
+              onApplyCrop(pageIds, visualInsets);
+              onToast(
+                visualInsets
+                  ? `Applied crop to ${pageIds.length} ${pageIds.length === 1 ? "page" : "pages"}`
+                  : "Reset crop",
+                "success"
+              );
+              onChangeMode("preview");
+            }}
+          />
+        )}
 
         <button
           type="button"

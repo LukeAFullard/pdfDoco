@@ -1,9 +1,10 @@
-import { FolderPlus, RotateCcw, RotateCw, Trash2, X } from "lucide-react";
+import { Crop, FolderPlus, RotateCcw, RotateCw, Trash2, X } from "lucide-react";
 
 interface SelectionBarProps {
   count: number;
   onRotateLeft: () => void;
   onRotateRight: () => void;
+  onCrop: () => void;
   onExtract: () => void;
   onDelete: () => void;
   onClear: () => void;
@@ -13,6 +14,7 @@ export function SelectionBar({
   count,
   onRotateLeft,
   onRotateRight,
+  onCrop,
   onExtract,
   onDelete,
   onClear,
@@ -46,6 +48,15 @@ export function SelectionBar({
       >
         <RotateCw className="h-3.5 w-3.5" />
         <span className="hidden sm:inline">Right</span>
+      </button>
+      <button
+        type="button"
+        onClick={onCrop}
+        title="Smart crop selected pages"
+        className="inline-flex h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+      >
+        <Crop className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">Crop</span>
       </button>
       <button
         type="button"

@@ -81,6 +81,65 @@ export interface OutlineNode {
   children: OutlineNode[];
 }
 
+export interface ParsedWord {
+  text: string;
+  rect: SrcRect;
+  lineIndex: number;
+}
+
+export interface ParsedLine {
+  text: string;
+  rect: SrcRect;
+  isRunningBand: boolean;
+}
+
+export interface ParsedTableCell {
+  text: string;
+  colspan?: number;
+  rowspan?: number;
+}
+
+export interface ParsedBlock {
+  kind: string;
+  text?: string;
+  level?: number;
+  bold?: boolean;
+  italic?: boolean;
+  ordered?: boolean;
+  marker?: string;
+  lines?: string[];
+  lang?: string;
+  header?: ParsedTableCell[];
+  rows?: ParsedTableCell[][];
+  headerRows?: number;
+  rect?: SrcRect;
+}
+
+export interface ParsedLitePage {
+  pageIndex: number;
+  width: number;
+  height: number;
+  text: string;
+  markdown: string;
+  words: ParsedWord[];
+  lines: ParsedLine[];
+  blocks: ParsedBlock[];
+  /** Normalized [0..1] unrotated content bounds clamped to effective CropBox (Checkpoint #1). */
+  contentBounds?: SrcRect;
+  figureBoxes: SrcRect[];
+}
+
+export interface ExtractedPageImage {
+  id: string;
+  name: string;
+  pageIndex: number;
+  rect: SrcRect;
+  pixelWidth: number;
+  pixelHeight: number;
+  format: string;
+  bytes: Uint8Array;
+}
+
 export interface SourceFile {
   id: string;
   name: string;
@@ -101,7 +160,7 @@ export interface SourceFile {
   /** Indexed by 0-based page. Filled lazily by LiteParse `isComplex()`. */
   signals?: PageSignals[];
   /** Keyed by 0-based sourcePageIndex. Populated lazily by LiteParse worker. */
-  liteParsePages: Map<number, unknown>;
+  liteParsePages: Map<number, ParsedLitePage>;
   /** Read via pdfjs-dist getOutline() (LiteParse WASM does not emit outline). */
   outline: OutlineNode[];
   /** True when the file has an AcroForm (fillable fields). */

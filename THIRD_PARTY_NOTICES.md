@@ -7,6 +7,7 @@ It includes or depends on the following third-party open-source packages and fon
 - **React & React DOM** (`react`, `react-dom`) — Copyright (c) Meta Platforms, Inc. and affiliates.
 - **`@cantoo/pdf-lib`** — Maintained fork of `pdf-lib` (Copyright (c) Andrew Dillon / Cantoo).
 - **`fflate`** — Copyright (c) Arjun Barrett.
+- **`minisearch`** — Copyright (c) Luca Ongaro.
 - **`@dnd-kit/core`**, **`@dnd-kit/sortable`**, **`@dnd-kit/utilities`** — Copyright (c) Clauderic Demers.
 - **`lucide-react`** — ISC / MIT compatible icon library (Copyright (c) Lucide Contributors).
 - **Vite**, **Tailwind CSS**, **PostCSS**, **Autoprefixer**, **Vitest**, **Testing Library**.

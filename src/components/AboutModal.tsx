@@ -48,7 +48,7 @@ export function AboutModal({ onClose }: AboutModalProps) {
               <li>pdfjs-dist — Apache-2.0</li>
               <li>@llamaindex/liteparse-wasm — Apache-2.0 (PDFium: Apache-2.0/BSD-3)</li>
               <li>@cantoo/pdf-lib — MIT</li>
-              <li>fflate, @dnd-kit, lucide-react, React — MIT</li>
+              <li>fflate, minisearch, @dnd-kit, lucide-react, React — MIT</li>
               <li>IBM Plex Sans &amp; Mono — SIL OFL 1.1</li>
             </ul>
           </div>

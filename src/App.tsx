@@ -2,16 +2,19 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { FileUp } from "lucide-react";
 import { TopBar } from "./components/TopBar";
 import { EmptyDropZone } from "./components/EmptyDropZone";
+import { SearchBar } from "./components/SearchBar";
 import { OrganizerCanvas } from "./components/OrganizerCanvas";
 import { SelectionBar } from "./components/SelectionBar";
-import { QuickPeekModal } from "./components/QuickPeekModal";
+import { QuickPeekModal, type StudioMode } from "./components/QuickPeekModal";
 import { PasswordModal } from "./components/PasswordModal";
 import { AboutModal } from "./components/AboutModal";
 import { ToastContainer } from "./components/ToastContainer";
 import { initialWorkspaceState, makeId, workspaceReducer } from "./state/workspaceReducer";
 import { cachePdfDoc, evictUnusedPdfDocs, loadPdfMetadata } from "./pdf/pdfjs";
+import { parseDocumentInWorker } from "./pdf/liteparseClient";
 import { ingestImageFile } from "./pdf/imageInput";
 import { exportGroupsAsZip, exportGroupsToPdfBytes, triggerDownload } from "./pdf/exportPdf";
+import { CrossDocSearchIndex } from "./search/searchEngine";
 import type { SourceFile, ToastMessage, ToastTone } from "./state/types";
 
 const MAX_SOFT_BYTES = 500 * 1024 * 1024; // 500 MB soft browser memory warning
@@ -48,11 +51,16 @@ export default function App() {
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [peekPageId, setPeekPageId] = useState<string | null>(null);
+  const [studioMode, setStudioMode] = useState<StudioMode>("preview");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [indexingCount, setIndexingCount] = useState(0);
   const [showAbout, setShowAbout] = useState(false);
   const [pendingPassword, setPendingPassword] = useState<PendingPassword | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchIndexRef = useRef<CrossDocSearchIndex>(new CrossDocSearchIndex());
   const dragDepthRef = useRef(0);
 
   const pushToast = useCallback((message: string, tone: ToastTone = "info") => {
@@ -83,11 +91,16 @@ export default function App() {
     evictUnusedPdfDocs(activeSourceIds);
   }, [state.groups]);
 
-  // Flat ordered page list for Quick Peek navigation
+  // Flat ordered page list for Page Studio navigation
   const flatPages = useMemo(
     () =>
       state.groups.flatMap((g) =>
-        g.pages.map((page, indexInGroup) => ({ page, groupName: g.name, indexInGroup }))
+        g.pages.map((page, indexInGroup) => ({
+          page,
+          groupId: g.id,
+          groupName: g.name,
+          indexInGroup,
+        }))
       ),
     [state.groups]
   );
@@ -97,16 +110,31 @@ export default function App() {
     return flatPages.findIndex((p) => p.page.id === peekPageId);
   }, [flatPages, peekPageId]);
 
+  const searchOutput = useMemo(
+    () => searchIndexRef.current.search(searchQuery, state.groups, state.sources),
+    [searchQuery, state.groups, state.sources]
+  );
+
   const hasEncryptedInput = useMemo(() => {
     const activeIds = new Set(state.groups.flatMap((g) => g.pages.map((p) => p.sourceId)));
     return [...activeIds].some((id) => state.sources[id]?.wasEncrypted);
   }, [state.groups, state.sources]);
 
-  const promptForPassword = useCallback(
-    (fileName: string, bytes: Uint8Array, wrongPassword = false): Promise<SourceFile | null> =>
-      new Promise((resolve) => {
-        setPendingPassword({ fileName, bytes, wrongPassword, resolve });
-      }),
+  const kickOffBackgroundParse = useCallback(
+    (source: SourceFile) => {
+      if (source.kind !== "pdf") return;
+      setIndexingCount((c) => c + 1);
+      parseDocumentInWorker(source.bytes, source.pages, source.password)
+        .then(({ signals, pages }) => {
+          dispatch({ type: "UPDATE_SOURCE_PARSE", sourceId: source.id, signals, pages });
+        })
+        .catch(() => {
+          // Non-fatal: Organizer & PDF export still work cleanly without LiteParse
+        })
+        .finally(() => {
+          setIndexingCount((c) => Math.max(0, c - 1));
+        });
+    },
     []
   );
 
@@ -162,7 +190,7 @@ export default function App() {
         return null;
       }
     },
-    [pushToast, promptForPassword]
+    [pushToast]
   );
 
   const handleFiles = useCallback(
@@ -193,9 +221,12 @@ export default function App() {
 
       if (entries.length > 0) {
         dispatch({ type: "ADD_FILES", entries, groupImagesTogether: true });
+        for (const e of entries) {
+          kickOffBackgroundParse(e.source);
+        }
       }
     },
-    [ingestPdfFile, pushToast]
+    [ingestPdfFile, kickOffBackgroundParse, pushToast]
   );
 
   // Global drag-and-drop listeners
@@ -235,10 +266,19 @@ export default function App() {
     };
   }, [handleFiles]);
 
-  // Global keyboard shortcuts (Space peek, Undo/Redo, Delete, Esc)
+  // Global keyboard shortcuts (Ctrl/Cmd+K or /, Space peek, M Magic Copy, Undo/Redo, Delete, Esc)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (pendingPassword) return;
+      const mod = e.metaKey || e.ctrlKey;
+
+      if (mod && e.key.toLowerCase() === "k" && flatPages.length > 0 && !peekPageId) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
       if (e.key === "Escape") {
         if (showAbout) {
           setShowAbout(false);
@@ -252,7 +292,11 @@ export default function App() {
 
       if (isEditableTarget(e.target)) return;
 
-      const mod = e.metaKey || e.ctrlKey;
+      if (e.key === "/" && flatPages.length > 0 && !peekPageId) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
       if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
         dispatch({ type: "UNDO" });
@@ -263,15 +307,24 @@ export default function App() {
         dispatch({ type: "REDO" });
         return;
       }
+      if (e.key.toLowerCase() === "m" && !peekPageId && flatPages.length > 0) {
+        e.preventDefault();
+        const target = state.selectedIds[0] ?? flatPages[0].page.id;
+        setStudioMode("magic-copy");
+        setPeekPageId(target);
+        return;
+      }
       if (e.key === " ") {
         if (peekPageId) {
           e.preventDefault();
           setPeekPageId(null);
         } else if (state.selectedIds.length > 0) {
           e.preventDefault();
+          setStudioMode("preview");
           setPeekPageId(state.selectedIds[0]);
         } else if (flatPages.length > 0) {
           e.preventDefault();
+          setStudioMode("preview");
           setPeekPageId(flatPages[0].page.id);
         }
         return;
@@ -336,6 +389,9 @@ export default function App() {
   }, [state.groups, state.sources, pushToast]);
 
   const hasPages = flatPages.length > 0;
+  const activePeekHighlights = peekPageId
+    ? searchOutput.hitsByPageId.get(peekPageId)?.highlightRects
+    : undefined;
 
   return (
     <div className="min-h-screen bg-page text-ink">
@@ -374,29 +430,52 @@ export default function App() {
           onBrowse={() => fileInputRef.current?.click()}
         />
       ) : (
-        <OrganizerCanvas
-          groups={state.groups}
-          sources={state.sources}
-          selectedIds={state.selectedIds}
-          onSelectPage={handleSelectPage}
-          onRotatePage={(pageId) => dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta: 90 })}
-          onPeekPage={(pageId) => setPeekPageId(pageId)}
-          onDeletePage={(pageId) => dispatch({ type: "DELETE_PAGES", pageIds: [pageId] })}
-          onSplitGroup={(groupId, index) => dispatch({ type: "SPLIT_GROUP_AT", groupId, index })}
-          onRenameGroup={(groupId, name) => dispatch({ type: "RENAME_GROUP", groupId, name })}
-          onRemoveGroup={(groupId) => dispatch({ type: "REMOVE_GROUP", groupId })}
-          onDownloadGroup={(groupId) => {
-            const g = state.groups.find((x) => x.id === groupId);
-            if (g) void handleExportGroups([g], `${g.name}.pdf`);
-          }}
-          onMovePages={(pageIds, targetGroupId, targetIndex) =>
-            dispatch({ type: "MOVE_PAGES", pageIds, targetGroupId, targetIndex })
-          }
-          onReorderGroups={(activeGroupId, overGroupId) =>
-            dispatch({ type: "REORDER_GROUPS", activeGroupId, overGroupId })
-          }
-          onClearSelection={() => dispatch({ type: "CLEAR_SELECTION" })}
-        />
+        <>
+          <SearchBar
+            ref={searchInputRef}
+            query={searchQuery}
+            isIndexing={indexingCount > 0}
+            output={searchOutput}
+            onChangeQuery={setSearchQuery}
+            onSelectMatchingPages={() => {
+              const ids = searchOutput.orderedHits.map((h) => h.pageId);
+              dispatch({ type: "SELECT_IDS", pageIds: ids });
+            }}
+            onJumpToHit={(pageId) => {
+              setStudioMode("preview");
+              setPeekPageId(pageId);
+            }}
+          />
+
+          <OrganizerCanvas
+            groups={state.groups}
+            sources={state.sources}
+            selectedIds={state.selectedIds}
+            searchHits={searchQuery.trim() ? searchOutput.hitsByPageId : undefined}
+            hasActiveSearch={searchQuery.trim().length > 0}
+            onSelectPage={handleSelectPage}
+            onRotatePage={(pageId) => dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta: 90 })}
+            onPeekPage={(pageId) => {
+              setStudioMode("preview");
+              setPeekPageId(pageId);
+            }}
+            onDeletePage={(pageId) => dispatch({ type: "DELETE_PAGES", pageIds: [pageId] })}
+            onSplitGroup={(groupId, index) => dispatch({ type: "SPLIT_GROUP_AT", groupId, index })}
+            onRenameGroup={(groupId, name) => dispatch({ type: "RENAME_GROUP", groupId, name })}
+            onRemoveGroup={(groupId) => dispatch({ type: "REMOVE_GROUP", groupId })}
+            onDownloadGroup={(groupId) => {
+              const g = state.groups.find((x) => x.id === groupId);
+              if (g) void handleExportGroups([g], `${g.name}.pdf`);
+            }}
+            onMovePages={(pageIds, targetGroupId, targetIndex) =>
+              dispatch({ type: "MOVE_PAGES", pageIds, targetGroupId, targetIndex })
+            }
+            onReorderGroups={(activeGroupId, overGroupId) =>
+              dispatch({ type: "REORDER_GROUPS", activeGroupId, overGroupId })
+            }
+            onClearSelection={() => dispatch({ type: "CLEAR_SELECTION" })}
+          />
+        </>
       )}
 
       {/* Full-window drag-over hint when files are already loaded */}
@@ -417,6 +496,10 @@ export default function App() {
         onRotateRight={() =>
           dispatch({ type: "ROTATE_PAGES", pageIds: state.selectedIds, delta: 90 })
         }
+        onCrop={() => {
+          setStudioMode("crop");
+          setPeekPageId(state.selectedIds[0]);
+        }}
         onExtract={() => dispatch({ type: "EXTRACT_SELECTED_TO_GROUP" })}
         onDelete={() => dispatch({ type: "DELETE_PAGES", pageIds: state.selectedIds })}
         onClear={() => dispatch({ type: "CLEAR_SELECTION" })}
@@ -426,12 +509,19 @@ export default function App() {
         <QuickPeekModal
           pages={flatPages}
           activeIndex={peekIndex}
+          mode={studioMode}
           sources={state.sources}
+          selectedIds={state.selectedIds}
+          highlightRects={activePeekHighlights}
+          onChangeMode={setStudioMode}
           onChangeIndex={(idx) => {
             const next = flatPages[idx];
             if (next) setPeekPageId(next.page.id);
           }}
           onRotate={(pageId, delta) => dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta })}
+          onApplyCrop={(pageIds, visualInsets) =>
+            dispatch({ type: "SET_CROP", pageIds, visualInsets, sources: state.sources })
+          }
           onDelete={(pageId) => {
             dispatch({ type: "DELETE_PAGES", pageIds: [pageId] });
             const remaining = flatPages.filter((p) => p.page.id !== pageId);
@@ -442,6 +532,7 @@ export default function App() {
               setPeekPageId(remaining[nextIdx].page.id);
             }
           }}
+          onToast={pushToast}
           onClose={() => setPeekPageId(null)}
         />
       )}
