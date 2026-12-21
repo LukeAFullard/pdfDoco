@@ -43,7 +43,8 @@ import { terminateMlWorker } from "./ml/mlClient";
 import type { ModelPackId } from "./ml/modelRegistry";
 import { CrossDocSearchIndex } from "./search/searchEngine";
 import type { CleanScanExportRaster } from "./pdf/exportPdf";
-import type { DocGroup, PageRef, SourceFile, SrcRect, ToastMessage, ToastTone } from "./state/types";
+import type { ZipContinuationState } from "./pdf/zipContinuation";
+import type { DocGroup, PageRef, SourceFile, ToastMessage, ToastTone } from "./state/types";
 
 const MAX_SOFT_BYTES = 500 * 1024 * 1024; // 500 MB soft browser memory warning
 
@@ -59,6 +60,12 @@ interface PendingRedactionElsewhere {
   filename: string;
   group: DocGroup;
   matches: Array<{ text: string; pages: number[] }>;
+  zipContinuation?: {
+    state: ZipContinuationState;
+    latestSources: Record<string, SourceFile>;
+    fontBytes: Uint8Array | undefined;
+    hasAnyClean: boolean;
+  };
 }
 
 function getInitialTheme(): "light" | "dark" {
@@ -699,6 +706,82 @@ export default function App() {
     void handleExportGroups(state.groups, name);
   }, [state.groups, handleExportGroups]);
 
+  const continueZipWithRedactions = useCallback(
+    async (
+      zipState: ZipContinuationState,
+      latestSources: Record<string, SourceFile>,
+      fontBytes: Uint8Array | undefined,
+      hasAnyClean: boolean
+    ) => {
+      const [{ exportGroupsToPdfBytes, triggerDownload }, { exportGroupWithRedactions }, { zipSync }, { runZipExportBatches }] =
+        await Promise.all([
+          import("./pdf/exportPdf"),
+          import("./pdf/exportRedacted"),
+          import("fflate"),
+          import("./pdf/zipContinuation"),
+        ]);
+
+      const step = await runZipExportBatches(zipState, async (g) => {
+        if (g.pages.some((p) => p.redactions.length > 0)) {
+          const res = await exportGroupWithRedactions(
+            g,
+            latestSources,
+            fontBytes!,
+            async (pg, src, dpi, background) => {
+              const c = document.createElement("canvas");
+              await renderWorkspacePageToCanvas(pg, src, c, {
+                dpi,
+                background,
+                burnRedactions: false,
+              });
+              return c;
+            },
+            undefined,
+            hasAnyClean ? renderCleanScanForExport : undefined
+          );
+          return {
+            bytes: res.bytes,
+            warnings: [],
+            isRedacted: true,
+            elsewhereMatches: res.check.status === "elsewhere" ? res.check.matches : undefined,
+          };
+        }
+        const res = await exportGroupsToPdfBytes([g], latestSources, {
+          renderCleanScan: hasAnyClean ? renderCleanScanForExport : undefined,
+          unicodeFontBytes: fontBytes,
+        });
+        return { bytes: res.bytes, warnings: res.warnings, isRedacted: false };
+      });
+
+      if (step.paused) {
+        setPendingRedactionElsewhere({
+          bytes: step.paused.bytes,
+          filename: step.paused.filename,
+          group: step.paused.group,
+          matches: step.paused.matches,
+          zipContinuation: {
+            state: step.paused.continuation,
+            latestSources,
+            fontBytes,
+            hasAnyClean,
+          },
+        });
+        pushToast(
+          `Paused ZIP export: redacted text still appears unredacted in "${step.paused.group.name}".`,
+          "warning"
+        );
+        return;
+      }
+
+      if (step.files) {
+        triggerDownload(zipSync(step.files, { level: 0 }), "pdfdoco-documents.zip", "application/zip");
+        for (const w of step.warnings) pushToast(w, "warning");
+        pushToast(`Exported ${zipState.totalGroupCount} PDFs as ZIP`, "success");
+      }
+    },
+    [renderCleanScanForExport, pushToast]
+  );
+
   const handleExportZip = useCallback(async () => {
     if (state.groups.length === 0) return;
     setIsExporting(true);
@@ -722,68 +805,26 @@ export default function App() {
         }
       }
 
-      const [{ exportGroupsAsZip, exportGroupsToPdfBytes, triggerDownload }, fontMod] =
-        await Promise.all([
-          import("./pdf/exportPdf"),
-          hasAnyClean || hasAnyRedact || hasAnyOcr
-            ? import("./pdf/unicodeFont")
-            : Promise.resolve(null),
-        ]);
+      const [{ exportGroupsAsZip, triggerDownload }, fontMod] = await Promise.all([
+        import("./pdf/exportPdf"),
+        hasAnyClean || hasAnyRedact || hasAnyOcr
+          ? import("./pdf/unicodeFont")
+          : Promise.resolve(null),
+      ]);
       const fontBytes = fontMod ? await fontMod.loadUnicodeFontBytes() : undefined;
 
       if (hasAnyRedact) {
-        const [{ exportGroupWithRedactions }, { zipSync }] = await Promise.all([
-          import("./pdf/exportRedacted"),
-          import("fflate"),
-        ]);
-        const files: Record<string, Uint8Array> = {};
-        const warnings: string[] = [];
-        for (const g of state.groups) {
-          if (g.pages.length === 0) continue;
-          const base = g.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "document";
-          if (g.pages.some((p) => p.redactions.length > 0)) {
-            const res = await exportGroupWithRedactions(
-              g,
-              latestSources,
-              fontBytes!,
-              async (pg, src, dpi, background) => {
-                const c = document.createElement("canvas");
-                await renderWorkspacePageToCanvas(pg, src, c, {
-                  dpi,
-                  background,
-                  burnRedactions: false,
-                });
-                return c;
-              },
-              undefined,
-              hasAnyClean ? renderCleanScanForExport : undefined
-            );
-            if (res.check.status === "elsewhere") {
-              setPendingRedactionElsewhere({
-                bytes: res.bytes,
-                filename: `${base}-redacted.pdf`,
-                group: g,
-                matches: res.check.matches,
-              });
-              pushToast(
-                `Paused ZIP export: redacted text still appears unredacted in "${g.name}".`,
-                "warning"
-              );
-              return;
-            }
-            files[`${base}-redacted.pdf`] = res.bytes;
-          } else {
-            const res = await exportGroupsToPdfBytes([g], latestSources, {
-              renderCleanScan: hasAnyClean ? renderCleanScanForExport : undefined,
-              unicodeFontBytes: fontBytes,
-            });
-            files[`${base}.pdf`] = res.bytes;
-            warnings.push(...res.warnings);
-          }
-        }
-        triggerDownload(zipSync(files, { level: 0 }), "pdfdoco-documents.zip", "application/zip");
-        for (const w of warnings) pushToast(w, "warning");
-        pushToast(`Exported ${state.groups.length} PDFs as ZIP`, "success");
+        await continueZipWithRedactions(
+          {
+            files: {},
+            warnings: [],
+            remainingGroups: state.groups,
+            totalGroupCount: state.groups.length,
+          },
+          latestSources,
+          fontBytes,
+          hasAnyClean
+        );
         return;
       }
 
@@ -799,7 +840,14 @@ export default function App() {
     } finally {
       setIsExporting(false);
     }
-  }, [state.groups, state.sources, ensureSourcesParsed, renderCleanScanForExport, pushToast]);
+  }, [
+    state.groups,
+    state.sources,
+    ensureSourcesParsed,
+    continueZipWithRedactions,
+    renderCleanScanForExport,
+    pushToast,
+  ]);
 
   const hasPages = flatPages.length > 0;
   const activePeekHighlights = peekPageId
@@ -1085,6 +1133,13 @@ export default function App() {
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
               Download is paused so unredacted copies aren&apos;t shared accidentally:
+              {pendingRedactionElsewhere.zipContinuation && (
+                <>
+                  {" "}
+                  Continuing will include &ldquo;{pendingRedactionElsewhere.filename}&rdquo; and
+                  finish exporting the remaining ZIP files.
+                </>
+              )}
             </p>
             <ul className="mt-3 max-h-40 space-y-1.5 overflow-y-auto rounded-control border border-line bg-page p-2.5 text-xs">
               {pendingRedactionElsewhere.matches.map((m, i) => (
@@ -1109,6 +1164,27 @@ export default function App() {
                 onClick={() => {
                   const pending = pendingRedactionElsewhere;
                   setPendingRedactionElsewhere(null);
+                  if (pending.zipContinuation) {
+                    const cont = pending.zipContinuation;
+                    setIsExporting(true);
+                    void continueZipWithRedactions(
+                      {
+                        ...cont.state,
+                        files: { ...cont.state.files, [pending.filename]: pending.bytes },
+                      },
+                      cont.latestSources,
+                      cont.fontBytes,
+                      cont.hasAnyClean
+                    )
+                      .catch((err: unknown) => {
+                        pushToast(
+                          `ZIP export failed: ${(err as Error)?.message ?? "Unknown error"}`,
+                          "error"
+                        );
+                      })
+                      .finally(() => setIsExporting(false));
+                    return;
+                  }
                   void import("./pdf/exportPdf").then(({ triggerDownload }) => {
                     triggerDownload(pending.bytes, pending.filename, "application/pdf");
                     pushToast(`Downloaded ${pending.filename}`, "warning");
@@ -1122,62 +1198,26 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   const pending = pendingRedactionElsewhere;
-                  const additions: Array<{ pageId: string; rect: SrcRect }> = [];
-                  for (const m of pending.matches) {
-                    const needle = m.text.toLowerCase().trim();
-                    const parts = needle.split(/\s+/).filter(Boolean);
-                    for (const pageNum of m.pages) {
-                      const targetPage = pending.group.pages[pageNum - 1];
-                      if (!targetPage) continue;
-                      if (
-                        targetPage.ocrOverlay &&
-                        targetPage.ocrOverlay.length > 0 &&
-                        !targetPage.ocrStale
-                      ) {
-                        for (const line of targetPage.ocrOverlay) {
-                          if (line.text.toLowerCase().includes(needle)) {
-                            additions.push({ pageId: targetPage.id, rect: line.bbox });
-                          }
-                        }
-                        continue;
-                      }
-                      const targetSrc = state.sources[targetPage.sourceId];
-                      const parsed = targetSrc?.liteParsePages.get(targetPage.sourcePageIndex);
-                      if (!parsed) continue;
-                      for (let i = 0; i <= parsed.words.length - parts.length; i++) {
-                        let ok = true;
-                        for (let k = 0; k < parts.length; k++) {
-                          if (parsed.words[i + k].text.toLowerCase().trim() !== parts[k]) {
-                            ok = false;
-                            break;
-                          }
-                        }
-                        if (!ok) continue;
-                        const slice = parsed.words.slice(i, i + parts.length);
-                        const minX = Math.min(...slice.map((w) => w.rect.x));
-                        const minY = Math.min(...slice.map((w) => w.rect.y));
-                        const maxX = Math.max(...slice.map((w) => w.rect.x + w.rect.width));
-                        const maxY = Math.max(...slice.map((w) => w.rect.y + w.rect.height));
-                        additions.push({
-                          pageId: targetPage.id,
-                          rect: { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
-                        });
-                      }
-                    }
-                  }
                   setPendingRedactionElsewhere(null);
-                  if (additions.length > 0) {
-                    dispatch({ type: "ADD_REDACTIONS_BATCH", items: additions });
-                    pushToast(
-                      `Added ${additions.length} redaction boxes — re-export to verify clean`,
-                      "success"
+                  void import("./pdf/exportRedacted").then(({ findBoxesForElsewhereMatches }) => {
+                    const additions = findBoxesForElsewhereMatches(
+                      pending.matches,
+                      pending.group,
+                      state.sources
                     );
-                  } else {
-                    pushToast(
-                      "Could not locate matching boxes automatically — open Redact mode to cover them manually.",
-                      "warning"
-                    );
-                  }
+                    if (additions.length > 0) {
+                      dispatch({ type: "ADD_REDACTIONS_BATCH", items: additions });
+                      pushToast(
+                        `Added ${additions.length} redaction boxes — re-export to verify clean`,
+                        "success"
+                      );
+                    } else {
+                      pushToast(
+                        "Could not locate matching boxes automatically — open Redact mode to cover them manually.",
+                        "warning"
+                      );
+                    }
+                  });
                 }}
                 className="h-8 rounded-control bg-cobalt px-3 text-xs font-medium text-white hover:bg-cobalt-hover dark:text-[#0F141A]"
               >

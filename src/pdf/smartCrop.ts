@@ -83,6 +83,26 @@ export function getPageVisualContentRects(
   return { body, bands, figures, fallbackBounds };
 }
 
+/**
+ * Includes LiteParse `contentBounds` to protect vector charts/diagrams,
+ * while ignoring full-page background rectangles when text or figure boxes already exist.
+ */
+function shouldIncludeFallbackBounds(content: {
+  body: SrcRect[];
+  bands: SrcRect[];
+  figures: SrcRect[];
+  fallbackBounds?: SrcRect;
+}): SrcRect | undefined {
+  const fb = content.fallbackBounds;
+  if (!fb) return undefined;
+  const hasKnownBoxes =
+    content.body.length > 0 || content.bands.length > 0 || content.figures.length > 0;
+  if (hasKnownBoxes && fb.width >= 0.95 && fb.height >= 0.95) {
+    return undefined;
+  }
+  return fb;
+}
+
 /** Computes the union visual bounds across all target pages (for multi-page ghost outline). */
 export function computeGhostUnionBounds(
   pages: PageRef[],
@@ -94,16 +114,15 @@ export function computeGhostUnionBounds(
     if (!src) continue;
     const content = getPageVisualContentRects(p, src);
     all.push(...content.body, ...content.bands, ...content.figures);
-    if (content.fallbackBounds) {
-      all.push(content.fallbackBounds);
-    }
+    const fb = shouldIncludeFallbackBounds(content);
+    if (fb) all.push(fb);
   }
   return unionRects(all);
 }
 
 /**
  * Computes safe visual crop insets in PDF points across target pages with breathing padding.
- * Always includes contentBounds so vector charts/diagrams without text or raster blocks are protected.
+ * Includes non-full-page contentBounds so vector charts/diagrams without text or raster blocks are protected.
  */
 export function computeAutoTrimVisualInsets(
   pages: PageRef[],
@@ -123,9 +142,8 @@ export function computeAutoTrimVisualInsets(
     const visSize = visiblePageSize(geom.box, undefined, effRot);
     const content = getPageVisualContentRects(p, src);
     const rects: SrcRect[] = [...content.body, ...content.bands, ...content.figures];
-    if (content.fallbackBounds) {
-      rects.push(content.fallbackBounds);
-    }
+    const fb = shouldIncludeFallbackBounds(content);
+    if (fb) rects.push(fb);
     const union = unionRects(rects);
     if (!union) continue;
 
@@ -226,22 +244,21 @@ export function evaluateCropCollisions(
     }
 
     // Warn when vector/unclassified contentBounds extend outside crop beyond text/figure boxes
-    if (content.fallbackBounds && isRectOutsideCrop(content.fallbackBounds, cropRect)) {
+    const fb = shouldIncludeFallbackBounds(content);
+    if (fb && isRectOutsideCrop(fb, cropRect)) {
       const knownUnion = unionRects([...content.body, ...content.bands, ...content.figures]);
       const eps = 0.005;
       const extendsBeyondKnown =
         !knownUnion ||
-        content.fallbackBounds.x < knownUnion.x - eps ||
-        content.fallbackBounds.y < knownUnion.y - eps ||
-        content.fallbackBounds.x + content.fallbackBounds.width >
-          knownUnion.x + knownUnion.width + eps ||
-        content.fallbackBounds.y + content.fallbackBounds.height >
-          knownUnion.y + knownUnion.height + eps;
+        fb.x < knownUnion.x - eps ||
+        fb.y < knownUnion.y - eps ||
+        fb.x + fb.width > knownUnion.x + knownUnion.width + eps ||
+        fb.y + fb.height > knownUnion.y + knownUnion.height + eps;
       if (extendsBeyondKnown && (imageClips === 0 || !knownUnion)) {
         imageClips++;
-        if (page.id === activePageId) redBoxes.push(content.fallbackBounds);
+        if (page.id === activePageId) redBoxes.push(fb);
       } else if (extendsBeyondKnown && page.id === activePageId) {
-        redBoxes.push(content.fallbackBounds);
+        redBoxes.push(fb);
       }
     }
 

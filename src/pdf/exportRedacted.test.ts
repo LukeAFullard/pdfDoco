@@ -3,14 +3,17 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { zlibSync } from "fflate";
-import { PDFDocument, StandardFonts, rgb } from "@cantoo/pdf-lib";
+import { PDFDocument, PDFName, PDFString, StandardFonts, rgb } from "@cantoo/pdf-lib";
 import initLiteParse, { LiteParse } from "@llamaindex/liteparse-wasm";
 import {
   exportAndVerifyRedactedPdf,
+  findBoxesForElsewhereMatches,
   findRepeatMatchesForBox,
   type RedactExportPage,
   type VerifyBytesFn,
 } from "./exportRedacted";
+import { extractVerificationTextFromParseResult } from "./redactionVerifyExtract";
+import { rotateRectAroundCenter } from "./cleanScan";
 import { loadUnicodeFontBytes } from "./unicodeFont";
 import type { DocGroup, SourceFile } from "../state/types";
 
@@ -485,5 +488,268 @@ describe("exportRedacted", () => {
       ?.get(PDFName.of("Title"))
       ?.toString();
     expect(childTitle).toContain("Section 1.2 Form");
+  });
+
+  it("does not falsely refuse redacting metadata keywords, dates, or file sizes using LiteParse docMeta extraction", async () => {
+    const wasmBytes = readFileSync(
+      join(
+        process.cwd(),
+        "node_modules",
+        "@llamaindex",
+        "liteparse-wasm",
+        "pkg",
+        "liteparse_wasm_bg.wasm"
+      )
+    );
+    await initLiteParse({ module_or_path: wasmBytes });
+    const fontBytes = await loadUnicodeFontBytes();
+    const pngBytes = makeWhitePng(16, 16);
+
+    const verifyWithExtractor: VerifyBytesFn = async (bytes) => {
+      const lp = new LiteParse({
+        ocrEnabled: false,
+        outputFormat: "json",
+        extractAnnotations: true,
+        extractFormFields: true,
+        extractDocumentMetadata: true,
+      });
+      try {
+        const parsed = await lp.parse(bytes);
+        return extractVerificationTextFromParseResult(parsed);
+      } finally {
+        lp.free();
+      }
+    };
+
+    const phrases = ["2026", "Date", "Version", "Encrypted", "false", "123"];
+    const pages: RedactExportPage[] = [
+      {
+        visibleWidthPt: 400,
+        visibleHeightPt: 400,
+        words: phrases.map((text, i) => ({
+          text,
+          rect: { x: 0.1, y: 0.1 + i * 0.1, width: 0.3, height: 0.05 },
+        })),
+        boxes: phrases.map((_, i) => ({
+          x: 0.08,
+          y: 0.09 + i * 0.1,
+          width: 0.34,
+          height: 0.07,
+        })),
+        photographic: false,
+        renderToCanvas: async () => makeFakeCanvas(),
+        encodeCanvas: async () => pngBytes,
+        copyUntouchedInto: async () => {},
+      },
+    ];
+
+    const res = await exportAndVerifyRedactedPdf(pages, [], fontBytes, verifyWithExtractor);
+    expect(res.check.status).toBe("verified");
+  });
+
+  it("ignores untouched form field names, reports untouched link URIs/form values as elsewhere, and still blocks real /Info leaks", async () => {
+    const fontBytes = await loadUnicodeFontBytes();
+    const pngBytes = makeWhitePng(16, 16);
+
+    // 1. Form field named "Date" on untouched page 2 must NOT trigger refusal or elsewhere
+    const resNameOnly = await exportAndVerifyRedactedPdf(
+      [
+        {
+          visibleWidthPt: 400,
+          visibleHeightPt: 400,
+          words: [{ text: "Date", rect: { x: 0.1, y: 0.1, width: 0.2, height: 0.05 } }],
+          boxes: [{ x: 0.08, y: 0.08, width: 0.25, height: 0.09 }],
+          photographic: false,
+          renderToCanvas: async () => makeFakeCanvas(),
+          encodeCanvas: async () => pngBytes,
+          copyUntouchedInto: async () => {},
+        },
+        {
+          visibleWidthPt: 400,
+          visibleHeightPt: 400,
+          words: [],
+          boxes: [],
+          photographic: false,
+          renderToCanvas: async () => makeFakeCanvas(),
+          copyUntouchedInto: async (outDoc) => {
+            const p = outDoc.addPage([400, 400]);
+            const tf = outDoc.getForm().createTextField("Date");
+            tf.setText("");
+            tf.addToPage(p, { x: 50, y: 300, width: 120, height: 24 });
+          },
+        },
+      ],
+      [],
+      fontBytes,
+      async (bytes) => {
+        const lp = new LiteParse({
+          ocrEnabled: false,
+          outputFormat: "json",
+          extractAnnotations: true,
+          extractFormFields: true,
+          extractDocumentMetadata: true,
+        });
+        try {
+          return extractVerificationTextFromParseResult(await lp.parse(bytes));
+        } finally {
+          lp.free();
+        }
+      }
+    );
+    expect(resNameOnly.check.status).toBe("verified");
+
+    // 2. Link URI or form field VALUE matching redacted email on untouched page 2 -> "elsewhere" (not refused)
+    const resLinkElsewhere = await exportAndVerifyRedactedPdf(
+      [
+        {
+          visibleWidthPt: 400,
+          visibleHeightPt: 400,
+          words: [
+            { text: "alice@example.com", rect: { x: 0.1, y: 0.1, width: 0.4, height: 0.05 } },
+          ],
+          boxes: [{ x: 0.08, y: 0.08, width: 0.45, height: 0.09 }],
+          photographic: false,
+          renderToCanvas: async () => makeFakeCanvas(),
+          encodeCanvas: async () => pngBytes,
+          copyUntouchedInto: async () => {},
+        },
+        {
+          visibleWidthPt: 400,
+          visibleHeightPt: 400,
+          words: [],
+          boxes: [],
+          photographic: false,
+          renderToCanvas: async () => makeFakeCanvas(),
+          copyUntouchedInto: async (outDoc) => {
+            const p = outDoc.addPage([400, 400]);
+            const linkRef = outDoc.context.register(
+              outDoc.context.obj({
+                Type: "Annot",
+                Subtype: "Link",
+                Rect: [50, 300, 200, 320],
+                Border: [0, 0, 0],
+                A: { S: "URI", URI: PDFString.of("mailto:alice@example.com") },
+              })
+            );
+            p.node.set(PDFName.of("Annots"), outDoc.context.obj([linkRef]));
+          },
+        },
+      ],
+      [],
+      fontBytes,
+      async (bytes) => {
+        const lp = new LiteParse({
+          ocrEnabled: false,
+          outputFormat: "json",
+          extractAnnotations: true,
+          extractFormFields: true,
+          extractDocumentMetadata: true,
+        });
+        try {
+          return extractVerificationTextFromParseResult(await lp.parse(bytes));
+        } finally {
+          lp.free();
+        }
+      }
+    );
+    expect(resLinkElsewhere.check.status).toBe("elsewhere");
+    if (resLinkElsewhere.check.status === "elsewhere") {
+      expect(resLinkElsewhere.check.matches).toEqual([
+        { text: "alice@example.com", pages: [2] },
+      ]);
+    }
+
+    // 3. Real leak in /Info metadata (e.g. Title) still throws and refuses export
+    await expect(
+      exportAndVerifyRedactedPdf(
+        [
+          {
+            visibleWidthPt: 400,
+            visibleHeightPt: 400,
+            words: [{ text: "TopSecret", rect: { x: 0.1, y: 0.1, width: 0.3, height: 0.05 } }],
+            boxes: [{ x: 0.08, y: 0.08, width: 0.35, height: 0.09 }],
+            photographic: false,
+            renderToCanvas: async () => makeFakeCanvas(),
+            encodeCanvas: async () => pngBytes,
+            copyUntouchedInto: async () => {},
+          },
+        ],
+        [],
+        fontBytes,
+        async () => ({ pageTexts: [""], metaText: "Title: TopSecret memo", pageExtraTexts: [""] })
+      )
+    ).rejects.toThrow(/Redaction leak/i);
+  });
+
+  it("matches punctuation variants and applies Clean Scan deskew rotation in findBoxesForElsewhereMatches", () => {
+    const rawRect = { x: 0.2, y: 0.2, width: 0.12, height: 0.04 };
+    const src: SourceFile = {
+      id: "s1",
+      name: "doc.pdf",
+      kind: "pdf",
+      bytes: new Uint8Array(),
+      pageCount: 2,
+      pages: [
+        { box: { x: 0, y: 0, width: 600, height: 800 }, intrinsicRotation: 0 },
+        { box: { x: 0, y: 0, width: 600, height: 800 }, intrinsicRotation: 0 },
+      ],
+      liteParsePages: new Map([
+        [
+          1,
+          {
+            pageIndex: 1,
+            width: 600,
+            height: 800,
+            text: "Dear Smith, please sign (Smith).",
+            markdown: "",
+            words: [
+              { text: "Dear", rect: { x: 0.1, y: 0.2, width: 0.08, height: 0.04 }, lineIndex: 0 },
+              { text: "Smith,", rect: rawRect, lineIndex: 0 },
+              { text: "please", rect: { x: 0.35, y: 0.2, width: 0.1, height: 0.04 }, lineIndex: 0 },
+              {
+                text: "(Smith)",
+                rect: { x: 0.5, y: 0.2, width: 0.12, height: 0.04 },
+                lineIndex: 0,
+              },
+            ],
+            lines: [],
+            blocks: [],
+            figureBoxes: [],
+          },
+        ],
+      ]),
+      outline: [],
+      hasForm: false,
+      signatureCount: 0,
+    };
+
+    const group: DocGroup = {
+      id: "g1",
+      name: "doc",
+      colorToken: "#2A4BD7",
+      pages: [
+        { id: "p1", sourceId: "s1", sourcePageIndex: 0, rotation: 0, redactions: [] },
+        {
+          id: "p2",
+          sourceId: "s1",
+          sourcePageIndex: 1,
+          rotation: 0,
+          redactions: [],
+          cleanScan: { preset: "auto", deskew: true, angleDeg: 3, revision: 1 },
+        },
+      ],
+    };
+
+    const boxes = findBoxesForElsewhereMatches(
+      [{ text: "Smith", pages: [2] }],
+      group,
+      { s1: src }
+    );
+    expect(boxes).toHaveLength(2);
+    const expectedFirst = rotateRectAroundCenter(rawRect, 3);
+    expect(boxes[0].rect.x).toBeCloseTo(expectedFirst.x, 5);
+    expect(boxes[0].rect.y).toBeCloseTo(expectedFirst.y, 5);
+    expect(boxes[0].rect.width).toBeCloseTo(expectedFirst.width, 5);
+    expect(boxes[0].rect.height).toBeCloseTo(expectedFirst.height, 5);
   });
 });

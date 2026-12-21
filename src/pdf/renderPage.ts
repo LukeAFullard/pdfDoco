@@ -1,5 +1,5 @@
 import { getCachedPdfDoc, startRenderPdfPage } from "./pdfjs";
-import { insetsToCropBox, totalRotation, visiblePageSize } from "./coords";
+import { insetsToCropBox, srcToView, totalRotation, visiblePageSize } from "./coords";
 import { getCachedCleanScan, runCleanScanAsync, setCachedCleanScan } from "./cleanScanCache";
 import type { PageRef, SourceFile } from "../state/types";
 
@@ -287,7 +287,6 @@ export async function renderWorkspacePageToCanvas(
     const ctx = canvas.getContext("2d")!;
     ctx.fillStyle = "#000000";
     // Caller should pass view-space boxes if burning directly; helper handles source boxes too via coords
-    const { srcToView } = await import("./coords");
     for (const r of page.redactions) {
       const vr = srcToView(r, geom.box, page.crop, effRot);
       ctx.fillRect(

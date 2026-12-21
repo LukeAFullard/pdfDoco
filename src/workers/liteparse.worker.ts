@@ -5,6 +5,7 @@ import {
   convertExtractedImage,
   convertLiteParsePage,
 } from "../pdf/liteparseConvert";
+import { extractVerificationTextFromParseResult } from "../pdf/redactionVerifyExtract";
 import type {
   ExtractedPageImage,
   PageSignals,
@@ -50,7 +51,14 @@ export type LiteParseWorkerResponse =
       pages: ParsedLitePage[];
     }
   | { id: number; ok: true; type: "extractPageImages"; images: ExtractedPageImage[] }
-  | { id: number; ok: true; type: "verifyRedaction"; pageTexts: string[]; metaText: string }
+  | {
+      id: number;
+      ok: true;
+      type: "verifyRedaction";
+      pageTexts: string[];
+      metaText: string;
+      pageExtraTexts: string[];
+    }
   | { id: number; ok: false; error: string };
 
 let initPromise: Promise<void> | null = null;
@@ -209,24 +217,15 @@ self.onmessage = async (event: MessageEvent<LiteParseWorkerRequest>) => {
       });
       try {
         const parsed = await parser.parse(new Uint8Array(msg.bytes));
-        const pageTexts = parsed.pages.map((pg) => pg.text ?? "");
-        const metaText = [
-          parsed.creator ?? "",
-          parsed.producer ?? "",
-          JSON.stringify(parsed.docMeta ?? {}),
-          ...parsed.pages.flatMap((pg) => [
-            ...(pg.annotations ?? []).map(
-              (a) => `${a.contents ?? ""} ${a.uri ?? ""} ${a.title ?? ""}`
-            ),
-            ...(pg.formFields ?? []).map((f) => `${f.name ?? ""} ${f.value ?? ""}`),
-          ]),
-        ].join("\n");
+        const { pageTexts, metaText, pageExtraTexts } =
+          extractVerificationTextFromParseResult(parsed);
         const reply: LiteParseWorkerResponse = {
           id: msg.id,
           ok: true,
           type: "verifyRedaction",
           pageTexts,
           metaText,
+          pageExtraTexts,
         };
         self.postMessage(reply);
       } finally {

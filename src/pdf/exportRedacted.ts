@@ -57,7 +57,7 @@ export type LeakCheck =
 
 export type VerifyBytesFn = (
   bytes: Uint8Array
-) => Promise<{ pageTexts: string[]; metaText: string }>;
+) => Promise<{ pageTexts: string[]; metaText: string; pageExtraTexts?: string[] }>;
 
 const touches = (a: SrcRect, b: SrcRect) =>
   a.x < b.x + b.width + PAD &&
@@ -221,20 +221,41 @@ async function verifyRedactedBytes(
     return { bytes, check: { status: "unverifiable" }, phrasesChecked };
   }
 
+  // Also read real /Info text values directly from saved bytes (never dates or file stats).
+  const infoTexts: string[] = [];
+  try {
+    const outDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    for (const val of [
+      outDoc.getTitle(),
+      outDoc.getAuthor(),
+      outDoc.getSubject(),
+      outDoc.getKeywords(),
+      outDoc.getCreator(),
+      outDoc.getProducer(),
+    ]) {
+      if (val && val.trim()) infoTexts.push(val);
+    }
+  } catch {
+    // Ignore if metadata inspection fails; LiteParse proof below still runs.
+  }
+
   // Proof: re-parse the ACTUAL exported bytes
   const verified = await verifyBytes(bytes);
-  const pageText = verified.pageTexts.map((t) => norm(t));
-  const metaText = norm([verified.metaText, ...survivingBookmarks].join("\n"));
+  const pageCount = Math.max(verified.pageTexts.length, verified.pageExtraTexts?.length ?? 0);
+  const pageCombined = Array.from({ length: pageCount }, (_, i) =>
+    norm([verified.pageTexts[i] ?? "", verified.pageExtraTexts?.[i] ?? ""].join("\n"))
+  );
+  const docMetaText = norm([verified.metaText, ...infoTexts, ...survivingBookmarks].join("\n"));
 
   const seenElsewhere = new Set<string>();
   const matches: Array<{ text: string; pages: number[] }> = [];
 
   for (const ph of phrases) {
     const needle = norm(ph.text);
-    if (pageText[ph.outPage]?.includes(needle) || metaText.includes(needle)) {
+    if (pageCombined[ph.outPage]?.includes(needle) || docMetaText.includes(needle)) {
       throw new Error("Redaction leak on its own page or in metadata: refusing to export");
     }
-    const pagesFound = pageText.flatMap((t, i) => (t.includes(needle) ? [i + 1] : []));
+    const pagesFound = pageCombined.flatMap((t, i) => (t.includes(needle) ? [i + 1] : []));
     if (pagesFound.length > 0 && !seenElsewhere.has(needle)) {
       seenElsewhere.add(needle);
       matches.push({ text: ph.text, pages: pagesFound });
@@ -277,6 +298,18 @@ export interface RepeatMatchResult {
   phrase: string;
   matches: Array<{ pageId: string; pageNumber: number; rect: SrcRect }>;
   canSearch: boolean;
+}
+
+const stripEdgePunct = (s: string) =>
+  s.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "");
+
+function tokensMatch(candidate: string, target: string): boolean {
+  const c = norm(candidate);
+  const t = norm(target);
+  if (c === t) return true;
+  const cs = stripEdgePunct(c);
+  const ts = stripEdgePunct(t);
+  return cs.length > 0 && ts.length > 0 && cs === ts;
 }
 
 /**
@@ -327,7 +360,7 @@ export function findRepeatMatchesForBox(
     for (let i = 0; i <= otherWords.length - targetTokens.length; i++) {
       let ok = true;
       for (let k = 0; k < targetTokens.length; k++) {
-        if (norm(otherWords[i + k].text) !== targetTokens[k]) {
+        if (!tokensMatch(otherWords[i + k].text, targetTokens[k])) {
           ok = false;
           break;
         }
@@ -356,6 +389,79 @@ export function findRepeatMatchesForBox(
   });
 
   return { phrase, matches, canSearch: true };
+}
+
+/**
+ * Resolves "elsewhere" leak-check matches back to source-space redaction boxes using
+ * getPageWordsInSourceSpace (applies Clean Scan deskew rotation and whole-line fresh OCR)
+ * with punctuation-tolerant token matching.
+ */
+export function findBoxesForElsewhereMatches(
+  matches: Array<{ text: string; pages: number[] }>,
+  group: DocGroup,
+  sources: Record<string, SourceFile>
+): Array<{ pageId: string; rect: SrcRect }> {
+  const additions: Array<{ pageId: string; rect: SrcRect }> = [];
+  for (const m of matches) {
+    const needle = norm(m.text);
+    const strippedNeedle = stripEdgePunct(needle);
+    const parts = needle.split(/\s+/).filter(Boolean);
+    if (!needle || parts.length === 0) continue;
+
+    for (const pageNum of m.pages) {
+      const targetPage = group.pages[pageNum - 1];
+      if (!targetPage) continue;
+      const targetSrc = sources[targetPage.sourceId];
+      if (!targetSrc) continue;
+
+      const words = getPageWordsInSourceSpace(targetPage, targetSrc);
+      if (words.length === 0) continue;
+
+      if (words[0].isWholeOcrLine) {
+        for (const line of words) {
+          const lineNorm = norm(line.text);
+          if (
+            lineNorm.includes(needle) ||
+            (strippedNeedle.length >= 3 && lineNorm.includes(strippedNeedle))
+          ) {
+            if (!targetPage.redactions.some((r) => touches(line.rect, r))) {
+              additions.push({ pageId: targetPage.id, rect: line.rect });
+            }
+          }
+        }
+        continue;
+      }
+
+      if (words.length < parts.length) continue;
+      for (let i = 0; i <= words.length - parts.length; i++) {
+        let ok = true;
+        for (let k = 0; k < parts.length; k++) {
+          if (!tokensMatch(words[i + k].text, parts[k])) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+
+        const slice = words.slice(i, i + parts.length);
+        const minX = Math.min(...slice.map((w) => w.rect.x));
+        const minY = Math.min(...slice.map((w) => w.rect.y));
+        const maxX = Math.max(...slice.map((w) => w.rect.x + w.rect.width));
+        const maxY = Math.max(...slice.map((w) => w.rect.y + w.rect.height));
+        const union: SrcRect = {
+          x: minX,
+          y: minY,
+          width: Math.max(0, maxX - minX),
+          height: Math.max(0, maxY - minY),
+        };
+        if (!targetPage.redactions.some((r) => touches(union, r))) {
+          additions.push({ pageId: targetPage.id, rect: union });
+        }
+        i += parts.length - 1;
+      }
+    }
+  }
+  return additions;
 }
 
 function flattenOutlineTitles(nodes: OutlineNode[]): string[] {

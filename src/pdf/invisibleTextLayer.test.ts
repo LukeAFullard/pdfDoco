@@ -85,4 +85,62 @@ describe("embedInvisibleTextLayer", () => {
     );
     expect(written).toBe(0);
   });
+
+  it("generates a fontkit-valid minimal TrueType fallback font and embeds /FontFile2 + stream /CIDToGIDMap for CJK/Arabic/Devanagari", async () => {
+    const { buildMinimalGlyphlessTtf } = await import("./invisibleTextLayer");
+    const { PDFArray, PDFDict, PDFName, PDFStream } = await import("@cantoo/pdf-lib");
+
+    const ttf = buildMinimalGlyphlessTtf();
+    const fkFont = fontkit.create(Buffer.from(ttf));
+    expect("numGlyphs" in fkFont).toBe(true);
+    if ("numGlyphs" in fkFont) {
+      expect(fkFont.numGlyphs).toBe(1);
+      expect(fkFont.unitsPerEm).toBe(1000);
+    }
+
+    const doc = await PDFDocument.create();
+    doc.registerFontkit(fontkit);
+    const font = await doc.embedFont(await loadUnicodeFontBytes(), { subset: true });
+    const page = doc.addPage([600, 800]);
+    const written = embedInvisibleTextLayer(
+      page,
+      [
+        { text: "東京都の報告書", bbox: { x: 0.1, y: 0.1, width: 0.3, height: 0.04 } },
+        { text: "فاتورة", bbox: { x: 0.1, y: 0.2, width: 0.2, height: 0.04 } },
+        { text: "नमस्ते", bbox: { x: 0.1, y: 0.3, width: 0.2, height: 0.04 } },
+      ],
+      font,
+      { x: 0, y: 0, width: 600, height: 800 }
+    );
+    expect(written).toBe(3);
+
+    const bytes = await doc.save({ useObjectStreams: true });
+    const loaded = await PDFDocument.load(bytes);
+    const resources = loaded.getPage(0).node.lookup(PDFName.of("Resources"), PDFDict);
+    const fonts = resources.lookup(PDFName.of("Font"), PDFDict);
+    let foundFallback = false;
+    for (const [, val] of fonts.entries()) {
+      const fDict = loaded.context.lookupMaybe(val, PDFDict);
+      if (fDict?.get(PDFName.of("Subtype")) !== PDFName.of("Type0")) continue;
+      if (fDict?.get(PDFName.of("BaseFont"))?.toString() !== "/PDFDocoGlyphless") continue;
+      foundFallback = true;
+
+      const descendants = fDict.lookup(PDFName.of("DescendantFonts"), PDFArray);
+      const descDict = loaded.context.lookupMaybe(descendants.get(0), PDFDict);
+      expect(descDict).toBeDefined();
+
+      // CIDToGIDMap MUST be a stream (not /Identity) for Acrobat compatibility
+      const cidToGid = loaded.context.lookup(descDict!.get(PDFName.of("CIDToGIDMap"))!);
+      expect(cidToGid).toBeInstanceOf(PDFStream);
+
+      // FontDescriptor MUST embed /FontFile2 stream with /Length1
+      const fontDesc = descDict!.lookup(PDFName.of("FontDescriptor"), PDFDict);
+      const ff2 = loaded.context.lookup(fontDesc.get(PDFName.of("FontFile2"))!);
+      expect(ff2).toBeInstanceOf(PDFStream);
+      if (ff2 instanceof PDFStream) {
+        expect(ff2.dict.has(PDFName.of("Length1"))).toBe(true);
+      }
+    }
+    expect(foundFallback).toBe(true);
+  });
 });

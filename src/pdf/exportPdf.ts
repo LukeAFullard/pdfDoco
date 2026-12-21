@@ -146,10 +146,37 @@ export function rebuildAcroFormFromWidgets(
       return candidate;
     };
 
+    const sourceFieldRefs = new Map<string, Map<string, PDFRef>>(); // sourceId -> origName -> surviving PDFRef
+    const fieldSourceAndRefs: Array<{ sourceId: string; ref: PDFRef }> = [];
+    const seenFieldSourceRefs = new Set<string>();
+
+    const recordFieldRef = (sourceId: string, origName: string | undefined, fRef: PDFRef) => {
+      const fKey = `${sourceId}::${fRef.toString()}`;
+      if (!seenFieldSourceRefs.has(fKey)) {
+        seenFieldSourceRefs.add(fKey);
+        fieldSourceAndRefs.push({ sourceId, ref: fRef });
+      }
+      if (origName) {
+        let map = sourceFieldRefs.get(sourceId);
+        if (!map) {
+          map = new Map<string, PDFRef>();
+          sourceFieldRefs.set(sourceId, map);
+        }
+        map.set(origName, fRef);
+      }
+    };
+
     for (const { ref, sourceId } of widgetMeta) {
       activeSourceIds.add(sourceId);
       const widgetDict = outDoc.context.lookupMaybe(ref, PDFDict);
       if (!widgetDict) continue;
+
+      const widgetNameObj = widgetDict.get(PDFName.of("T"));
+      const widgetOrigName =
+        widgetNameObj instanceof PDFString || widgetNameObj instanceof PDFHexString
+          ? widgetNameObj.decodeText()
+          : undefined;
+      recordFieldRef(sourceId, widgetOrigName, ref);
 
       // Walk multi-level /Parent chain all the way to the root field dictionary
       let rootRef = ref;
@@ -165,6 +192,12 @@ export function rebuildAcroFormFromWidgets(
         visited.add(pKey);
         rootRef = parentRef;
         rootDict = parentDict;
+        const pNameObj = rootDict.get(PDFName.of("T"));
+        const pOrigName =
+          pNameObj instanceof PDFString || pNameObj instanceof PDFHexString
+            ? pNameObj.decodeText()
+            : undefined;
+        recordFieldRef(sourceId, pOrigName, rootRef);
       }
 
       const origNameObj = rootDict.get(PDFName.of("T"));
@@ -183,13 +216,33 @@ export function rebuildAcroFormFromWidgets(
       }
     }
 
+    // If any fields for a source were renamed during merge, rewrite quoted field names in /AA /C /JS actions.
+    for (const { sourceId, ref: fRef } of fieldSourceAndRefs) {
+      const fDict = outDoc.context.lookupMaybe(fRef, PDFDict);
+      const aa = fDict?.lookupMaybe(PDFName.of("AA"), PDFDict);
+      const calc = aa?.lookupMaybe(PDFName.of("C"), PDFDict);
+      const jsObj = calc?.get(PDFName.of("JS"));
+      if (!(jsObj instanceof PDFString || jsObj instanceof PDFHexString)) continue;
+      const js = jsObj.decodeText();
+      const rewritten = js.replace(/(["'])([^"'\\]+)\1/g, (full, quote: string, name: string) => {
+        const mapped = sourceRenameMap.get(`${sourceId}::${name}`);
+        if (mapped && mapped !== name) {
+          return `${quote}${mapped}${quote}`;
+        }
+        return full;
+      });
+      if (rewritten !== js) {
+        calc!.set(PDFName.of("JS"), PDFString.of(rewritten));
+      }
+    }
+
     if (topLevelFieldRefs.length > 0) {
-      // Collect /DA, /DR (merging /Font entries), and best-effort /CO from source /AcroForm dicts
+      // Collect /DA, /DR (merging /Font entries), and per-source /CO from source /AcroForm dicts
       let defaultAppearance: PDFString | PDFHexString | undefined;
       let mergedDr: PDFDict | undefined;
       let mergedDrFonts: PDFDict | undefined;
       const calcOrderRefs: PDFRef[] = [];
-      const seenCalcNames = new Set<string>();
+      const seenCalcRefKeys = new Set<string>();
 
       if (loadedPdfs) {
         for (const sourceId of activeSourceIds) {
@@ -228,27 +281,22 @@ export function rebuildAcroFormFromWidgets(
             }
           }
 
-          // Best-effort /CO preservation: match calculated field /T names against surviving roots
+          // Preserve /CO in original source order, supporting both top-level and nested fields
           const srcCo = srcAcro.lookupMaybe(PDFName.of("CO"), PDFArray);
-          if (srcCo) {
+          const mapForSource = sourceFieldRefs.get(sourceId);
+          if (srcCo && mapForSource) {
             for (let i = 0; i < srcCo.size(); i++) {
               const coDict = srcDoc.context.lookupMaybe(srcCo.get(i), PDFDict);
               const tObj = coDict?.get(PDFName.of("T"));
               if (!(tObj instanceof PDFString || tObj instanceof PDFHexString)) continue;
               const origName = tObj.decodeText();
-              const mappedName = sourceRenameMap.get(`${sourceId}::${origName}`) ?? origName;
-              if (seenCalcNames.has(mappedName)) continue;
-              const matchedRef = topLevelFieldRefs.find((r) => {
-                const d = outDoc.context.lookupMaybe(r, PDFDict);
-                const dt = d?.get(PDFName.of("T"));
-                return (
-                  (dt instanceof PDFString || dt instanceof PDFHexString) &&
-                  dt.decodeText() === mappedName
-                );
-              });
+              const matchedRef = mapForSource.get(origName);
               if (matchedRef) {
-                seenCalcNames.add(mappedName);
-                calcOrderRefs.push(matchedRef);
+                const refKey = matchedRef.toString();
+                if (!seenCalcRefKeys.has(refKey)) {
+                  seenCalcRefKeys.add(refKey);
+                  calcOrderRefs.push(matchedRef);
+                }
               }
             }
           }

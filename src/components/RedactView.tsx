@@ -4,6 +4,7 @@ import { srcToView, totalRotation, viewToSrc, visiblePageSize } from "../pdf/coo
 import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
 import {
   exportGroupWithRedactions,
+  findBoxesForElsewhereMatches,
   findRepeatMatchesForBox,
   type LeakCheck,
 } from "../pdf/exportRedacted";
@@ -156,9 +157,15 @@ export function RedactView({
         // Hold download until the user chooses "Redact these too" or "Download anyway"
         setPendingExport({ bytes: res.bytes, filename: outName });
         onToast("Matching text still appears unredacted on other pages — download paused.", "warning");
+      } else if (res.check.status === "verified") {
+        triggerDownload(res.bytes, outName, "application/pdf");
+        onToast(`Verified: no redacted text found in ${outName}`, "success");
       } else {
         triggerDownload(res.bytes, outName, "application/pdf");
-        onToast(`Exported ${outName}`, "success");
+        onToast(
+          `Exported ${outName} — nothing to verify (no readable text under boxes).`,
+          "info"
+        );
       }
     } catch (err: unknown) {
       onToast((err as Error)?.message || "Redaction export blocked", "error");
@@ -169,50 +176,17 @@ export function RedactView({
 
   const handleRedactElsewhereMatches = () => {
     if (!leakCheck || leakCheck.status !== "elsewhere") return;
-    const additions: Array<{ pageId: string; rect: SrcRect }> = [];
-    for (const m of leakCheck.matches) {
-      const needle = m.text.toLowerCase().trim();
-      for (const pageNum of m.pages) {
-        const targetPage = group.pages[pageNum - 1];
-        if (!targetPage) continue;
-        if (targetPage.ocrOverlay && targetPage.ocrOverlay.length > 0 && !targetPage.ocrStale) {
-          for (const line of targetPage.ocrOverlay) {
-            if (line.text.toLowerCase().includes(needle)) {
-              additions.push({ pageId: targetPage.id, rect: line.bbox });
-            }
-          }
-          continue;
-        }
-        const targetSrc = sources[targetPage.sourceId];
-        const parsed = targetSrc?.liteParsePages.get(targetPage.sourcePageIndex);
-        if (!parsed) continue;
-        const parts = needle.split(/\s+/).filter(Boolean);
-        for (let i = 0; i <= parsed.words.length - parts.length; i++) {
-          let ok = true;
-          for (let k = 0; k < parts.length; k++) {
-            if (parsed.words[i + k].text.toLowerCase().trim() !== parts[k]) {
-              ok = false;
-              break;
-            }
-          }
-          if (!ok) continue;
-          const slice = parsed.words.slice(i, i + parts.length);
-          const minX = Math.min(...slice.map((w) => w.rect.x));
-          const minY = Math.min(...slice.map((w) => w.rect.y));
-          const maxX = Math.max(...slice.map((w) => w.rect.x + w.rect.width));
-          const maxY = Math.max(...slice.map((w) => w.rect.y + w.rect.height));
-          additions.push({
-            pageId: targetPage.id,
-            rect: { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
-          });
-        }
-      }
-    }
+    const additions = findBoxesForElsewhereMatches(leakCheck.matches, group, sources);
     if (additions.length > 0) {
       onAddRedactionsBatch(additions);
       setLeakCheck(null);
       setPendingExport(null);
       onToast(`Added ${additions.length} redaction boxes on other pages`, "success");
+    } else {
+      onToast(
+        "Could not locate matching boxes automatically — open each page to cover them manually.",
+        "warning"
+      );
     }
   };
 

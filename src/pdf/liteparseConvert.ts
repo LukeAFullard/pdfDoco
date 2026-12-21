@@ -177,13 +177,17 @@ export function convertComplexity(s: PageComplexityStats): PageSignals {
     !s.isGarbled &&
     s.textLength >= 40 &&
     s.reasons.includes("invisible-text-layer");
+  const hasUncoveredVectors =
+    (s.uncoveredVectorArea ?? 0) > 0 ||
+    s.reasons.some((r) => /vector|outline|path|garbled/i.test(r));
   const isCleanTextOnlyPage =
     !s.fullPageImage &&
     !s.hasSubstantialImages &&
     s.imageBlockCount === 0 &&
     s.imageCoverage === 0 &&
     !s.isGarbled &&
-    s.textLength > 0;
+    !hasUncoveredVectors &&
+    s.textLength >= 40;
   return {
     needsOcr: hasUsableInvisibleTextLayer || isCleanTextOnlyPage ? false : s.needsOcr,
     fullPageImage: s.fullPageImage,

@@ -301,21 +301,152 @@ describe("Expanded PDF edge fixtures & 500-page stress tests", () => {
     }
   });
 
-  it("preserves /CO calculation order and /AA action on forms-calculated.pdf", async () => {
-    const bytes = loadFixture("forms-calculated.pdf");
-    const info = await extractPdfJsInfo(bytes);
-    const src = makeSource("calc", "forms-calculated.pdf", bytes, info.geoms, { hasForm: true });
-    const out = await exportGroupsToPdfBytes([makeGroup(src)], { [src.id]: src });
+  it("preserves /CO calculation order and rewrites /AA /C /JS references across single export, merge, collision, and redaction", async () => {
+    const { PDFArray, PDFDict, PDFHexString, PDFString } = await import("@cantoo/pdf-lib");
+    const calcBytes = loadFixture("forms-calculated.pdf");
+    const formABytes = loadFixture("forms-a.pdf");
+    const calcInfo = await extractPdfJsInfo(calcBytes);
+    const formAInfo = await extractPdfJsInfo(formABytes);
 
-    const outDoc = await PDFDocument.load(out.bytes);
-    const acro = outDoc.catalog.lookup(PDFName.of("AcroForm"));
-    expect(acro).toBeTruthy();
-    expect(String(acro)).toContain("/CO");
+    const calcSrc1 = makeSource("calc1", "forms-calculated.pdf", calcBytes, calcInfo.geoms, {
+      hasForm: true,
+    });
+    const calcSrc2 = makeSource("calc2", "forms-calculated-copy.pdf", calcBytes, calcInfo.geoms, {
+      hasForm: true,
+    });
+    const formASrc = makeSource("fa", "forms-a.pdf", formABytes, formAInfo.geoms, {
+      hasForm: true,
+    });
 
-    const fields = outDoc.getForm().getFields();
-    const totalField = fields.find((f) => f.getName().endsWith("total"));
-    expect(totalField).toBeTruthy();
-    expect(totalField!.acroField.dict.get(PDFName.of("AA"))).toBeTruthy();
+    const readCalcJs = (doc: PDFDocument, fieldName: string) => {
+      const f = doc.getForm().getFields().find((x) => x.getName() === fieldName);
+      const aa = f?.acroField.dict.lookupMaybe(PDFName.of("AA"), PDFDict);
+      const c = aa?.lookupMaybe(PDFName.of("C"), PDFDict);
+      const js = c?.get(PDFName.of("JS"));
+      return js instanceof PDFString || js instanceof PDFHexString ? js.decodeText() : "";
+    };
+    const readCoNames = (doc: PDFDocument) => {
+      const acro = doc.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+      const co = acro?.lookupMaybe(PDFName.of("CO"), PDFArray);
+      const names: string[] = [];
+      if (co) {
+        for (let i = 0; i < co.size(); i++) {
+          const d = doc.context.lookupMaybe(co.get(i), PDFDict);
+          const t = d?.get(PDFName.of("T"));
+          if (t instanceof PDFString || t instanceof PDFHexString) names.push(t.decodeText());
+        }
+      }
+      return names;
+    };
+
+    // 1. Single export
+    const singleOut = await exportGroupsToPdfBytes([makeGroup(calcSrc1)], { calc1: calcSrc1 });
+    const singleDoc = await PDFDocument.load(singleOut.bytes);
+    expect(readCoNames(singleDoc)).toEqual(["total"]);
+    expect(readCalcJs(singleDoc, "total")).toContain('this.getField("qty")');
+    expect(readCalcJs(singleDoc, "total")).toContain('this.getField("price")');
+
+    // 2. Non-colliding merge (forms-calculated + forms-a)
+    const nonCollideGroup: DocGroup = {
+      id: "g-nc",
+      name: "nc",
+      colorToken: "#2A4BD7",
+      pages: [
+        { id: "nc1", sourceId: "calc1", sourcePageIndex: 0, rotation: 0, redactions: [] },
+        { id: "nc2", sourceId: "fa", sourcePageIndex: 0, rotation: 0, redactions: [] },
+      ],
+    };
+    const ncOut = await exportGroupsToPdfBytes([nonCollideGroup], {
+      calc1: calcSrc1,
+      fa: formASrc,
+    });
+    const ncDoc = await PDFDocument.load(ncOut.bytes);
+    expect(readCoNames(ncDoc)).toEqual(["total"]);
+    expect(readCalcJs(ncDoc, "total")).toContain('this.getField("qty")');
+
+    // 3. Colliding merge (two copies of forms-calculated) -> /CO has both & JS rewritten for copy 2
+    const collideGroup: DocGroup = {
+      id: "g-col",
+      name: "col",
+      colorToken: "#2A4BD7",
+      pages: [
+        { id: "c1", sourceId: "calc1", sourcePageIndex: 0, rotation: 0, redactions: [] },
+        { id: "c2", sourceId: "calc2", sourcePageIndex: 0, rotation: 0, redactions: [] },
+      ],
+    };
+    const colOut = await exportGroupsToPdfBytes([collideGroup], {
+      calc1: calcSrc1,
+      calc2: calcSrc2,
+    });
+    const colDoc = await PDFDocument.load(colOut.bytes);
+    expect(readCoNames(colDoc).sort()).toEqual(["total", "total_2"]);
+    expect(readCalcJs(colDoc, "total")).toContain('"qty"');
+    expect(readCalcJs(colDoc, "total_2")).toContain('"qty_2"');
+    expect(readCalcJs(colDoc, "total_2")).toContain('"price_2"');
+
+    // 4. Redacting page 1 of a 2-page group preserves /CO and /AA /C /JS on untouched page 2
+    const redactGroup: DocGroup = {
+      id: "g-red",
+      name: "red",
+      colorToken: "#2A4BD7",
+      pages: [
+        {
+          id: "r1",
+          sourceId: "fa",
+          sourcePageIndex: 0,
+          rotation: 0,
+          redactions: [{ x: 0.05, y: 0.05, width: 0.4, height: 0.1 }],
+        },
+        { id: "r2", sourceId: "calc1", sourcePageIndex: 0, rotation: 0, redactions: [] },
+      ],
+    };
+    const redOut = await exportGroupWithRedactions(
+      redactGroup,
+      { fa: formASrc, calc1: calcSrc1 },
+      new Uint8Array(),
+      async () => ({ width: 16, height: 16, getContext: () => null } as unknown as HTMLCanvasElement),
+      async () => ({ pageTexts: ["", ""], metaText: "", pageExtraTexts: ["", ""] }),
+      undefined,
+      async () => makeWhitePng(16, 16)
+    );
+    const redDoc = await PDFDocument.load(redOut.bytes);
+    expect(readCoNames(redDoc)).toEqual(["total"]);
+    expect(readCalcJs(redDoc, "total")).toContain('"qty"');
+  });
+
+  it("keeps OCR suggestion on short page-number-only or vector-outlined pages in convertComplexity", () => {
+    const base = {
+      pageNumber: 1,
+      textLength: 8,
+      textCoverage: 0.002,
+      hasSubstantialImages: false,
+      imageBlockCount: 0,
+      imageCoverage: 0,
+      largestImageCoverage: 0,
+      fullPageImage: false,
+      uncoveredVectorArea: undefined as number | undefined,
+      isGarbled: false,
+      pageArea: 484704,
+      needsOcr: true,
+      reasons: ["sparse-text"],
+      layout: undefined,
+    };
+
+    // Short page number only (< 40 chars) -> keep needsOcr: true
+    expect(convertComplexity(base).needsOcr).toBe(true);
+
+    // Body text drawn as vector outlines (uncoveredVectorArea > 0) -> keep needsOcr: true
+    expect(
+      convertComplexity({ ...base, textLength: 120, uncoveredVectorArea: 0.35 }).needsOcr
+    ).toBe(true);
+
+    // Vector/outline reason -> keep needsOcr: true
+    expect(
+      convertComplexity({ ...base, textLength: 120, reasons: ["vector-text"] }).needsOcr
+    ).toBe(true);
+
+    // Clean born-digital text-only page (>= 40 chars, zero images, zero uncovered vectors) -> needsOcr: false
+    expect(convertComplexity({ ...base, textLength: 120 }).needsOcr).toBe(false);
   });
 
   it(

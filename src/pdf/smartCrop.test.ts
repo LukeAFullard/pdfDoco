@@ -145,4 +145,23 @@ describe("smartCrop", () => {
     expect(check.totalImageClips).toBe(1);
     expect(check.redBoxes.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("ignores full-page background contentBounds when text or figure boxes exist so Auto-Trim still trims", () => {
+    const { source, pages } = makeCropFixture();
+    // Simulate a full-page white background rectangle painted across the whole page
+    source.liteParsePages.get(0)!.contentBounds = { x: 0, y: 0, width: 1, height: 1 };
+
+    const auto = computeAutoTrimVisualInsets([pages[0]], { s1: source }, 12);
+    expect(auto.left).toBeGreaterThan(20);
+    expect(auto.right).toBeGreaterThan(20);
+
+    const check = evaluateCropCollisions(
+      { top: 10, right: 10, bottom: 10, left: 10 },
+      [{ page: pages[0], pageNumber: 1 }],
+      "pg0",
+      { s1: source }
+    );
+    expect(check.affectedBodyPages).toHaveLength(0);
+    expect(check.redBoxes).toHaveLength(0);
+  });
 });

@@ -651,7 +651,12 @@ async function generateExpandedFixtures() {
     total.acroField.dict.set(
       PDFName.of("AA"),
       doc.context.obj({
-        C: { S: "JavaScript", JS: PDFString.of("event.value = 42;") },
+        C: {
+          S: "JavaScript",
+          JS: PDFString.of(
+            'event.value = Number(this.getField("qty").value) * Number(this.getField("price").value);'
+          ),
+        },
       })
     );
     form.acroForm.dict.set(PDFName.of("CO"), doc.context.obj([total.acroField.ref]));

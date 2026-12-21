@@ -117,7 +117,7 @@ export async function extractPageImagesInWorker(
  */
 export async function verifyRedactionInWorker(
   bytes: Uint8Array
-): Promise<{ pageTexts: string[]; metaText: string }> {
+): Promise<{ pageTexts: string[]; metaText: string; pageExtraTexts?: string[] }> {
   const id = nextId++;
   const copy = bytes.slice().buffer;
   const res = await new Promise<LiteParseWorkerResponse>((resolve, reject) => {
@@ -127,7 +127,11 @@ export async function verifyRedactionInWorker(
   if (!res.ok || res.type !== "verifyRedaction") {
     throw new Error(res.ok ? "Unexpected worker reply" : res.error);
   }
-  return { pageTexts: res.pageTexts, metaText: res.metaText };
+  return {
+    pageTexts: res.pageTexts,
+    metaText: res.metaText,
+    pageExtraTexts: res.pageExtraTexts,
+  };
 }
 
 export function terminateLiteParseWorker(): void {
