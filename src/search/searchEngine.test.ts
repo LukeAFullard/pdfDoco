@@ -149,4 +149,45 @@ describe("CrossDocSearchIndex", () => {
     const res = idx.search("請求書", groups, { c: src });
     expect(res.orderedHits).toHaveLength(1);
   });
+
+  it("indexes ocrOverlay on scanned pages for exact and fuzzy search with highlights", () => {
+    const src = makeSource("scan", [makeParsedPage(0, "", [])], [0]);
+    const beforeGroups: DocGroup[] = [
+      {
+        id: "g1",
+        name: "ScanDoc",
+        colorToken: "#2A4BD7",
+        pages: [{ id: "p0", sourceId: "scan", sourcePageIndex: 0, rotation: 0, redactions: [] }],
+      },
+    ];
+    const idx = new CrossDocSearchIndex();
+    const before = idx.search("Quarterly", beforeGroups, { scan: src });
+    expect(before.orderedHits).toHaveLength(0);
+    expect(before.unsearchedScanCount).toBe(1);
+
+    const ocrBox = { x: 0.12, y: 0.25, width: 0.45, height: 0.04 };
+    const afterGroups: DocGroup[] = [
+      {
+        ...beforeGroups[0],
+        pages: [
+          {
+            ...beforeGroups[0].pages[0],
+            ocrOverlay: [{ text: "Quarterly receipt total 420", bbox: ocrBox, confidence: 0.96 }],
+            ocrStale: false,
+          },
+        ],
+      },
+    ];
+
+    const wordRect = { x: 0.12, y: 0.25, width: 0.45 / 4, height: 0.04 };
+    const exact = idx.search("Quarterly", afterGroups, { scan: src });
+    expect(exact.unsearchedScanCount).toBe(0);
+    expect(exact.orderedHits).toHaveLength(1);
+    expect(exact.orderedHits[0].highlightRects).toContainEqual(wordRect);
+
+    const fuzzy = idx.search("Quartely", afterGroups, { scan: src });
+    expect(fuzzy.orderedHits).toHaveLength(1);
+    expect(fuzzy.orderedHits[0].matchType).toBe("fuzzy");
+    expect(fuzzy.orderedHits[0].highlightRects).toContainEqual(wordRect);
+  });
 });

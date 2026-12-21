@@ -33,6 +33,7 @@ interface OrganizerCanvasProps {
   onDownloadGroup: (groupId: string) => void;
   onOpenFlipbook: (groupId: string) => void;
   onOpenCleanScan: (pageId: string) => void;
+  onMakeSearchable: (groupId: string) => void;
   onMovePages: (pageIds: string[], targetGroupId: string, targetIndex: number) => void;
   onReorderGroups: (activeGroupId: string, overGroupId: string) => void;
   onClearSelection: () => void;
@@ -54,6 +55,7 @@ function SortableGroup({
   onDownloadGroup,
   onOpenFlipbook,
   onOpenCleanScan,
+  onMakeSearchable,
 }: {
   group: DocGroup;
   sources: Record<string, SourceFile>;
@@ -70,6 +72,7 @@ function SortableGroup({
   onDownloadGroup: (groupId: string) => void;
   onOpenFlipbook: (groupId: string) => void;
   onOpenCleanScan: (pageId: string) => void;
+  onMakeSearchable: (groupId: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: group.id,
@@ -85,6 +88,11 @@ function SortableGroup({
     const src = sources[p.sourceId];
     return src?.kind === "image" || Boolean(src?.signals?.[p.sourcePageIndex]?.fullPageImage);
   });
+  const ocrPendingCount = group.pages.filter((p) => {
+    const src = sources[p.sourceId];
+    const needs = src?.kind === "image" || Boolean(src?.signals?.[p.sourcePageIndex]?.needsOcr);
+    return needs && (!p.ocrOverlay?.length || Boolean(p.ocrStale));
+  }).length;
 
   return (
     <section
@@ -102,6 +110,7 @@ function SortableGroup({
         hasForm={hasForm}
         isEncrypted={isEncrypted}
         scanCount={scanPages.length}
+        ocrPendingCount={ocrPendingCount}
         dragHandleProps={{ ...attributes, ...listeners }}
         onRename={(name) => onRenameGroup(group.id, name)}
         onDownload={() => onDownloadGroup(group.id)}
@@ -109,6 +118,7 @@ function SortableGroup({
         onOpenCleanScan={() => {
           if (scanPages[0]) onOpenCleanScan(scanPages[0].id);
         }}
+        onMakeSearchable={() => onMakeSearchable(group.id)}
         onRemove={() => onRemoveGroup(group.id)}
       />
 
@@ -177,6 +187,7 @@ export function OrganizerCanvas({
   onDownloadGroup,
   onOpenFlipbook,
   onOpenCleanScan,
+  onMakeSearchable,
   onMovePages,
   onReorderGroups,
   onClearSelection,
@@ -278,6 +289,7 @@ export function OrganizerCanvas({
               onDownloadGroup={onDownloadGroup}
               onOpenFlipbook={onOpenFlipbook}
               onOpenCleanScan={onOpenCleanScan}
+              onMakeSearchable={onMakeSearchable}
             />
           ))}
         </SortableContext>

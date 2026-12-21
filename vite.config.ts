@@ -51,8 +51,15 @@ export default defineConfig({
       },
     }),
   ],
+  resolve: {
+    alias: [
+      // Use the WASM-only ORT entry so Vite never emits the 29.5 MB jsep.wasm binary (> 25 MiB Cloudflare Pages cap).
+      // Exact regex match preserves subpath imports like onnxruntime-web/ort-wasm-simd-threaded.wasm?url.
+      { find: /^onnxruntime-web$/, replacement: "onnxruntime-web/wasm" },
+    ],
+  },
   optimizeDeps: {
-    exclude: ["@llamaindex/liteparse-wasm"],
+    exclude: ["@llamaindex/liteparse-wasm", "onnxruntime-web", "ppu-paddle-ocr"],
   },
   worker: {
     format: "es",

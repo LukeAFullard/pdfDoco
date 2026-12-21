@@ -6,13 +6,26 @@ interface SearchBarProps {
   query: string;
   isIndexing: boolean;
   output: SearchOutput;
+  ocrProgress: { current: number; total: number } | null;
   onChangeQuery: (q: string) => void;
   onSelectMatchingPages: () => void;
   onJumpToHit: (pageId: string) => void;
+  onMakeSearchable: () => void;
+  onCancelOcr: () => void;
 }
 
 export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function SearchBar(
-  { query, isIndexing, output, onChangeQuery, onSelectMatchingPages, onJumpToHit },
+  {
+    query,
+    isIndexing,
+    output,
+    ocrProgress,
+    onChangeQuery,
+    onSelectMatchingPages,
+    onJumpToHit,
+    onMakeSearchable,
+    onCancelOcr,
+  },
   inputRef
 ) {
   const [expanded, setExpanded] = useState(true);
@@ -98,16 +111,43 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
           )}
         </div>
 
-        {/* Gentle notice for unsearched scanned pages */}
-        {output.unsearchedScanCount > 0 && (hasQuery || !isIndexing) && (
-          <div className="flex items-center gap-1.5 border-t border-line/70 bg-near-bg/40 px-3 py-1.5 text-[11px] text-near">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            <span className="tabular">
-              {output.unsearchedScanCount}{" "}
-              {output.unsearchedScanCount === 1 ? "scanned page wasn't" : "scanned pages weren't"}{" "}
-              searched (no text layer yet — local OCR arrives in Phase 3).
+        {/* Gentle notice for unsearched scanned pages + progressive OCR progress */}
+        {ocrProgress ? (
+          <div className="flex items-center justify-between gap-2 border-t border-line/70 bg-cobalt-subtle/50 px-3 py-1.5 text-[11px] text-cobalt">
+            <span className="tabular font-mono">
+              Making scans searchable locally… page {ocrProgress.current} of {ocrProgress.total}
             </span>
+            <button
+              type="button"
+              onClick={onCancelOcr}
+              className="rounded-control border border-cobalt/40 px-2 py-0.5 font-medium hover:bg-cobalt/15"
+            >
+              Cancel
+            </button>
           </div>
+        ) : (
+          output.unsearchedScanCount > 0 &&
+          (hasQuery || !isIndexing) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 bg-near-bg/40 px-3 py-1.5 text-[11px] text-near">
+              <div className="flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span className="tabular">
+                  {output.unsearchedScanCount}{" "}
+                  {output.unsearchedScanCount === 1
+                    ? "scanned page wasn't"
+                    : "scanned pages weren't"}{" "}
+                  searched.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onMakeSearchable}
+                className="rounded-control border border-near/50 bg-sheet px-2 py-0.5 font-medium text-near hover:bg-near/10"
+              >
+                Make searchable
+              </button>
+            </div>
+          )
         )}
 
         {/* Collapsible snippet list */}

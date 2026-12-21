@@ -110,12 +110,28 @@ export function convertLiteParsePage(
           text: c.text,
           colspan: c.colspan,
           rowspan: c.rowspan,
+          bbox: c.bbox
+            ? liteParseToSrc(
+                { x: c.bbox.x, y: c.bbox.y, width: c.bbox.width, height: c.bbox.height },
+                pageW,
+                pageH,
+                intrinsic
+              )
+            : undefined,
         })),
         rows: b.rows?.map((row) =>
           row.map((c) => ({
             text: c.text,
             colspan: c.colspan,
             rowspan: c.rowspan,
+            bbox: c.bbox
+              ? liteParseToSrc(
+                  { x: c.bbox.x, y: c.bbox.y, width: c.bbox.width, height: c.bbox.height },
+                  pageW,
+                  pageH,
+                  intrinsic
+                )
+              : undefined,
           }))
         ),
         headerRows: b.headerRows,

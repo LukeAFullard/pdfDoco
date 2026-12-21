@@ -97,6 +97,7 @@ export interface ParsedTableCell {
   text: string;
   colspan?: number;
   rowspan?: number;
+  bbox?: SrcRect;
 }
 
 export interface ParsedBlock {

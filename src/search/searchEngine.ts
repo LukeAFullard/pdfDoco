@@ -120,19 +120,35 @@ export class CrossDocSearchIndex {
     }
   }
 
+  private ocrSigByPageId = new Map<string, string>();
+
+  upsertPageOcr(pageId: string, sourceId: string, sourcePageIndex: number, text: string): void {
+    const key = `ocr:${pageId}`;
+    if (this.ocrSigByPageId.get(pageId) === text && this.indexedKeys.has(key)) return;
+    if (this.indexedKeys.has(key)) {
+      this.mini.discard(key);
+      this.indexedKeys.delete(key);
+    }
+    if (text.trim()) {
+      this.mini.add({ id: key, sourceId, sourcePageIndex, text });
+      this.indexedKeys.add(key);
+    }
+    this.ocrSigByPageId.set(pageId, text);
+  }
+
   search(rawQuery: string, groups: DocGroup[], sources: Record<string, SourceFile>): SearchOutput {
     const trimmed = rawQuery.trim();
     const hitsByPageId = new Map<string, PageSearchHit>();
     const orderedHits: PageSearchHit[] = [];
 
-    // Count active pages that have no searchable text and are flagged as scans
+    // Count active pages that have no searchable text and are flagged as scans (or stale OCR)
     let unsearchedScanCount = 0;
     for (const g of groups) {
       for (const p of g.pages) {
         const src = sources[p.sourceId];
         if (!src || src.kind !== "pdf") continue;
         const sig = src.signals?.[p.sourcePageIndex];
-        if (sig?.needsOcr && !p.ocrOverlay?.length) {
+        if (sig?.needsOcr && (!p.ocrOverlay?.length || p.ocrStale)) {
           unsearchedScanCount++;
         }
       }
@@ -166,9 +182,21 @@ export class CrossDocSearchIndex {
     const innerLower = inner.toLowerCase();
     const queryTokens = segmentWords(innerLower).map((t) => t.toLowerCase());
 
-    // Keep index in sync with any newly parsed sources
+    // Keep index in sync with any newly parsed sources and newly completed OCR overlays
     for (const src of Object.values(sources)) {
       if (src.kind === "pdf") this.upsertSource(src);
+    }
+    for (const g of groups) {
+      for (const p of g.pages) {
+        if (p.ocrOverlay && p.ocrOverlay.length > 0) {
+          this.upsertPageOcr(
+            p.id,
+            p.sourceId,
+            p.sourcePageIndex,
+            p.ocrOverlay.map((l) => l.text).join(" ")
+          );
+        }
+      }
     }
 
     // Gather MiniSearch fuzzy candidates for non-phrase queries
@@ -188,9 +216,10 @@ export class CrossDocSearchIndex {
     for (const group of groups) {
       group.pages.forEach((pageRef, idxInGroup) => {
         const source = sources[pageRef.sourceId];
-        if (!source || source.kind !== "pdf") return;
+        if (!source) return;
 
         const key = `${source.id}:${pageRef.sourcePageIndex}`;
+        const ocrKey = `ocr:${pageRef.id}`;
         const ocrText = pageRef.ocrOverlay?.map((l) => l.text).join(" ");
         const fullText = getPageSearchText(source, pageRef.sourcePageIndex, ocrText);
         if (!fullText) return;
@@ -203,7 +232,7 @@ export class CrossDocSearchIndex {
           queryTokens.length > 0 &&
           queryTokens.every((qt) => fullLower.includes(qt));
 
-        if (!isExact && !allTokensExact && !fuzzyKeys.has(key)) {
+        if (!isExact && !allTokensExact && !fuzzyKeys.has(key) && !fuzzyKeys.has(ocrKey)) {
           return;
         }
 
@@ -211,10 +240,27 @@ export class CrossDocSearchIndex {
         const highlightRects: SrcRect[] = [];
         let matchCount = 0;
 
-        if (parsed) {
+        // Build word list from native words, falling back to OCR overlay line boxes
+        const wordEntries: Array<{ text: string; rect: SrcRect }> =
+          parsed && parsed.words.length > 0
+            ? parsed.words
+            : (pageRef.ocrOverlay ?? []).flatMap((line) => {
+                const parts = line.text.split(/\s+/).filter(Boolean);
+                const w = line.bbox.width / Math.max(1, parts.length);
+                return parts.map((text, wi) => ({
+                  text,
+                  rect: {
+                    x: line.bbox.x + wi * w,
+                    y: line.bbox.y,
+                    width: w,
+                    height: line.bbox.height,
+                  },
+                }));
+              });
+
+        if (wordEntries.length > 0) {
           if (isPhrase && queryTokens.length > 0) {
-            // Sliding phrase window over normalized word tokens
-            const wordNorms = parsed.words.map((w) =>
+            const wordNorms = wordEntries.map((w) =>
               w.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
             );
             for (let i = 0; i <= wordNorms.length - queryTokens.length; i++) {
@@ -228,12 +274,12 @@ export class CrossDocSearchIndex {
               if (ok) {
                 matchCount++;
                 for (let j = 0; j < queryTokens.length; j++) {
-                  highlightRects.push(parsed.words[i + j].rect);
+                  highlightRects.push(wordEntries[i + j].rect);
                 }
               }
             }
           } else {
-            for (const w of parsed.words) {
+            for (const w of wordEntries) {
               const wl = w.text.toLowerCase();
               const wordSubTokens = segmentWords(wl).map((t) => t.toLowerCase());
               const exactWord = queryTokens.some(

@@ -2,6 +2,7 @@ import type {
   CleanScanSpec,
   CropInsetsPt,
   DocGroup,
+  OcrLine,
   PageRef,
   PageSignals,
   ParsedLitePage,
@@ -74,6 +75,7 @@ export type WorkspaceAction =
       angleByPageId?: Record<string, number>;
       clear?: boolean;
     }
+  | { type: "SET_PAGE_OCR"; pageId: string; lines: OcrLine[] }
   | { type: "DELETE_PAGES"; pageIds: string[] }
   | { type: "SELECT_SINGLE"; pageId: string }
   | { type: "SELECT_IDS"; pageIds: string[] }
@@ -495,6 +497,20 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         }),
       }));
       return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "SET_PAGE_OCR": {
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (p.id !== action.pageId) return p;
+          changed = true;
+          return { ...p, ocrOverlay: action.lines, ocrStale: false };
+        }),
+      }));
+      // Progressive OCR updates pages in place so Undo history remains usable for user edits
+      return changed ? { ...state, groups: nextGroups } : state;
     }
 
     case "DELETE_PAGES": {

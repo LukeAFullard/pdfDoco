@@ -269,9 +269,20 @@ export async function exportGroupsToPdfBytes(
         height: geom.box.height,
       });
 
-      // Keep any existing scanner-made text layer (textLength > 0) aligned with deskewed scan
+      // Keep OCR overlay (preferred when fresh) or existing scanner-made text layer aligned
       const parsed = source.liteParsePages.get(pageRef.sourcePageIndex);
-      if (parsed && parsed.words.length > 0 && options.unicodeFontBytes) {
+      if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0 && !pageRef.ocrStale && options.unicodeFontBytes) {
+        if (!cleanScanFont) {
+          outDoc.registerFontkit(fontkit);
+          cleanScanFont = await outDoc.embedFont(options.unicodeFontBytes, { subset: true });
+        }
+        embedInvisibleTextLayer(outPage, pageRef.ocrOverlay, cleanScanFont, {
+          x: 0,
+          y: 0,
+          width: geom.box.width,
+          height: geom.box.height,
+        });
+      } else if (parsed && parsed.words.length > 0 && options.unicodeFontBytes) {
         if (!cleanScanFont) {
           outDoc.registerFontkit(fontkit);
           cleanScanFont = await outDoc.embedFont(options.unicodeFontBytes, { subset: true });
@@ -315,6 +326,18 @@ export async function exportGroupsToPdfBytes(
         width: geom.box.width,
         height: geom.box.height,
       });
+      if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0 && !pageRef.ocrStale && options.unicodeFontBytes) {
+        if (!cleanScanFont) {
+          outDoc.registerFontkit(fontkit);
+          cleanScanFont = await outDoc.embedFont(options.unicodeFontBytes, { subset: true });
+        }
+        embedInvisibleTextLayer(outPage, pageRef.ocrOverlay, cleanScanFont, {
+          x: 0,
+          y: 0,
+          width: geom.box.width,
+          height: geom.box.height,
+        });
+      }
       if (pageRef.crop) {
         const cropBox = insetsToCropBox(geom.box, pageRef.crop);
         outPage.setCropBox(cropBox.x, cropBox.y, cropBox.width, cropBox.height);
@@ -336,6 +359,15 @@ export async function exportGroupsToPdfBytes(
 
     const [copied] = await outDoc.copyPages(srcDoc, [pageRef.sourcePageIndex]);
     outDoc.addPage(copied);
+
+    // Embed invisible OCR overlay in source space (viewers apply CropBox and /Rotate on top)
+    if (pageRef.ocrOverlay && pageRef.ocrOverlay.length > 0 && !pageRef.ocrStale && options.unicodeFontBytes) {
+      if (!cleanScanFont) {
+        outDoc.registerFontkit(fontkit);
+        cleanScanFont = await outDoc.embedFont(options.unicodeFontBytes, { subset: true });
+      }
+      embedInvisibleTextLayer(copied, pageRef.ocrOverlay, cleanScanFont, geom.box);
+    }
 
     // Collect copied Widget annotations for AcroForm rebuild
     const annots = copied.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
@@ -441,7 +473,8 @@ export async function exportGroupsToPdfBytes(
 /** Exports each DocGroup as its own PDF inside one ZIP archive. */
 export async function exportGroupsAsZip(
   groups: DocGroup[],
-  sources: Record<string, SourceFile>
+  sources: Record<string, SourceFile>,
+  options: ExportOptions = {}
 ): Promise<{ bytes: Uint8Array; warnings: string[] }> {
   const files: Record<string, Uint8Array> = {};
   const usedNames = new Set<string>();
@@ -456,7 +489,7 @@ export async function exportGroupsAsZip(
       filename = `${base}-${n++}.pdf`;
     }
     usedNames.add(filename.toLowerCase());
-    const res = await exportGroupsToPdfBytes([group], sources);
+    const res = await exportGroupsToPdfBytes([group], sources, options);
     files[filename] = res.bytes;
     warnings.push(...res.warnings);
   }

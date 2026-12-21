@@ -228,4 +228,48 @@ describe("exportPdf", () => {
     expect(acro).toBeDefined();
     expect(acro!.lookupMaybe(PDFName.of("Fields"), PDFArray)?.size()).toBeGreaterThanOrEqual(6);
   });
+
+  it("embeds fresh ocrOverlay as an invisible searchable text layer extractable by pdf.js", async () => {
+    const src = await loadFixtureSource("scan", "geom-mixed-sizes.pdf");
+    const fontBytes = new Uint8Array(
+      readFileSync(join(process.cwd(), "public", "fonts", "LiberationSans-Regular.ttf"))
+    );
+    const g = makeGroup("g-ocr", "OcrDoc", src, [0]);
+    g.pages[0].ocrOverlay = [
+      {
+        text: "PDFDOCO_INVISIBLE_OCR_SENTINEL",
+        bbox: { x: 0.1, y: 0.2, width: 0.5, height: 0.04 },
+        confidence: 0.99,
+      },
+    ];
+    g.pages[0].ocrStale = false;
+
+    const res = await exportGroupsToPdfBytes([g], { scan: src }, { unicodeFontBytes: fontBytes });
+    const task = pdfjsLib.getDocument({ data: res.bytes.slice(), verbosity: 0 });
+    const pj = await task.promise;
+    const p1 = await pj.getPage(1);
+    const content = await p1.getTextContent();
+    const extracted = content.items
+      .map((item) => ("str" in item ? item.str : ""))
+      .join(" ");
+    p1.cleanup();
+    await task.destroy();
+
+    expect(extracted).toContain("PDFDOCO_INVISIBLE_OCR_SENTINEL");
+
+    // Stale OCR overlay must not be embedded
+    g.pages[0].ocrStale = true;
+    const staleRes = await exportGroupsToPdfBytes([g], { scan: src }, { unicodeFontBytes: fontBytes });
+    const staleTask = pdfjsLib.getDocument({ data: staleRes.bytes.slice(), verbosity: 0 });
+    const stalePj = await staleTask.promise;
+    const staleP1 = await stalePj.getPage(1);
+    const staleContent = await staleP1.getTextContent();
+    const staleExtracted = staleContent.items
+      .map((item) => ("str" in item ? item.str : ""))
+      .join(" ");
+    staleP1.cleanup();
+    await staleTask.destroy();
+
+    expect(staleExtracted).not.toContain("PDFDOCO_INVISIBLE_OCR_SENTINEL");
+  });
 });

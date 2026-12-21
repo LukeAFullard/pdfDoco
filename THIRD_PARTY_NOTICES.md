@@ -9,9 +9,13 @@ It includes or depends on the following third-party open-source packages and fon
 - **`fflate`** — Copyright (c) Arjun Barrett.
 - **`minisearch`** — Copyright (c) Luca Ongaro.
 - **`page-flip`** (`2.0.7`) — Copyright (c) Nodlik.
+- **`onnxruntime-web`** (`1.31.1`) — Copyright (c) Microsoft Corporation.
+- **`ppu-paddle-ocr`** (`6.12.0`) & **`ppu-ocv`** — Copyright (c) 2025 PT. Perkasa Pilar Utama. Also covers vendored formula & table service files under [`src/vendor/ppu-paddle-ocr/`](src/vendor/ppu-paddle-ocr/LICENSE).
+- **`temml`** (`0.14.1`) — Copyright (c) Ron Kok.
 - **`@dnd-kit/core`**, **`@dnd-kit/sortable`**, **`@dnd-kit/utilities`** — Copyright (c) Clauderic Demers.
 - **`lucide-react`** — ISC / MIT compatible icon library (Copyright (c) Lucide Contributors).
 - **Vite**, **Tailwind CSS**, **PostCSS**, **Autoprefixer**, **Vitest**, **Testing Library**.
+- **`pix2text-mfr-int8` ML weights** *(lazily downloaded only on opt-in)* — Copyright (c) 2024 Breezedeus, and Copyright (c) Microsoft Corporation (TrOCR initial weights).
 
 ## Apache License 2.0
 - **`pdfjs-dist`** (Mozilla PDF.js) — Copyright (c) Mozilla Foundation. Licensed under the Apache License, Version 2.0.
@@ -19,6 +23,7 @@ It includes or depends on the following third-party open-source packages and fon
   - Bundles **PDFium** (Copyright (c) PDFium Authors / Google LLC), licensed under the Apache License, Version 2.0 / BSD-3-Clause.
 - **`diff-match-patch`** — Copyright (c) Google Inc. Licensed under the Apache License, Version 2.0.
 - **TypeScript** — Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+- **`PP-OCRv6_tiny`**, **`PP-OCRv5`**, & **`SLANet_plus` ML weights** *(lazily downloaded only on opt-in)* — Copyright (c) PaddlePaddle / PaddleOCR Authors. Licensed under the Apache License, Version 2.0.
 
 ## ISC License
 - **`pixelmatch`** — Copyright (c) Mapbox / Vladimir Agafonkin.

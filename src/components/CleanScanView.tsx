@@ -17,6 +17,7 @@ interface CleanScanViewProps {
     pageIds: string[],
     opts: { preset: CleanScanSpec["preset"]; deskew: boolean; angleByPageId?: Record<string, number>; clear?: boolean }
   ) => void;
+  onMakeSearchable?: (pageIds: string[]) => void;
   onToast: (msg: string, tone?: ToastTone) => void;
 }
 
@@ -40,6 +41,7 @@ export function CleanScanView({
   sources,
   zoom,
   onApplyCleanScan,
+  onMakeSearchable,
   onToast,
 }: CleanScanViewProps) {
   const source = sources[activePage.sourceId];
@@ -288,16 +290,35 @@ export function CleanScanView({
         </div>
 
         {activePage.ocrStale && (
-          <div className="rounded-control border border-near/30 bg-near-bg px-3 py-2 text-[11px] text-near">
-            Clean Scan changed after OCR — re-run Make searchable in Phase 3 to refresh text boxes.
+          <div className="space-y-2 rounded-control border border-near/30 bg-near-bg px-3 py-2 text-[11px] text-near">
+            <p>Clean Scan changed after OCR — re-run OCR to refresh searchable text boxes.</p>
+            {onMakeSearchable && (
+              <button
+                type="button"
+                onClick={() => onMakeSearchable([activePage.id])}
+                className="rounded-control border border-near/50 bg-sheet px-2.5 py-1 text-[11px] font-medium text-near hover:bg-near/10"
+              >
+                Re-run OCR
+              </button>
+            )}
           </div>
         )}
 
         {needsSearchableHint && (
-          <div className="rounded-control border border-line bg-page px-3 py-2 text-[11px] text-ink-soft">
-            <span className="font-medium text-ink">Tip:</span> After cleaning,{" "}
-            <strong className="text-ink">Make searchable now</strong> (local OCR in Phase 3) reads
-            straightened, high-contrast scans more accurately.
+          <div className="space-y-2 rounded-control border border-line bg-page px-3 py-2 text-[11px] text-ink-soft">
+            <p>
+              <span className="font-medium text-ink">Tip:</span> After cleaning, local OCR reads
+              straightened, high-contrast scans more accurately.
+            </p>
+            {onMakeSearchable && targetPages.scans.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onMakeSearchable(targetPages.scans.map((p) => p.id))}
+                className="rounded-control border border-cobalt/50 bg-sheet px-2.5 py-1 text-[11px] font-medium text-cobalt hover:bg-cobalt-subtle"
+              >
+                Make searchable now
+              </button>
+            )}
           </div>
         )}
 

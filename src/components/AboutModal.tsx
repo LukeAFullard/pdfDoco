@@ -1,10 +1,37 @@
-import { ShieldCheck, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ShieldCheck, Trash2, X } from "lucide-react";
+import {
+  clearAllCachedModels,
+  clearModelPack,
+  getCachedModelSummary,
+  type CachedModelSummary,
+} from "../ml/modelStore";
+import { terminateMlWorker } from "../ml/mlClient";
 
 interface AboutModalProps {
   onClose: () => void;
 }
 
+function formatMb(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function AboutModal({ onClose }: AboutModalProps) {
+  const [models, setModels] = useState<CachedModelSummary[]>([]);
+
+  const refresh = () => {
+    getCachedModelSummary()
+      .then(setModels)
+      .catch(() => setModels([]));
+  };
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  const totalBytes = models.reduce((s, m) => s + m.bytes, 0);
+
   return (
     <div
       role="dialog"
@@ -14,13 +41,13 @@ export function AboutModal({ onClose }: AboutModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-panel border border-line bg-sheet p-5 shadow-lg"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-panel border border-line bg-sheet p-5 shadow-lg"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-fits" />
-            <h2 className="text-sm font-semibold text-ink">Privacy & Open-Source Licenses</h2>
+            <h2 className="text-sm font-semibold text-ink">Privacy, Licenses &amp; Local Models</h2>
           </div>
           <button
             type="button"
@@ -35,13 +62,66 @@ export function AboutModal({ onClose }: AboutModalProps) {
         <div className="mt-3 space-y-3 text-xs leading-relaxed text-ink-soft">
           <p>
             <strong className="text-ink">100% client-side:</strong> All PDF reading, merging,
-            splitting, rotating, and exporting happen directly inside your browser. Files and
-            passwords are never uploaded or saved to disk.
+            splitting, rotating, redacting, OCR, and exporting happen directly inside your browser.
+            Files and passwords are never uploaded or saved to disk.
           </p>
           <p>
             <strong className="text-ink">No tracking or external fonts:</strong> IBM Plex Sans and
-            IBM Plex Mono are bundled locally. No analytics or telemetry run inside this app.
+            IBM Plex Mono are bundled locally. Optional AI models download only after you confirm
+            and stay cached offline.
           </p>
+
+          <div className="rounded-control border border-line bg-page p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-medium text-ink">
+                Cached Local Models{" "}
+                <span className="tabular font-mono text-[11px] font-normal text-ink-soft">
+                  ({models.length === 0 ? "none downloaded" : formatMb(totalBytes)})
+                </span>
+              </p>
+              {models.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    terminateMlWorker();
+                    void clearAllCachedModels().then(refresh);
+                  }}
+                  className="rounded-control px-2 py-0.5 text-[11px] font-medium text-over hover:bg-over-bg"
+                >
+                  Clear all
+                </button>
+              )}
+            </div>
+            {models.length > 0 && (
+              <ul className="mt-2 space-y-1.5">
+                {models.map((m) => (
+                  <li
+                    key={m.packId}
+                    className="flex items-center justify-between gap-2 rounded-control border border-line/70 bg-sheet px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[11px] font-medium text-ink">{m.name}</div>
+                      <div className="tabular font-mono text-[10px] text-ink-soft">
+                        {formatMb(m.bytes)} · {m.license}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        terminateMlWorker();
+                        void clearModelPack(m.packId).then(refresh);
+                      }}
+                      aria-label={`Delete cached model ${m.name}`}
+                      className="rounded-control p-1 text-ink-soft hover:bg-over-bg hover:text-over"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
           <div className="rounded-control border border-line bg-page p-3">
             <p className="font-medium text-ink">License: MIT (pdfDoco)</p>
             <ul className="mt-1.5 space-y-1 font-mono text-[11px]">
@@ -49,7 +129,10 @@ export function AboutModal({ onClose }: AboutModalProps) {
               <li>@llamaindex/liteparse-wasm — Apache-2.0 (PDFium: Apache-2.0/BSD-3)</li>
               <li>diff-match-patch — Apache-2.0 · pixelmatch — ISC</li>
               <li>@cantoo/pdf-lib, @cantoo/fontkit, page-flip — MIT</li>
+              <li>onnxruntime-web, ppu-paddle-ocr, temml — MIT</li>
               <li>fflate, minisearch, @dnd-kit, lucide-react, React — MIT</li>
+              <li>PP-OCRv6_tiny, PP-OCRv5, SLANet_plus — Apache-2.0 (PaddleOCR)</li>
+              <li>pix2text-mfr-int8 — MIT (Breezedeus / Microsoft TrOCR)</li>
               <li>IBM Plex Sans &amp; Mono, Liberation Sans — SIL OFL 1.1</li>
             </ul>
           </div>

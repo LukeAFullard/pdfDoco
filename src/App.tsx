@@ -1,16 +1,25 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { FileUp } from "lucide-react";
 import { TopBar } from "./components/TopBar";
 import { EmptyDropZone } from "./components/EmptyDropZone";
 import { SearchBar } from "./components/SearchBar";
 import { OrganizerCanvas } from "./components/OrganizerCanvas";
-import { CompareView } from "./components/CompareView";
-import { FlipbookModal } from "./components/FlipbookModal";
 import { SelectionBar } from "./components/SelectionBar";
-import { QuickPeekModal, type StudioMode } from "./components/QuickPeekModal";
+import type { StudioMode } from "./components/QuickPeekModal";
 import { PasswordModal } from "./components/PasswordModal";
 import { AboutModal } from "./components/AboutModal";
+import { ModelConsentModal } from "./components/ModelConsentModal";
 import { ToastContainer } from "./components/ToastContainer";
+
+const CompareView = lazy(() =>
+  import("./components/CompareView").then((m) => ({ default: m.CompareView }))
+);
+const FlipbookModal = lazy(() =>
+  import("./components/FlipbookModal").then((m) => ({ default: m.FlipbookModal }))
+);
+const QuickPeekModal = lazy(() =>
+  import("./components/QuickPeekModal").then((m) => ({ default: m.QuickPeekModal }))
+);
 import { initialWorkspaceState, makeId, workspaceReducer } from "./state/workspaceReducer";
 import { cachePdfDoc, evictUnusedPdfDocs, loadPdfMetadata } from "./pdf/pdfjs";
 import { parseDocumentInWorker } from "./pdf/liteparseClient";
@@ -25,6 +34,10 @@ import { exportGroupWithRedactions } from "./pdf/exportRedacted";
 import { ensureCleanedSourceCanvas, renderWorkspacePageToCanvas, safeDpiForSize } from "./pdf/renderPage";
 import { evictUnusedCleanScans } from "./pdf/cleanScanCache";
 import { loadUnicodeFontBytes } from "./pdf/unicodeFont";
+import { runProgressivePageOcr, selectPagesNeedingOcr } from "./pdf/ocrRunner";
+import { isModelPackCached } from "./ml/modelStore";
+import { terminateMlWorker } from "./ml/mlClient";
+import type { ModelPackId } from "./ml/modelRegistry";
 import { CrossDocSearchIndex } from "./search/searchEngine";
 import type { PageRef, SourceFile, ToastMessage, ToastTone } from "./state/types";
 
@@ -69,12 +82,18 @@ export default function App() {
   const [indexingCount, setIndexingCount] = useState(0);
   const [showAbout, setShowAbout] = useState(false);
   const [pendingPassword, setPendingPassword] = useState<PendingPassword | null>(null);
+  const [ocrProgress, setOcrProgress] = useState<{ current: number; total: number } | null>(null);
+  const [pendingOcrConsent, setPendingOcrConsent] = useState<{
+    pageIds: string[];
+    packId: ModelPackId;
+  } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchIndexRef = useRef<CrossDocSearchIndex>(new CrossDocSearchIndex());
   const dragDepthRef = useRef(0);
+  const ocrAbortRef = useRef<AbortController | null>(null);
 
   const pushToast = useCallback((message: string, tone: ToastTone = "info") => {
     const id = makeId("toast");
@@ -388,6 +407,76 @@ export default function App() {
     []
   );
 
+  const runOcrNow = useCallback(
+    async (pageIds: string[], packId: ModelPackId) => {
+      const idSet = new Set(pageIds);
+      const selected = flatPages.filter((fp) => idSet.has(fp.page.id)).map((fp) => fp.page);
+      const targets = selectPagesNeedingOcr(selected, state.sources);
+      if (targets.length === 0) {
+        pushToast("All selected pages already have searchable text", "info");
+        return;
+      }
+
+      ocrAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      ocrAbortRef.current = ctrl;
+      setOcrProgress({ current: 1, total: targets.length });
+
+      try {
+        const res = await runProgressivePageOcr({
+          pages: targets,
+          sources: state.sources,
+          packId,
+          signal: ctrl.signal,
+          onProgress: (current, total) => setOcrProgress({ current, total }),
+          onPageDone: (pageId, lines) => dispatch({ type: "SET_PAGE_OCR", pageId, lines }),
+        });
+        if (res.cancelled) {
+          pushToast("OCR cancelled", "info");
+        } else {
+          pushToast(
+            `Made ${res.processed} scanned ${res.processed === 1 ? "page" : "pages"} searchable`,
+            "success"
+          );
+        }
+      } catch (err: unknown) {
+        pushToast(`OCR failed: ${(err as Error)?.message ?? "Unknown error"}`, "error");
+      } finally {
+        if (ocrAbortRef.current === ctrl) {
+          ocrAbortRef.current = null;
+          setOcrProgress(null);
+        }
+      }
+    },
+    [flatPages, state.sources, pushToast]
+  );
+
+  const startOcrForPages = useCallback(
+    async (pageIds: string[], packId: ModelPackId = "pp-ocrv6-tiny") => {
+      const idSet = new Set(pageIds);
+      const selected = flatPages.filter((fp) => idSet.has(fp.page.id)).map((fp) => fp.page);
+      const targets = selectPagesNeedingOcr(selected, state.sources);
+      if (targets.length === 0) {
+        pushToast("All selected pages already have searchable text", "info");
+        return;
+      }
+      const cached = await isModelPackCached(packId);
+      if (!cached) {
+        setPendingOcrConsent({ pageIds, packId });
+        return;
+      }
+      await runOcrNow(pageIds, packId);
+    },
+    [flatPages, state.sources, pushToast, runOcrNow]
+  );
+
+  const handleCancelOcr = useCallback(() => {
+    ocrAbortRef.current?.abort();
+    ocrAbortRef.current = null;
+    terminateMlWorker();
+    setOcrProgress(null);
+  }, []);
+
   const handleExportGroups = useCallback(
     async (groupsToExport: typeof state.groups, filename: string) => {
       if (groupsToExport.length === 0) return;
@@ -396,7 +485,11 @@ export default function App() {
         const allExportPages = groupsToExport.flatMap((g) => g.pages);
         const hasRedactions = allExportPages.some((p) => p.redactions.length > 0);
         const hasCleanScans = allExportPages.some((p) => Boolean(p.cleanScan));
-        const fontBytes = hasRedactions || hasCleanScans ? await loadUnicodeFontBytes() : undefined;
+        const hasOcrOverlays = allExportPages.some((p) => Boolean(p.ocrOverlay?.length));
+        const fontBytes =
+          hasRedactions || hasCleanScans || hasOcrOverlays
+            ? await loadUnicodeFontBytes()
+            : undefined;
 
         if (hasRedactions) {
           const virtualGroup =
@@ -473,7 +566,9 @@ export default function App() {
     try {
       const hasAnyClean = state.groups.some((g) => g.pages.some((p) => Boolean(p.cleanScan)));
       const hasAnyRedact = state.groups.some((g) => g.pages.some((p) => p.redactions.length > 0));
-      const fontBytes = hasAnyClean || hasAnyRedact ? await loadUnicodeFontBytes() : undefined;
+      const hasAnyOcr = state.groups.some((g) => g.pages.some((p) => Boolean(p.ocrOverlay?.length)));
+      const fontBytes =
+        hasAnyClean || hasAnyRedact || hasAnyOcr ? await loadUnicodeFontBytes() : undefined;
 
       if (hasAnyRedact) {
         const { zipSync } = await import("fflate");
@@ -518,7 +613,10 @@ export default function App() {
         return;
       }
 
-      const res = await exportGroupsAsZip(state.groups, state.sources);
+      const res = await exportGroupsAsZip(state.groups, state.sources, {
+        renderCleanScan: hasAnyClean ? renderCleanScanForExport : undefined,
+        unicodeFontBytes: fontBytes,
+      });
       triggerDownload(res.bytes, "pdfdoco-documents.zip", "application/zip");
       for (const w of res.warnings) pushToast(w, "warning");
       pushToast(`Exported ${state.groups.length} PDFs as ZIP`, "success");
@@ -591,12 +689,14 @@ export default function App() {
           onBrowse={() => fileInputRef.current?.click()}
         />
       ) : workspaceView === "compare" ? (
-        <CompareView
-          groups={state.groups}
-          sources={state.sources}
-          onAddFiles={() => fileInputRef.current?.click()}
-          onDropFiles={(files) => void handleFiles(files)}
-        />
+        <Suspense fallback={null}>
+          <CompareView
+            groups={state.groups}
+            sources={state.sources}
+            onAddFiles={() => fileInputRef.current?.click()}
+            onDropFiles={(files) => void handleFiles(files)}
+          />
+        </Suspense>
       ) : (
         <>
           <SearchBar
@@ -604,6 +704,7 @@ export default function App() {
             query={searchQuery}
             isIndexing={indexingCount > 0}
             output={searchOutput}
+            ocrProgress={ocrProgress}
             onChangeQuery={setSearchQuery}
             onSelectMatchingPages={() => {
               const ids = searchOutput.orderedHits.map((h) => h.pageId);
@@ -613,6 +714,8 @@ export default function App() {
               setStudioMode("preview");
               setPeekPageId(pageId);
             }}
+            onMakeSearchable={() => void startOcrForPages(flatPages.map((p) => p.page.id))}
+            onCancelOcr={handleCancelOcr}
           />
 
           <OrganizerCanvas
@@ -639,6 +742,10 @@ export default function App() {
             onOpenCleanScan={(pageId) => {
               setStudioMode("clean-scan");
               setPeekPageId(pageId);
+            }}
+            onMakeSearchable={(groupId) => {
+              const g = state.groups.find((x) => x.id === groupId);
+              if (g) void startOcrForPages(g.pages.map((p) => p.id));
             }}
             onMovePages={(pageIds, targetGroupId, targetIndex) =>
               dispatch({ type: "MOVE_PAGES", pageIds, targetGroupId, targetIndex })
@@ -686,63 +793,68 @@ export default function App() {
       )}
 
       {peekIndex >= 0 && (
-        <QuickPeekModal
-          pages={flatPages}
-          groups={state.groups}
-          activeIndex={peekIndex}
-          mode={studioMode}
-          sources={state.sources}
-          selectedIds={state.selectedIds}
-          highlightRects={activePeekHighlights}
-          onChangeMode={setStudioMode}
-          onChangeIndex={(idx) => {
-            const next = flatPages[idx];
-            if (next) setPeekPageId(next.page.id);
-          }}
-          onRotate={(pageId, delta) => dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta })}
-          onApplyCrop={(pageIds, visualInsets) =>
-            dispatch({ type: "SET_CROP", pageIds, visualInsets, sources: state.sources })
-          }
-          onAddRedaction={(pageId, rect) => dispatch({ type: "ADD_REDACTION", pageId, rect })}
-          onAddRedactionsBatch={(items) => dispatch({ type: "ADD_REDACTIONS_BATCH", items })}
-          onUpdateRedaction={(pageId, index, rect) =>
-            dispatch({ type: "UPDATE_REDACTION", pageId, index, rect })
-          }
-          onDeleteRedaction={(pageId, index) =>
-            dispatch({ type: "DELETE_REDACTION", pageId, index })
-          }
-          onApplyCleanScan={(pageIds, opts) =>
-            dispatch({
-              type: "SET_CLEAN_SCAN",
-              pageIds,
-              preset: opts.preset,
-              deskew: opts.deskew,
-              angleByPageId: opts.angleByPageId,
-              clear: opts.clear,
-            })
-          }
-          onDelete={(pageId) => {
-            dispatch({ type: "DELETE_PAGES", pageIds: [pageId] });
-            const remaining = flatPages.filter((p) => p.page.id !== pageId);
-            if (remaining.length === 0) {
-              setPeekPageId(null);
-            } else {
-              const nextIdx = Math.min(peekIndex, remaining.length - 1);
-              setPeekPageId(remaining[nextIdx].page.id);
+        <Suspense fallback={null}>
+          <QuickPeekModal
+            pages={flatPages}
+            groups={state.groups}
+            activeIndex={peekIndex}
+            mode={studioMode}
+            sources={state.sources}
+            selectedIds={state.selectedIds}
+            highlightRects={activePeekHighlights}
+            onChangeMode={setStudioMode}
+            onChangeIndex={(idx) => {
+              const next = flatPages[idx];
+              if (next) setPeekPageId(next.page.id);
+            }}
+            onRotate={(pageId, delta) => dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta })}
+            onApplyCrop={(pageIds, visualInsets) =>
+              dispatch({ type: "SET_CROP", pageIds, visualInsets, sources: state.sources })
             }
-          }}
-          onToast={pushToast}
-          onClose={() => setPeekPageId(null)}
-        />
+            onAddRedaction={(pageId, rect) => dispatch({ type: "ADD_REDACTION", pageId, rect })}
+            onAddRedactionsBatch={(items) => dispatch({ type: "ADD_REDACTIONS_BATCH", items })}
+            onUpdateRedaction={(pageId, index, rect) =>
+              dispatch({ type: "UPDATE_REDACTION", pageId, index, rect })
+            }
+            onDeleteRedaction={(pageId, index) =>
+              dispatch({ type: "DELETE_REDACTION", pageId, index })
+            }
+            onApplyCleanScan={(pageIds, opts) =>
+              dispatch({
+                type: "SET_CLEAN_SCAN",
+                pageIds,
+                preset: opts.preset,
+                deskew: opts.deskew,
+                angleByPageId: opts.angleByPageId,
+                clear: opts.clear,
+              })
+            }
+            onMakeSearchable={(pageIds) => void startOcrForPages(pageIds)}
+            onDelete={(pageId) => {
+              dispatch({ type: "DELETE_PAGES", pageIds: [pageId] });
+              const remaining = flatPages.filter((p) => p.page.id !== pageId);
+              if (remaining.length === 0) {
+                setPeekPageId(null);
+              } else {
+                const nextIdx = Math.min(peekIndex, remaining.length - 1);
+                setPeekPageId(remaining[nextIdx].page.id);
+              }
+            }}
+            onToast={pushToast}
+            onClose={() => setPeekPageId(null)}
+          />
+        </Suspense>
       )}
 
       {flipbookGroup && (
-        <FlipbookModal
-          group={flipbookGroup}
-          sources={state.sources}
-          onClose={() => setFlipbookGroupId(null)}
-          onToast={pushToast}
-        />
+        <Suspense fallback={null}>
+          <FlipbookModal
+            group={flipbookGroup}
+            sources={state.sources}
+            onClose={() => setFlipbookGroupId(null)}
+            onToast={pushToast}
+          />
+        </Suspense>
       )}
 
       {pendingPassword && (
@@ -765,6 +877,18 @@ export default function App() {
             });
           }}
           onCancel={() => pendingPassword.resolve(null)}
+        />
+      )}
+
+      {pendingOcrConsent && (
+        <ModelConsentModal
+          packId={pendingOcrConsent.packId}
+          onReady={() => {
+            const req = pendingOcrConsent;
+            setPendingOcrConsent(null);
+            void runOcrNow(req.pageIds, req.packId);
+          }}
+          onCancel={() => setPendingOcrConsent(null)}
         />
       )}
 

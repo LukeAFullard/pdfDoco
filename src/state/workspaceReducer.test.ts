@@ -256,4 +256,35 @@ describe("workspaceReducer", () => {
     const cleared = workspaceReducer(s3, { type: "SET_CLEAN_SCAN", pageIds: [pgId], clear: true });
     expect(cleared.groups[0].pages[0].cleanScan).toBeUndefined();
   });
+
+  it("handles SET_PAGE_OCR by setting ocrOverlay, clearing ocrStale, and preserving Undo history", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "scan.pdf", 1) }],
+    });
+    const pgId = s1.groups[0].pages[0].id;
+    const withStale = {
+      ...s1,
+      groups: s1.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => ({
+          ...p,
+          ocrOverlay: [{ text: "old", bbox: { x: 0.1, y: 0.1, width: 0.1, height: 0.03 }, confidence: 0.7 }],
+          ocrStale: true,
+        })),
+      })),
+    };
+    const pastLenBefore = withStale.history.past.length;
+    const newLines = [
+      { text: "fresh scan text", bbox: { x: 0.1, y: 0.2, width: 0.4, height: 0.04 }, confidence: 0.98 },
+    ];
+    const updated = workspaceReducer(withStale, {
+      type: "SET_PAGE_OCR",
+      pageId: pgId,
+      lines: newLines,
+    });
+    expect(updated.groups[0].pages[0].ocrOverlay).toEqual(newLines);
+    expect(updated.groups[0].pages[0].ocrStale).toBe(false);
+    expect(updated.history.past.length).toBe(pastLenBefore);
+  });
 });

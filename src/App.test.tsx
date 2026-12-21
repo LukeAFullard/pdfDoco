@@ -33,10 +33,10 @@ describe("App smoke test", () => {
   it("opens and closes Privacy & Licenses modal listing minisearch", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /Privacy & licenses/i }));
-    expect(screen.getByText(/Privacy & Open-Source Licenses/i)).toBeTruthy();
+    expect(screen.getByText(/Privacy, Licenses & Local Models/i)).toBeTruthy();
     expect(screen.getByText(/minisearch/i)).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
-    expect(screen.queryByText(/Privacy & Open-Source Licenses/i)).toBeNull();
+    expect(screen.queryByText(/Privacy, Licenses & Local Models/i)).toBeNull();
   });
 });
 
@@ -44,6 +44,7 @@ describe("SearchBar component", () => {
   it("shows hit counts, fuzzy label, scan notice, and triggers Select matching pages", () => {
     const onSelect = vi.fn();
     const onJump = vi.fn();
+    const onMakeSearchable = vi.fn();
     const output: SearchOutput = {
       query: "invocie",
       isPhrase: false,
@@ -69,15 +70,21 @@ describe("SearchBar component", () => {
         query="invocie"
         isIndexing={false}
         output={output}
+        ocrProgress={null}
         onChangeQuery={vi.fn()}
         onSelectMatchingPages={onSelect}
         onJumpToHit={onJump}
+        onMakeSearchable={onMakeSearchable}
+        onCancelOcr={vi.fn()}
       />
     );
 
     expect(screen.getByText(/3 matches · 1 page/i)).toBeTruthy();
     expect(screen.getByText("fuzzy")).toBeTruthy();
     expect(screen.getByText(/2 scanned pages weren't searched/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Make searchable/i }));
+    expect(onMakeSearchable).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: /Select matching pages/i }));
     expect(onSelect).toHaveBeenCalledTimes(1);

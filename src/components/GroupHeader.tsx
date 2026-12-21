@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { BookOpen, Download, GripVertical, Sparkles, Trash2 } from "lucide-react";
+import { BookOpen, Download, GripVertical, ScanText, Sparkles, Trash2 } from "lucide-react";
 import type { DocGroup } from "../state/types";
 
 interface GroupHeaderProps {
@@ -8,11 +8,13 @@ interface GroupHeaderProps {
   hasForm: boolean;
   isEncrypted: boolean;
   scanCount: number;
+  ocrPendingCount: number;
   dragHandleProps?: Record<string, unknown>;
   onRename: (name: string) => void;
   onDownload: () => void;
   onOpenFlipbook: () => void;
   onOpenCleanScan: () => void;
+  onMakeSearchable: () => void;
   onRemove: () => void;
 }
 
@@ -22,11 +24,13 @@ export function GroupHeader({
   hasForm,
   isEncrypted,
   scanCount,
+  ocrPendingCount,
   dragHandleProps,
   onRename,
   onDownload,
   onOpenFlipbook,
   onOpenCleanScan,
+  onMakeSearchable,
   onRemove,
 }: GroupHeaderProps) {
   const [editing, setEditing] = useState(false);
@@ -128,6 +132,17 @@ export function GroupHeader({
           >
             <Sparkles className="h-3 w-3" />
             Clean scans ({scanCount})
+          </button>
+        )}
+        {ocrPendingCount > 0 && (
+          <button
+            type="button"
+            onClick={onMakeSearchable}
+            title="Run local OCR on scanned pages to add an invisible searchable text layer"
+            className="inline-flex items-center gap-1 rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] font-medium text-near hover:bg-near/20"
+          >
+            <ScanText className="h-3 w-3" />
+            Make searchable ({ocrPendingCount})
           </button>
         )}
       </div>
