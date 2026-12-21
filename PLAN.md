@@ -2,7 +2,7 @@
 
 A 100% client-side, privacy-first browser PDF tool in the `InYourOwnBrowser` family (alongside GitDoco and TimeDoco). Everything runs locally in the user's browser—no uploads, no accounts, no cloud dependencies.
 
-> **Coding agents:** read [Checkpoints for Coding Agents](#checkpoints-for-coding-agents) before starting each phase. It lists the checks to run, when, and what to do with the result.
+> **Coding agents:** read [Checkpoints for Coding Agents](#checkpoints-for-coding-agents) before starting each phase. It lists the checks to run, when, and what to do with the result. Phase 4 (everyday tools and Privacy X-Ray) has its own full specification: [Phase 4 Specification](#phase-4-specification--everyday-tools--privacy-x-ray).
 
 ## Guiding Principles
 
@@ -51,6 +51,8 @@ Rather than 9 tabs or a crowded ribbon toolbar, **every feature lives inside 3 q
    - Clean single-page focus view with a tiny mode switcher so users work with **one tool at a time**:
      `Preview` · `Magic Copy` *(Text / Table / Equation / Image)* · `Smart Crop` · `Redact` · `Clean Scan`
    - **Flipbook Builder** opens as a focused preview-and-export view for any document group using the exact exported player.
+
+**Tools menu (Phase 4):** one quiet `Tools` button in the top bar opens the secondary tools (Remove blank pages, Page numbers & Bates, Privacy X-Ray, Keep my workspace). Each opens a right-side sheet beside the canvas, not a new view, so the 3 surfaces above stay the whole map of the app. The only Phase 4 control outside it is the `Smaller file` checkbox next to Download.
 
 ### Keyboard-First Ergonomics (Consistent with GitDoco)
 - **`/` or `Ctrl/Cmd+K`:** Jump to cross-document Search.
@@ -369,6 +371,15 @@ Because all stored geometry lives in source space, most features are **page-dict
 **Pixel steps (only on pages that need them):**
 1. **Clean Scan (9) first:** replaces the scan image with the cleaned raster, drawn into the **same source box**. Deskew turns the content inside that frame; the frame itself does not move, so crop, rotation and stored boxes stay valid. Changing Clean Scan sets `ocrStale = true` on pages with pdfDoco OCR and offers to re-OCR. Smart Crop, Magic Copy and Redact all view and measure the cleaned page.
 2. **Easy Redact (7) last:** on any page with `redactions.length > 0`, renders the visible page (cleaned + cropped + rotated) onto an opaque white canvas (300 DPI, capped by canvas size), burns solid `#000000` rectangles into the pixels, and builds a **new page** at the visible size with `/Rotate 0` and no CropBox. That page has zero original text, vectors, links, annotations or form fields. It gets an invisible text layer made only from words that do not touch any box, so it stays searchable. Then the document is rebuilt, `/Info` / XMP / `PageLabels` are scrubbed, and the leak check runs (Feature 7).
+
+**Phase 4 adds a final, fixed tail to every export** (see [4.0](#40-shared-foundation-export-finalizer-tools-menu-state-additions)):
+1. Stamps (page numbers / Bates, drawn on the final visible pages).
+2. Document info.
+3. Clean hidden data.
+4. Smaller file.
+5. Unreachable-object sweep.
+6. One save.
+7. Verification: the redaction leak check and the X-Ray check run on the exact bytes that download.
 
 ### Cross-Feature Consistency Rules
 - **Search (2) + Organizer (1) + OCR (8):** Search index is keyed by `(sourceId, sourcePageIndex)` and projected dynamically onto active `DocGroup[]`—deleted pages disappear immediately, split/reordered pages report live group and page labels, and newly completed OCR lines index incrementally into `MiniSearch`.
@@ -1210,6 +1221,18 @@ Stop and act on each of these at the stage named. Each has a fallback already in
 3. **During the build: `ppu-paddle-ocr` exports, and merged forms.**
    - **OCR package exports:** 6b and 6c need `ppu-paddle-ocr`'s table service and `FormulaService`, which v6.12.0 does not publicly export. Write a short upstream request (what to export and why) and **hand it to the project owner to file**: agents do not open issues or PRs on other projects. Until it ships, vendor those MIT files into `src/vendor/ppu-paddle-ocr/` with their license notice, pin the version, and note the upstream version they came from.
    - **Merged forms:** when building the Organizer export, test rebuilding `/AcroForm` on the form fixtures: two merged forms with clashing field names, radio groups, checkboxes, and calculated fields. Confirm the fields still fill and save in a real PDF reader. If a case can't be rebuilt reliably, flatten that group's fields and show the inline notice described in *Cross-Feature Consistency Rules*.
+4. **Before Phase 4: five quick checks on the export path.**
+   - **Hidden layers:** `copyPages()` does not copy the catalog's `/OCProperties`. Build a fixture with a layer that is off by default, export it, and render both files with pdf.js.
+     - If the hidden layer becomes **visible** in the export, copy `/OCProperties` into the output, keeping only the layer groups whose pages survived. Do this in `exportGroupsToPdfBytes()`.
+     - X-Ray then reports hidden layers honestly. Removing a layer's content stays out of scope; Redact already rebuilds a page from what is visible.
+   - **Accessibility tags:** confirm exports drop `/StructTreeRoot` and `/MarkInfo`, which live in the catalog.
+     - If so, X-Ray's Publishing section says *"Accessibility tags are not kept in exports"*.
+     - Do not try to rebuild tags in Phase 4.
+   - **Document `/ID`:** check whether `@cantoo/pdf-lib` writes a trailer `/ID`. If it doesn't, the finalizer writes a fresh random one (`crypto.getRandomValues`, two equal 16-byte strings). Never copy the source's ID, because it links copies of the same file.
+   - **Revisions in linearized files:**
+     - `findRevisions()` must report **1** revision for `edge-linearized.pdf`, and the right count for a linearized file that was later saved incrementally (build one with `qpdf --linearize` then append an update, or use a real sample).
+     - Adjust the first-page-section rule in 4.5 until both pass. Cross-check the counts against LiteParse's `docMeta.eofSectionCount` in tests.
+   - **Safari image APIs:** in Safari 17+, check `createImageBitmap(…, { resizeWidth, resizeHeight })` and `OffscreenCanvas.convertToBlob({ type: "image/jpeg" })`. If either is missing or ignored, the 4.1 fallbacks (full decode then `drawImage` scaling; a detached `<canvas>`) must be the tested path there.
 
 ---
 
@@ -1235,26 +1258,775 @@ To keep shipping momentum high and the UX crisp at every milestone:
   - **6a (OCR) & 8. Make Scanned PDFs Searchable** (`ppu-paddle-ocr/web` + `PP-OCRv6_tiny` ~6.15 MB, optional `PP-OCRv5` packs, reusing the Phase 2 invisible text layer).
   - **6b. Robust Table Copy** (instant LiteParse blocks + visual fix-up editor + optional `SLANet_plus` ~8 MB upgrade).
   - **6c. Equation Copy** (`tex_math` tier only if the spike succeeds + lazy `pix2text-mfr-int8` ~41 MB via `FormulaService` + Temml Word MathML / Google Docs high-DPI PNG).
+- **Phase 4 — Everyday Tools & Privacy X-Ray:** *(first run Checkpoint #4; full spec in [Phase 4 Specification](#phase-4-specification--everyday-tools--privacy-x-ray))*
+  - **4.0 Foundation:** one export finalizer that every PDF export goes through; an unreachable-object sweep; the Tools menu and side sheets; state for stamps, doc info and clean options.
+  - **4.4a Leave warning:** `beforeunload` only while there are unexported edits.
+  - **4.1 Smaller file:** a checkbox next to Download, off by default. Images go to 150 DPI, photos become JPEG, and streams are recompressed and de-duplicated. A file that doesn't get smaller is never returned.
+  - **4.2 Remove blank pages:** a text check plus a low-DPI ink check. Blank pages are selected for review, then deleted in one undoable step.
+  - **4.3 Page numbers & Bates stamps:** six positions, upright at every rotation, on redacted pages too. Bates continues across ZIP files with an index CSV and matching `/PageLabels`.
+  - **4.5 Privacy X-Ray:**
+    - See what a PDF reveals: names, paths, GPS in photos, comments, attachments, JavaScript, hidden app data, cropped-away text and earlier versions.
+    - Edit Title, Author, Subject, Keywords and Language.
+    - Remove hidden data on download, and verify the exported file.
+    - Open or compare earlier versions, including "changed after signing".
+    - Audit many files at once with a CSV report.
+    - Also fixes today's export metadata: Title and Author are kept, and Producer becomes `pdfDoco`.
+  - **4.4b Opt-in autosave:** IndexedDB, never stores passwords, restore banner, 7-day expiry.
+
+---
+
+## Phase 4 Specification — Everyday Tools & Privacy X-Ray
+
+Phase 4 adds five everyday tools that people expect from a PDF app, plus one feature that sets pdfDoco apart: **Privacy X-Ray**. It reads everything a PDF gives away about its author and history, fixes it in one click, and then proves the fix on the exported file. Everything runs on engines the app already loads: `@cantoo/pdf-lib`, `pdfjs-dist`, Canvas, IndexedDB and `fflate`. **No new dependencies and no ML downloads.** LiteParse is not required by any Phase 4 tool.
+
+| # | Tool | Where it lives | Default |
+| --- | --- | --- | --- |
+| 4.1 | **Smaller file** (compress) | Checkbox next to the Download button | Off |
+| 4.2 | **Remove blank pages** | Tools menu | — |
+| 4.3 | **Page numbers & Bates stamps** | Tools menu | Off |
+| 4.4 | **Don't lose work** (leave warning + opt-in autosave) | Automatic warning; autosave toggle in the Tools menu | Warning on, autosave off |
+| 4.5 | **Privacy X-Ray** (view, edit, clean and verify metadata and hidden data) | Tools menu + a quiet badge on each document header | Inspect only; cleaning is opt-in |
+
+> **Coding agents:** read [Checkpoint #4](#checkpoints-for-coding-agents) before starting this phase. Build in this order: **4.0 → 4.4a → 4.1 → 4.2 → 4.3 → 4.5 → 4.4b**. The shared export finalizer (4.0) comes first because 4.1, 4.3 and 4.5 all plug into it.
+
+### Two facts found in the current code that this phase must fix
+
+These were measured on `main` (d4a5abb) with `@cantoo/pdf-lib@2.11.1`. They shape the design below.
+
+1. **Every export currently drops the document's own metadata and stamps pdf-lib's name on it.**
+   - `PDFDocument.create()` writes `Creator` and `Producer` as `pdf-lib (https://github.com/Hopding/pdf-lib)` and sets `CreationDate` and `ModDate` to now.
+   - `copyPages()` never copies `/Info`, so the source's Title, Author, Subject and Keywords are lost. So are the XMP metadata, the language (`/Lang`) and the accessibility tags (`/StructTreeRoot`), because they live in the catalog.
+   - So a user who only rotates one page gets a file with no title, a generic producer string and a new creation date.
+   - 4.5 defines the default metadata policy that replaces this.
+2. **Deleting a key in pdf-lib does not delete the data it pointed to.**
+   - `pdf-lib` writes every indirect object in `context`, including objects nothing references any more. Measured: after `page.node.delete(PDFName.of("PieceInfo"))` the private stream was still written to the saved file. It disappeared only after `context.delete(ref)`.
+   - So **every clean step must end with an unreachable-object sweep** (4.0). Otherwise "removed" data stays in the bytes.
+   - Note also that `PDFDocument.load()` rewrites Producer, Creator and ModDate on load unless it gets `{ updateMetadata: false }`. Any code that *reads* metadata must load with `updateMetadata: false`, or it reads values pdf-lib just invented.
+
+### 4.0 Shared foundation: export finalizer, Tools menu, state additions
+
+#### Export finalizer (`src/pdf/finalizeExport.ts`)
+
+Today `exportGroupsToPdfBytes()` and `exportGroupWithRedactions()` each call `outDoc.save()` directly.
+- Both must instead call **one** finalizer on the assembled in-memory `PDFDocument`, then save **once**.
+- Verification (the redaction leak check and the X-Ray check) always runs on **the exact bytes that download**. Never verify an intermediate save.
+
+```ts
+// src/pdf/finalizeExport.ts
+export interface FinalizeOptions {
+  /** 4.3: page numbers / Bates. Numbering continues from `stampStartIndex`. */
+  stamps?: StampSpec;
+  stampStartIndex?: number; // 0-based count of pages already stamped in this export run (ZIP continues Bates)
+  /** 4.5: document info to write (already resolved from sources + user edits). */
+  docInfo: ResolvedDocInfo;
+  /** 4.5: hidden-data removal choices. */
+  clean: CleanOptions;
+  /** 4.1: image downsampling + stream recompression. */
+  smallerFile: boolean;
+  unicodeFontBytes?: Uint8Array;
+  onProgress?: (label: string, done: number, total: number) => void;
+  signal?: AbortSignal;
+}
+
+export interface FinalizeReport {
+  stampedPages: number;
+  batesRange?: { first: string; last: string };
+  compression?: { imagesReencoded: number; bytesSavedEstimate: number };
+  cleaned: CleanKey[];          // what was actually removed
+  warnings: string[];
+}
+
+/** Fixed order. Each step works on the final output pages (after Clean Scan + Redact). */
+export async function finalizeDocument(
+  outDoc: PDFDocument,
+  opts: FinalizeOptions
+): Promise<FinalizeReport> {
+  const report: FinalizeReport = { stampedPages: 0, cleaned: [], warnings: [] };
+  if (opts.stamps?.enabled) report.stampedPages = await applyStamps(outDoc, opts, report); // 4.3
+  applyDocInfo(outDoc, opts.docInfo);                                                  // 4.5
+  if (hasAnyClean(opts.clean)) report.cleaned = cleanHiddenData(outDoc, opts.clean);   // 4.5
+  if (opts.smallerFile) report.compression = await compressDocument(outDoc, opts);     // 4.1
+  sweepUnreachableObjects(outDoc);                                                     // ALWAYS last
+  return report;
+}
+```
+
+**The sweep** (always runs: it costs milliseconds and removes orphans left by any step):
+
+```ts
+// src/pdf/pdfObjectWalk.ts
+import { PDFArray, PDFDict, PDFRef, PDFStream, type PDFDocument, type PDFObject } from "@cantoo/pdf-lib";
+
+/** Visits every object reachable from the trailer (/Root, /Info). Iterative: deep page trees must not overflow the stack. */
+export function collectReachableRefs(doc: PDFDocument): Set<string> {
+  const seen = new Set<string>();
+  const stack: PDFObject[] = [];
+  const t = doc.context.trailerInfo;
+  for (const r of [t.Root, t.Info]) if (r) stack.push(r);
+  while (stack.length) {
+    const obj = stack.pop()!;
+    if (obj instanceof PDFRef) {
+      const key = obj.toString();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const target = doc.context.lookup(obj);
+      if (target) stack.push(target);
+    } else if (obj instanceof PDFDict) {
+      for (const [, v] of obj.entries()) stack.push(v);
+    } else if (obj instanceof PDFArray) {
+      for (let i = 0; i < obj.size(); i++) stack.push(obj.get(i));
+    } else if (obj instanceof PDFStream) {
+      stack.push(obj.dict);
+    }
+  }
+  return seen;
+}
+
+export function sweepUnreachableObjects(doc: PDFDocument): number {
+  const reachable = collectReachableRefs(doc);
+  let removed = 0;
+  for (const [ref] of doc.context.enumerateIndirectObjects()) {
+    if (!reachable.has(ref.toString())) {
+      doc.context.delete(ref);
+      removed++;
+    }
+  }
+  return removed;
+}
+```
+
+**Test:** add a stream under `/PieceInfo`, delete the key, finalize, then assert that the stream's marker text is absent from the saved bytes (save with `useObjectStreams: false` so the test can grep).
+
+**Where the finalizer sits in the export order** (extends *Deterministic Cross-Feature Transform & Export Order*):
+
+1. Page assembly: copy pages, crop, rotate, OCR text layer.
+2. Clean Scan, then Redact (pixel steps).
+3. **Stamps** (4.3): on top of the final visible page, so Bates numbers also appear on redacted pages.
+4. **Document info** (4.5).
+5. **Clean hidden data** (4.5).
+6. **Smaller file** (4.1).
+7. **Sweep.**
+8. Save.
+9. Verify: the redaction leak check (Feature 7) and the X-Ray post-export check (4.5) run on these bytes.
+
+Stamps must never be fed to the redaction phrase list. They are drawn after the boxes and are not source text.
+
+#### Tools menu (`src/components/ToolsMenu.tsx`)
+
+- One quiet button in the `TopBar`, between Undo/Redo and the download buttons. Shown only when pages are loaded.
+  - Icon `Wrench` (lucide). Label "Tools" on `sm+`; icon only on mobile.
+- It opens an anchored menu (`role="menu"`, arrow-key navigation, `Esc` closes, z-order: anchored popovers layer). Every item says what it does:
+  - `Remove blank pages…`
+  - `Page numbers & Bates…`
+  - `Privacy X-Ray…`
+  - separator
+  - `Keep my workspace if I close the tab` (a `menuitemcheckbox`, 4.4b)
+- Each `…` item opens a **right-side sheet** (not a centered modal): a 380 px panel at modal z-order. The page canvas stays visible so live previews (stamps, blank-page selection) can be seen while adjusting.
+  - Shared component: `src/components/ToolSheet.tsx` (title, close button, scrollable body, sticky footer for the primary action).
+  - On mobile it becomes a bottom sheet.
+- The IA stays "3 calm surfaces". The Tools menu is a doorway, not a fourth view.
+
+#### State additions (`src/state/types.ts`, `workspaceReducer.ts`)
+
+```ts
+export interface StampSpec {
+  enabled: boolean;
+  mode: "pageNumbers" | "bates";
+  position: "top-left" | "top-center" | "top-right" | "bottom-left" | "bottom-center" | "bottom-right";
+  /** Page numbers */
+  format: "n" | "page-n" | "page-n-of-total" | "n-slash-total";
+  startAt: number;          // default 1
+  skipFirstPage: boolean;   // cover pages; the numbering still counts it unless countSkipped=false
+  countSkipped: boolean;    // default true ("page 2" is the 2nd page)
+  /** Bates */
+  batesPrefix: string;      // e.g. "ACME"
+  batesStart: number;       // default 1
+  batesDigits: number;      // zero padding, default 6 → ACME000001
+  batesSuffix: string;      // usually ""
+  legend: string;           // optional second stamp, e.g. "CONFIDENTIAL", drawn at the opposite bottom corner
+  /** Shared */
+  fontSizePt: number;       // default 10 (page numbers) / 9 (Bates)
+  marginPt: number;         // distance from the visible edge, default 24 pt (~1/3 in)
+  whiteBacking: boolean;    // default false for page numbers, true for Bates (legible on scans)
+  setPageLabels: boolean;   // write /PageLabels so the viewer's page box shows the same number; default true
+}
+
+export interface DocInfoEdits {
+  title?: string;      // undefined = keep source value; "" = remove
+  author?: string;
+  subject?: string;
+  keywords?: string;   // comma-separated in the UI
+  language?: string;   // BCP 47, e.g. "en-GB" → catalog /Lang
+  displayTitle?: boolean; // /ViewerPreferences /DisplayDocTitle
+}
+
+export type CleanKey =
+  | "docInfo" | "xmp" | "imageMetadata" | "comments" | "attachments"
+  | "javascript" | "pieceInfo" | "thumbnails" | "formValues";
+export type CleanOptions = Partial<Record<CleanKey, boolean>>;
+
+export interface DocGroup {
+  // …existing fields
+  /** 4.5: user metadata edits for this group's exported file. */
+  docInfo?: DocInfoEdits;
+}
+
+export interface WorkspaceSnapshot {
+  groups: DocGroup[];
+  stamps?: StampSpec;      // NEW: undo/redo covers stamp settings
+}
+
+export interface WorkspaceState {
+  // …existing fields
+  stamps?: StampSpec;
+  /** 4.5: hidden-data removal applied to every export this session. Not undoable (it is an export setting). */
+  cleanOnExport: CleanOptions;
+  /** 4.4a: bumps on every undoable edit; compared with lastExportedRevision for the leave warning. */
+  editRevision: number;
+  lastExportedRevision: number;
+}
+```
+
+- New reducer actions:
+  - `SET_STAMPS` (undoable)
+  - `SET_GROUP_DOCINFO` (undoable)
+  - `SET_CLEAN_ON_EXPORT`
+  - `MARK_EXPORTED`
+  - `RESTORE_WORKSPACE` (4.4b)
+- `pushHistory()` also bumps `editRevision`.
+- `cloneGroups()` must deep-copy `docInfo`.
+- **"Smaller file" is a preference, not document state.** Store it in `localStorage["pdfdoco-smaller-file"]`, like the theme, so a user who always wants small files doesn't re-tick it.
+
+---
+
+### 4.1 Smaller File (compress on download)
+
+**UX**
+- A checkbox immediately left of the Download button(s) in the `TopBar`: `☐ Smaller file`, default off, remembered in `localStorage`.
+  - On mobile it collapses to an icon toggle (lucide `Minimize2`) with `aria-pressed`.
+  - Tooltip: *"Shrinks large images to 150 DPI. Text and vector graphics stay sharp."*
+- It applies to **Download PDF**, **Download ZIP**, and the PDF bundled inside a Flipbook.
+- No quality slider and no settings panel. One honest choice.
+- After export, the result toast says what happened:
+  - Saved ≥ 5%: `Smaller file: 18.4 MB → 6.1 MB (−67%)` (success)
+  - Saved < 5%: `This file was already compact. Kept the original quality.` (info). In this case **use the uncompressed bytes**: never download a file that got bigger or uglier for nothing.
+- Never re-encode silently when the box is unchecked.
+
+**What it does (in `src/pdf/compress.ts`, called by the finalizer):**
+
+1. **Lossless, always when on:**
+   - Re-compress streams that have no `/Filter`, with `fflate.zlibSync(level 9)`, and set `/Filter /FlateDecode`.
+   - De-duplicate identical streams: hash the decoded bytes plus the dict minus `/Length` with SHA-256 via `crypto.subtle`, then repoint every reference to one copy. This is the big win when merging files that each embed the same logo or font.
+   - Drop page `/Thumb` and `/PieceInfo` (invisible app-private data; 4.5 reports them).
+   - The sweep (4.0) then removes the orphans.
+2. **Lossy, images only:** downsample images above **150 DPI** and re-encode photos as JPEG (quality 0.75). See the target-size rule below.
+3. **Never touched:**
+   - Text, fonts, vector content and content streams (apart from adding Flate).
+   - `ImageMask` and 1-bit images.
+   - `JBIG2Decode`, `CCITTFaxDecode` and `JPXDecode` images (decoding them is unreliable in browsers).
+   - Images with a `/Decode` array, `Indexed` colour spaces, `DeviceN`/`Separation`, CMYK (`DeviceCMYK` or ICC with `N 4`), or `BitsPerComponent ≠ 8`.
+   - Soft masks (`/SMask`) keep their own data. A downsampled base image may keep a full-size SMask, because PDF maps both to the unit square.
+
+**Target size without parsing content streams:**
+- An image can never need more pixels than the page it sits on at the target DPI.
+- So the target is `targetPx = ceil(maxPageInches × 150)` per axis, where `maxPageInches` is the largest visible page that references the image. That includes references through nested Form XObjects.
+- This is conservative: a small logo placed at 1 inch keeps more pixels than strictly needed, but nothing is ever made blurrier than 150 DPI.
+- Skip the image unless it is at least 1.5× over target on its longer side **or** it is an uncompressed / Flate photo that JPEG would shrink.
+
+```ts
+// src/pdf/compress.ts (core of the image pass; runs on the main thread with awaits between images)
+const TARGET_DPI = 150;
+const JPEG_QUALITY = 0.75;
+
+interface ImageJob { ref: PDFRef; stream: PDFRawStream; width: number; height: number; maxPageInW: number; maxPageInH: number }
+
+async function reencodeImage(job: ImageJob): Promise<{ bytes: Uint8Array; w: number; h: number; mime: "jpeg" | "flate" } | null> {
+  const filter = job.stream.dict.get(PDFName.of("Filter"));
+  const scale = Math.min(1,
+    (job.maxPageInW * TARGET_DPI) / job.width,
+    (job.maxPageInH * TARGET_DPI) / job.height);
+  const w = Math.max(1, Math.round(job.width * scale));
+  const h = Math.max(1, Math.round(job.height * scale));
+
+  // 1) Decode to an ImageBitmap, downscaling during decode (memory-friendly).
+  let bitmap: ImageBitmap;
+  if (filter === PDFName.of("DCTDecode")) {
+    bitmap = await createImageBitmap(new Blob([job.stream.contents], { type: "image/jpeg" }),
+      { resizeWidth: w, resizeHeight: h, resizeQuality: "high" });
+  } else {
+    const rgba = decodeFlateImageToRgba(job.stream); // inflate + undo PNG predictors (10–15) + Gray/RGB → RGBA
+    if (!rgba) return null;                           // unsupported layout: leave the image alone
+    bitmap = await createImageBitmap(new ImageData(rgba, job.width, job.height),
+      { resizeWidth: w, resizeHeight: h, resizeQuality: "high" });
+  }
+
+  // 2) Draw on an opaque canvas and choose JPEG for photos, Flate for flat graphics (screenshots, charts).
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const pixels = ctx.getImageData(0, 0, w, h);
+  if (looksLikeFlatGraphic(pixels)) {                  // ≤ 64 distinct colours in a 4 096-pixel sample
+    return { bytes: zlibSync(rgbaToRgb(pixels.data), { level: 9 }), w, h, mime: "flate" };
+  }
+  const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: JPEG_QUALITY });
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), w, h, mime: "jpeg" };
+}
+```
+
+- Replace the stream **only if** the new bytes are below 90% of the old bytes. Build the new stream with `doc.context.stream(bytes, dict)` and swap it in place with `doc.context.assign(job.ref, newStream)`, so every page that uses the image picks it up. Then:
+  - Set `/Width`, `/Height`, `/BitsPerComponent 8`, `/Filter` and `/ColorSpace /DeviceRGB`, or `/DeviceGray` when the source was gray. Encode gray as single-channel.
+  - Delete `/DecodeParms`, `/Length` (pdf-lib recomputes it) and the image's own `/Metadata`.
+  - Keep `/SMask`.
+- **Fallbacks:**
+  - If `createImageBitmap` ignores `resizeWidth`/`resizeHeight` (check `bitmap.width`), draw the full bitmap with `drawImage(bitmap, 0, 0, w, h)`.
+  - If `OffscreenCanvas` is missing, use a detached `HTMLCanvasElement`.
+  - Cap any single decode at 40 MP. Skip larger images with a warning: `1 very large image was left as is`.
+- **Progress:** the Download button label changes to `Shrinking images… 12/48` (from `onProgress`). `AbortController` cancels if the user leaves.
+- **Redacted pages:** their burned rasters are our own PNG/JPEG. They go through the same pass, and the flat-graphic test keeps text-heavy pages in Flate so the burned text edges stay crisp.
+- **Clean Scan:** cleaned pages are already at native DPI. The pass may downsample them to 150 DPI; that is the point of "Smaller file".
+
+**Tests** (`compress.test.ts`, using new fixtures from `scripts/generate-fixtures.mjs`):
+- `compress-photo-600dpi.pdf`: a 600 DPI photo on Letter shrinks by > 60%, and the image is at most 1275 × 1650 px.
+- `compress-screenshot.pdf`: a flat UI screenshot stays Flate, not JPEG.
+- `compress-shared-logo-x2.pdf` merged with itself: one image stream in the output, not two.
+- `compress-cmyk.pdf`, `compress-jbig2.pdf`: bytes of those streams are unchanged.
+- An already-compact text PDF reports "already compact" and returns the original bytes.
+- Text is still extractable by pdf.js after compression (`getTextContent` equals the uncompressed export).
+- Redaction plus Smaller file: the leak check runs on the compressed bytes and still verifies.
+
+---
+
+### 4.2 Remove Blank Pages
+
+**UX**
+1. `Tools → Remove blank pages…` immediately starts a scan of every page in every group. There's no settings screen first. The sheet shows a progress line (`Checking pages… 34 / 120`) and can be cancelled.
+2. When done, blank pages are **selected on the canvas**. Each gets a small `Blank` badge (or `Nearly blank` badge, see below), and the sheet lists them by group and page number with a thumbnail. Clicking an entry scrolls to it.
+3. The sheet footer reads `Delete 6 blank pages` (primary, red hover cue). The normal `SelectionBar` also works: the user can deselect false positives by clicking cards.
+4. Delete is one undoable `DELETE_PAGES` action. The toast says `Removed 6 blank pages · Undo`.
+5. A checkbox in the sheet, `Also select nearly blank pages`, default off, adds pages whose only content is a header, footer or page number, or the phrase "intentionally left blank".
+6. If nothing is found: `No blank pages found.` The sheet stays open so the user can tick "nearly blank".
+
+**Detection** (`src/tools/blankPages.ts`; pure functions so they unit-test without a browser):
+- **Step A, cheap text check:**
+  - Use pdf.js `getTextContent()` for PDF pages (fast, no LiteParse), or the fresh `ocrOverlay` when there is one.
+  - Treat these as content: any widget with a value, any non-Link annotation, and any redaction box.
+  - **Native text inside the visible area (after the user's crop) means "not blank"**, with one exception: when *all* of the text sits in a running band, i.e. `detectRunningBands()` from `src/pdf/headerFooter.ts` marks it as a header/footer or page number, or it matches `/this page (is )?intentionally left blank/i`. Then the page is a *nearly blank* candidate.
+- **Step B, pixel check:** for pages without real text, including all scans:
+  - Render the **visible** page (Clean Scan, crop and rotation applied) with `renderWorkspacePageToCanvas` at about **40 DPI**. A Letter page becomes 340 × 440 px.
+  - Then call `measureInk()`:
+
+```ts
+// src/tools/blankPages.ts
+export interface InkResult { inkRatio: number; largestBlobPx: number; blank: boolean }
+
+/**
+ * A page is blank when almost no pixel is clearly darker than the paper.
+ * - Paper level = 90th percentile luminance (robust to a dark border or punch holes).
+ * - Ignore a 4% margin on every edge (scanner shadows, staples, hole punches).
+ * - "Ink" = luminance < paper − 60 (faint bleed-through from the back side stays below this).
+ * - 3×3 majority filter first, so dust and JPEG noise don't count.
+ */
+export function measureInk(img: ImageData, opts = { margin: 0.04, delta: 60, maxInkRatio: 0.002, maxBlobPx: 24 }): InkResult {
+  const { width: w, height: h, data } = img;
+  const lum = new Uint8Array(w * h);
+  for (let i = 0, p = 0; p < lum.length; p++, i += 4) lum[p] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+  const paper = percentile(lum, 0.9);
+  const x0 = Math.floor(w * opts.margin), x1 = w - x0, y0 = Math.floor(h * opts.margin), y1 = h - y0;
+  const ink = new Uint8Array(w * h);
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const p = y * w + x;
+    ink[p] = lum[p] < paper - opts.delta ? 1 : 0;
+  }
+  const cleaned = majority3x3(ink, w, h);          // removes isolated specks
+  const inkPx = sum(cleaned);
+  const largestBlobPx = largestConnectedComponent(cleaned, w, h); // iterative flood fill, 4-connected
+  const inkRatio = inkPx / ((x1 - x0) * (y1 - y0));
+  return { inkRatio, largestBlobPx, blank: inkRatio < opts.maxInkRatio && largestBlobPx < opts.maxBlobPx };
+}
+```
+
+- Process pages in order, one canvas reused, yielding between pages (`await new Promise(requestAnimationFrame)`). Image pages and PDF pages use the same path.
+- Thresholds are constants in one place. Tune them on the fixtures below, not by adding UI.
+
+**Tests and fixtures:**
+- `blank-mixed.pdf`, generated with these pages:
+  - pure white
+  - a white scan with gray noise and a dark left-edge shadow
+  - a scan with faint bleed-through
+  - a page with only a footer page number
+  - "This page intentionally left blank"
+  - a page with one short handwritten-style mark (a 2 cm line)
+  - a normal text page
+  - a page whose only content is a light-gray table rule
+- Expected:
+  - Blank: the pure white page, the noise-and-shadow scan and the bleed-through scan.
+  - Nearly blank: the footer-only page and the "intentionally left blank" page.
+  - Not blank: the mark, the text page and the table-rule page.
+- Unit tests for `measureInk` use synthetic `ImageData`.
+
+---
+
+### 4.3 Page Numbers & Bates Stamps
+
+**UX** (`Tools → Page numbers & Bates…`, a side sheet with live preview on the canvas thumbnails and in Quick Peek):
+- A segmented control at the top: `Page numbers` | `Bates numbers`.
+- **Position:** a 3 × 2 grid of six clickable dots drawn on a mini page (top/bottom × left/center/right). Defaults: bottom-center for page numbers, bottom-right for Bates.
+- **Page numbers** fields:
+  - Format: `1` · `Page 1` · `Page 1 of 12` · `1 / 12`.
+  - Start at.
+  - `Don't number the first page`.
+- **Bates** fields:
+  - Prefix (`ACME`), Start number, Digits (default 6) and Suffix, with a live sample: `ACME000001 – ACME000248`.
+  - Optional legend text (e.g. `CONFIDENTIAL`), drawn at the opposite bottom corner.
+  - `White background behind stamp`, on by default for Bates.
+- Footer: `Apply to downloads` (primary). This saves `StampSpec` with `enabled: true` through `SET_STAMPS`, which is undoable.
+- While stamps are enabled, the `TopBar` shows a quiet caption next to Download, like the password caption: `Page numbers on` / `Bates ACME000001–000248`. Clicking it reopens the sheet. `Turn off` lives in the sheet.
+- Numbering spans the whole export:
+  - A merged PDF counts across all groups.
+  - **Download ZIP restarts page numbers per file, but continues Bates numbers across files in group order.** That is how a legal production set works.
+  - A ZIP export with Bates also adds `bates-index.csv` (`file,first,last,pages`).
+- **Overlap warning:**
+  - Use `detectRunningBands()` and the parsed or OCR word boxes when they are already available (don't trigger LiteParse just for this).
+  - If the stamp rectangle overlaps existing text, show an amber line in the sheet: `Stamp overlaps text on 3 pages`, with page links. It's a notice, not a block.
+- **Preview:** a CSS overlay on `PageCard` and Quick Peek, positioned in visible-page coordinates. Nothing is baked until export.
+
+**Export** (`src/pdf/stamps.ts`, called by the finalizer):
+- Work on the **final output pages**. Read each output page's own `CropBox` and `/Rotate`, so copied pages (crop and rotate written as page-dict edits), Clean Scan pages and rebuilt redacted pages (rotation 0, no CropBox) are all handled by one code path.
+- Text must look upright to the reader and sit in the chosen *visible* corner:
+
+```ts
+// src/pdf/stamps.ts
+/** Visible top-left-origin point (points) → PDF user space, for a page with CropBox c and /Rotate rot (clockwise). */
+export function visibleToPdfPoint(u: number, v: number, c: PdfBox, rot: Rotation): { x: number; y: number } {
+  switch (rot) {
+    case 0:   return { x: c.x + u,           y: c.y + c.height - v };
+    case 90:  return { x: c.x + v,           y: c.y + u };
+    case 180: return { x: c.x + c.width - u, y: c.y + v };
+    case 270: return { x: c.x + c.width - v, y: c.y + c.height - u };
+  }
+}
+
+export function drawStamp(page: PDFPage, text: string, font: PDFFont, spec: StampSpec, slot: StampSpec["position"]) {
+  const c = page.getCropBox();                                   // falls back to MediaBox
+  const rot = (((page.getRotation().angle % 360) + 360) % 360) as Rotation;
+  const visW = rot % 180 === 0 ? c.width : c.height;
+  const visH = rot % 180 === 0 ? c.height : c.width;
+  const size = spec.fontSizePt;
+  const textW = font.widthOfTextAtSize(text, size);
+  const [vert, horiz] = slot.split("-") as ["top" | "bottom", "left" | "center" | "right"];
+  const u = horiz === "left" ? spec.marginPt : horiz === "right" ? visW - spec.marginPt - textW : (visW - textW) / 2;
+  const v = vert === "top" ? spec.marginPt + size : visH - spec.marginPt;  // v = baseline, measured from visible top
+  const p = visibleToPdfPoint(u, v, c, rot);
+  if (spec.whiteBacking) {
+    const pad = 2;
+    const b = visibleToPdfPoint(u - pad, v + pad + size * 0.25, c, rot);  // backing box origin (visible bottom-left)
+    page.drawRectangle({ x: b.x, y: b.y, width: textW + 2 * pad, height: size * 1.2 + pad,
+      rotate: degrees(rot), color: rgb(1, 1, 1) });
+  }
+  // pdf-lib rotates counter-clockwise; the viewer turns the page clockwise by `rot`, so the text reads upright.
+  page.drawText(text, { x: p.x, y: p.y, size, font, color: rgb(0, 0, 0), rotate: degrees(rot) });
+}
+```
+
+- **Fonts:** `StandardFonts.Helvetica` when the text is WinAnsi-encodable (the usual case: digits and Latin prefixes). Otherwise the lazily loaded Liberation Sans, subset.
+- **Page labels:** when `setPageLabels` is on, write `/PageLabels` so the viewer's page box shows the same value. Page numbers: one range `{ /S /D /St startAt }`. Bates (zero-padded, so a numbering style can't express it): one prefix-only range per page.
+
+```ts
+function writeBatesPageLabels(doc: PDFDocument, labels: string[]) {
+  const nums: PDFObject[] = [];
+  labels.forEach((label, i) => { nums.push(PDFNumber.of(i), doc.context.obj({ P: PDFHexString.fromText(label) })); });
+  doc.catalog.set(PDFName.of("PageLabels"), doc.context.obj({ Nums: doc.context.obj(nums) }));
+}
+```
+
+- The redaction export scrubs `PageLabels` from the source first, then the finalizer writes the fresh ones. Ours contain only the Bates numbers.
+- Stamps are real (visible) text, so they are searchable. They are drawn after redaction, so they never appear in the leak-check phrase list.
+
+**Tests:**
+- A fixture page at each `/Rotate` (0/90/180/270), with and without a CropBox, and a non-zero MediaBox origin (reuse `geom-*.pdf`).
+- For every position, export, then read the stamp back with pdf.js `getTextContent()` plus `viewport.transform`. Assert it lies in the expected visible corner within 2 pt and that its text direction is upright (`transform[0] > 0`, `transform[3] > 0` in viewport space).
+- Redacted page plus Bates: the stamp is visible on the rasterized page and the leak check still verifies.
+- ZIP with three groups: Bates continues across files, page numbers restart, and `bates-index.csv` is correct.
+- `/PageLabels`: pdf.js `getPageLabels()` returns `ACME000001…`.
+
+---
+
+### 4.4 Don't Lose Work
+
+#### 4.4a Leave warning (build first: small, high value)
+- `editRevision` bumps on every undoable action. Successful PDF, ZIP or Flipbook exports dispatch `MARK_EXPORTED`, which sets `lastExportedRevision = editRevision`.
+- Register `beforeunload` **only while dirty** (`editRevision !== lastExportedRevision` and pages exist). Remove it when clean, so the browser's back-forward cache keeps working.
+
+```ts
+useEffect(() => {
+  const dirty = state.groups.length > 0 && state.editRevision !== state.lastExportedRevision;
+  if (!dirty) return;
+  const onBeforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+  window.addEventListener("beforeunload", onBeforeUnload);
+  return () => window.removeEventListener("beforeunload", onBeforeUnload);
+}, [state.groups.length, state.editRevision, state.lastExportedRevision]);
+```
+
+- Loading files counts as an edit only if the user then changes something. Dropping a PDF and closing the tab shouldn't nag.
+- Browsers show their own generic text. Don't try to customise it.
+
+#### 4.4b Opt-in autosave (`src/state/autosave.ts`)
+- **Turned on** with `Tools → Keep my workspace if I close the tab`. The first time, a small confirm explains: *"Your files and edits are saved in this browser on this device only. Anyone who uses this browser profile can open them. Passwords are never saved."* Buttons: `Keep workspace` / `Cancel`. The preference lives in `localStorage["pdfdoco-autosave"]`.
+- **Storage:** IndexedDB database `pdfdoco`, version 1, with two object stores:
+  - `sources`: key = `SourceFile.id`, value = `{ id, name, kind, imageMime, bytes: Blob, wasEncrypted, savedAt }`. Each source is written **once**; bytes are immutable.
+  - `workspace`: a single key `"current"`, value = `{ schema: 1, savedAt, groups, stamps, cleanOnExport, sourceIds }`. Groups include redactions, crops, rotations, Clean Scan specs and **OCR overlays** (expensive to recompute).
+- **Not saved:**
+  - Passwords.
+  - `liteParsePages` and `signals` (recomputed lazily).
+  - Clean Scan raster caches.
+  - Undo history: a restored session starts a fresh history. Say so in the restore banner.
+- **When it saves:** debounced 2 s after `editRevision` changes, inside `requestIdleCallback` (fallback `setTimeout`). Groups serialize to well under 1 MB even for 1 000 pages. Saving a new source's bytes happens once, right after it loads.
+- **Restore:**
+  - On startup, if a saved workspace exists and is under 7 days old, the empty state shows a calm banner above the drop zone: `Restore your last workspace? 3 files · 42 pages · saved 10 min ago` with `Restore` and `Discard`.
+  - Encrypted sources ask for their password again through the existing `PasswordModal`. If the user cancels, that source's pages are dropped and a toast says so.
+  - Restore rebuilds each source through the same `ingestPdfFile` / `ingestImageFile` path, keeping the saved `id`, so saved `PageRef.sourceId`s resolve. Then it dispatches `RESTORE_WORKSPACE`.
+  - Saved workspaces older than 7 days are deleted on startup.
+- **Quota:**
+  - Call `navigator.storage.persist()` when autosave is turned on.
+  - Before writing a source, check `navigator.storage.estimate()`.
+  - On `QuotaExceededError`: turn autosave off, toast `Not enough browser storage to keep this workspace. Autosave is off.`, and delete partial writes.
+- **More than one tab:** take `navigator.locks.request("pdfdoco-autosave", { ifAvailable: true }, …)`. A tab that doesn't get the lock doesn't autosave. Its menu item shows `Autosave is on in another tab`.
+- **Clearing:** `Discard`; turning the menu item off (asks *"Delete the saved workspace too?"*); and a `Clear saved workspace` row in the About/Privacy modal next to the cached ML models (shows its size).
+- **Privacy line:** in About/Privacy, add one sentence: autosave is off by default and stays on this device.
+- **Tests:**
+  - With `fake-indexeddb` (dev-only, MIT): save → reload → restore round-trips groups, redactions and OCR.
+  - Passwords are never written: scan every stored value for the password string.
+  - A 7-day-old workspace is purged.
+  - A quota error turns autosave off.
+  - Playwright: edit, reload, restore banner, restore, and the edits are present.
+
+---
+
+### 4.5 Privacy X-Ray — the metadata killer feature
+
+**Why this can be a killer feature.** Every PDF tool can show four Info fields. Almost none answer the question people actually have before they send a file: *"What does this PDF say about me, and what's hidden in it?"* pdfDoco can answer it fully, fix it, and **prove** the fix, all locally. Nothing is uploaded, which is exactly what the topic demands. It fits the brand (privacy), reuses the Redact philosophy (*"proof, not promise"*), and connects to Compare (revision history) and Smart Crop (cropped ≠ removed).
+
+It is built in four layers: **See → Fix → Prove → Explain the history.**
+
+#### 1. See: the X-Ray report
+
+- **Where:**
+  - `Tools → Privacy X-Ray…` opens the side sheet for the active group, with a group picker at the top.
+  - Each document header shows a quiet badge **only when there is something worth knowing**, e.g. `3 privacy notes` in amber or `Saved 4 times` in amber. Clicking it opens X-Ray for that group.
+  - Badges follow the existing rule: quiet, contextual, never a modal.
+- **Engine:** `src/xray/scanPdf.ts`. A pure function over the source bytes using `@cantoo/pdf-lib` (loaded with `{ updateMetadata: false }`), plus small pure parsers for XMP and JPEG segments.
+  - It runs in a new `xray.worker.ts`, so a 300-page scan doesn't block the UI.
+  - Raw XMP is returned as a string and parsed on the main thread with `DOMParser`, because workers don't have it.
+  - LiteParse is **not** needed. Its WASM build never fills `docMeta.xmp`.
+  - It scans each **source** file. The sheet then projects the findings onto the group (only sources and pages present in the group, with group page numbers), the same way Search projects.
+
+```ts
+// src/xray/types.ts
+export type XRayCategory = "identity" | "time" | "location" | "hidden" | "history" | "tracking" | "publishing";
+export type XRaySeverity = "high" | "medium" | "info";
+
+export interface XRayFinding {
+  id: string;                 // stable, e.g. "info.author", "image.gps", "crop.hiddenText"
+  category: XRayCategory;
+  severity: XRaySeverity;
+  title: string;              // plain language: "Author name is stored in the file"
+  evidence: string[];         // exact values, truncated to 200 chars each: ['Author: "Jane Doe"']
+  sourcePages?: Array<{ sourceId: string; sourcePageIndex: number }>;
+  cleanKey?: CleanKey;        // set when "Remove on download" can fix it
+  fix?: "redact" | "edit" | "automatic"; // other remedies (see table)
+}
+
+export interface XRayReport {
+  sourceId: string;
+  info: Record<string, string>;              // raw /Info strings
+  xmp?: string;                              // raw packet (parsed on main thread)
+  revisions: RevisionInfo[];                 // see "History"
+  signatures: SignatureInfo[];
+  findings: XRayFinding[];
+}
+```
+
+**What X-Ray checks** (each row is one detector function in `src/xray/detectors/`, unit-tested with its own fixture):
+
+| Finding | How it's detected | Severity | Remedy |
+| --- | --- | --- | --- |
+| Author / company names | `/Info` Author, Creator, Producer; XMP `dc:creator`, `pdf:Producer`, `xmp:CreatorTool`, `photoshop:AuthorsPosition`, `xmpRights:Owner` | medium | `docInfo` + `xmp` clean, or edit |
+| **File path or username leaked in Title/Subject** | regex on Info/XMP strings: `[A-Z]:\\Users\\(\w+)`, `/Users/(\w+)/`, `/home/(\w+)/`, `Microsoft Word - .*\.docx?` | **high** | edit or clean |
+| Dates and time zone | `CreationDate`, `ModDate`, XMP dates; the `+05'30'` offset reveals a likely region | info | clean |
+| **Edit history** | XMP `xmpMM:History` entries (each save action, software, time), `xmpMM:DerivedFrom`, `DocumentID` / `InstanceID` | medium | `xmp` clean |
+| **GPS location in photos** | every `DCTDecode` image: parse APP1 Exif → GPS IFD (`0x8825`); show lat/long rounded to 3 decimals and "page 4, photo 2" | **high** | `imageMetadata` clean |
+| Camera / phone model, serial number | Exif `Make`, `Model`, `BodySerialNumber` (`0xA431`), `LensSerialNumber` | medium | `imageMetadata` clean |
+| Image XMP / IPTC (Photoshop) | image `/Metadata` streams; APP13 `Photoshop 3.0` segments | medium | `imageMetadata` clean |
+| **Comments and reviewer names** | non-Link, non-Widget annotations: `/T` (author), `/Contents`, popups, sticky notes, markup | medium | `comments` clean |
+| **Attachments** | catalog `/Names /EmbeddedFiles` and `FileAttachment` annotations: name, size, type | **high** | `attachments` clean (the export already drops catalog attachments; page annotations need the clean) |
+| JavaScript | `/Names /JavaScript`, `/OpenAction`, `/AA` on catalog, pages, annotations and widgets; any action `/S /JavaScript` or `/Launch` | medium | `javascript` clean |
+| Hidden app data | page and catalog `/PieceInfo` (Illustrator and others can store the **whole original editable file** here) with byte size | **high** when > 100 KB, else info | `pieceInfo` clean |
+| Embedded page thumbnails | page `/Thumb` (they can show *older* content than the page) | medium | `thumbnails` clean |
+| Filled form data | widget values (`/V`) with field names | info | `formValues` clean (clears values, keeps fields) |
+| **Text hidden by cropping** | pdf.js `getTextContent()` items (from the cached pdf.js doc, on the main thread) whose position falls outside the page's visible area **after the user's Smart Crop** (and outside the file's own CropBox). This depends on the group's crop, so it's computed when the sheet projects the report, not in the worker | **high** | `redact`: button *"Remove with Redact"* adds a redaction box over the hidden text. A redacted page is rebuilt from what's visible, so the cropped-away text is gone from the export |
+| Hidden layers | catalog `/OCProperties /D /OFF` groups with names | medium | report only (see Checkpoint #4) |
+| **Earlier versions inside the file** | incremental updates (see History) | **high** when > 1 revision | `automatic`: every pdfDoco export rebuilds the file, so earlier versions are never carried over. Say so. |
+| **Changed after signing** | a signature's `/ByteRange` ends before the file does (see History) | **high** | explain; offer Compare |
+| Tracking links | link URIs with `utm_*`, `fbclid`, `gclid`, `mc_eid` or similar query params; also mailto addresses | info | report (a future link cleaner) |
+| Document ID | trailer `/ID` (links copies of the same file together) | info | `automatic`: exports get a new ID (verify, Checkpoint #4) |
+| Publishing check | missing Title, missing `/Lang`, `DisplayDocTitle` off, untagged (`/MarkInfo /Marked` absent) | info, in its own "Publishing" group | edit (Title, Language, Display title); tags: honest note |
+
+- Every finding shows its **exact evidence**, so the user sees *what* leaks, not just that something does.
+- High-severity items sort first.
+- An empty report is a green state: `Nothing personal found in this file.`
+
+**JPEG segment reader** (shared by GPS detection and the clean step; no dependency needed):
+
+```ts
+// src/xray/jpegSegments.ts
+export interface JpegSegment { marker: number; start: number; end: number } // [start, end) includes marker + length
+
+export function listJpegSegments(b: Uint8Array): JpegSegment[] {
+  const out: JpegSegment[] = [];
+  if (b[0] !== 0xff || b[1] !== 0xd8) return out;
+  let i = 2;
+  while (i + 4 <= b.length && b[i] === 0xff) {
+    const marker = b[i + 1];
+    if (marker === 0xda /* SOS: entropy-coded data follows */ || marker === 0xd9) break;
+    const len = (b[i + 2] << 8) | b[i + 3];
+    out.push({ marker, start: i, end: i + 2 + len });
+    i += 2 + len;
+  }
+  return out;
+}
+
+/** Lossless: drops APP1 (Exif/XMP), APP13 (IPTC/Photoshop) and COM. Keeps APP0 (JFIF), APP2 (ICC colour) and APP14 (Adobe colour transform). */
+export function stripJpegMetadata(b: Uint8Array): Uint8Array {
+  const drop = new Set([0xe1, 0xed, 0xfe]);
+  const segs = listJpegSegments(b).filter((s) => drop.has(s.marker));
+  if (segs.length === 0) return b;
+  const parts: Uint8Array[] = [];
+  let pos = 0;
+  for (const s of segs) { parts.push(b.subarray(pos, s.start)); pos = s.end; }
+  parts.push(b.subarray(pos));
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+```
+
+(Exif parsing: read the TIFF header in APP1 after `Exif\0\0`, handle both byte orders, follow IFD0 → `0x8825` GPS IFD, and convert the rational degrees/minutes/seconds. About 80 lines; unit-test it with a fixture JPEG carrying known GPS.)
+
+#### 2. Fix: edit and clean
+
+**Edit** (top of the sheet, per group: `SET_GROUP_DOCINFO`, undoable):
+- Fields: Title, Author, Subject, Keywords, Language (a searchable select of common BCP 47 tags, plus free text), and `Show title instead of file name in viewers` (`DisplayDocTitle`).
+- Each field shows the current source value as placeholder text and has a small `×` to remove it.
+- Title suggestion: when empty or a file path, offer the group name.
+- Batch: `Apply to all documents` copies Author, Language and Keywords (never Title) to every group.
+
+**Default metadata policy for every export** (this fixes "two facts", item 1). `resolveDocInfo(group, sources)`:
+- Title, Author, Subject, Keywords: the group's edits, else the **first PDF source in the group**'s values. Title falls back to the group name when the source has none.
+- Language: the edit, else the first source's catalog `/Lang`.
+- Creator: the first source's Creator (the app that made the original).
+- **Producer: `pdfDoco`.** Never pdf-lib's URL.
+- CreationDate: the first source's; ModDate: now.
+- XMP: not carried over; the export writes `/Info` only. XMP would go stale and contradict the new Info. X-Ray says so: `XMP metadata is not kept in exports.`
+- Redacted exports keep their current behaviour: everything blank and no source values. The redaction scrub always wins over this policy.
+
+**Clean** (`Remove on download` section, a checklist bound to `cleanOnExport`, session-wide):
+- Items: one per `CleanKey`, each with a count from the report, e.g. `Comments (7)`, `Photo location & camera data (3 images)`.
+- `Remove all hidden data` ticks everything.
+- While any clean option is on, the TopBar caption next to Download reads `Hidden data will be removed` (like the existing password caption), so it's never forgotten.
+- What each key does inside `cleanHiddenData(outDoc, opts)`:
+  - `docInfo`: leave the Info dict empty (no Title, Author, Creator, Producer or dates). `PDFDocument.create()` has already written Creator, Producer and both dates, and `setProducer("")` only writes an empty string, so **delete every key** from the trailer's Info dict: `doc.getInfoDict()` → `for (const k of dict.keys()) dict.delete(k)`.
+  - `xmp`: delete catalog `/Metadata` and every page's and image's `/Metadata`.
+  - `imageMetadata`: `stripJpegMetadata()` on every `DCTDecode` stream (lossless) and delete image `/Metadata`.
+  - `comments`: remove non-Link, non-Widget annotations (and their `/Popup`) from every `/Annots`.
+  - `attachments`: remove `FileAttachment` annotations and catalog `/Names /EmbeddedFiles`.
+  - `javascript`: remove catalog `/Names /JavaScript` and `/OpenAction` when it is JS; remove `/AA` everywhere; remove `/A` actions whose `/S` is `JavaScript`, `Launch`, `SubmitForm` or `ImportData`.
+  - `pieceInfo`, `thumbnails`: delete page and catalog `/PieceInfo` and page `/Thumb`.
+  - `formValues`: clear `/V` on every field and regenerate appearances (`form.updateFieldAppearances()`). If a form can't be rebuilt, the existing flatten path applies.
+  - Then `sweepUnreachableObjects()` makes it real.
+
+#### 3. Prove: verify the exported file
+
+- After an export with any clean option or doc-info edit, run `scanPdf()` on **the final downloaded bytes** (same worker).
+- Compare findings with what the user asked to remove:
+  - **All gone:** green toast `Verified: hidden data removed from report.pdf`.
+  - **Something left:** amber toast listing it (e.g. `1 comment could not be removed`), with `Open X-Ray` to inspect. Unlike Redact, this **doesn't block** the download, because metadata leftovers are lower risk than visible redacted text. It is never silent.
+- An `X-Ray this export` button in the toast reopens X-Ray on the exported bytes, as a read-only report. Users can see exactly what the recipient will be able to find.
+
+#### 4. History: the time machine (the moment people tell friends about)
+
+- **Revisions.** A PDF saved incrementally keeps every earlier version byte-for-byte in front of the newer one. `findRevisions(bytes)`:
+  1. Find every `%%EOF` offset.
+  2. For each offset, read the `startxref` value right before it. A candidate prefix is `bytes.subarray(0, endOfLineAfter(%%EOF))`.
+  3. Keep a candidate only if its `startxref` is non-zero and points inside the prefix, it is not the first-page section of a linearized file (Checkpoint #4), and pdf.js opens it.
+  4. `RevisionInfo = { index, byteLength, pageCount, modDate? }`.
+  - Use LiteParse-free code only. `eofSectionCount` is a cross-check in tests, not a dependency.
+- **UX:**
+  - The History section reads: `This file was saved 4 times. Earlier versions are still inside it.`
+  - Then a list: `Version 1 · 12 pages · 3 May 2026` … `Version 4 (current)`.
+  - Each earlier version has `Open as a document`, which adds that prefix as a new source and group (`contract.pdf — version 2 of 4`), and **`Compare with current`**, which opens Compare with both groups loaded.
+  - This reuses the whole Compare feature. Text diff shows exactly what changed between saves.
+- **Signatures:**
+  - For each signature field, read `/V /ByteRange [a b c d]`. The signed revision is `c + d`.
+  - If the file continues past `c + d` (ignoring trailing whitespace), the report shows: **`Changed after signing`**. Detail: `Signed by "J. Smith" on 2 Jun 2026. 1 later save added or changed content.` Buttons: `Compare signed version with current`.
+  - pdfDoco **does not validate certificates** (no trust store). The UI says *"pdfDoco shows what changed; it does not check whether the signature is trusted."*
+- **Earlier versions never leak through pdfDoco exports**, because every export rebuilds the file. The report says this right next to the history list.
+
+#### 5. Bulk audit
+
+- When two or more files are loaded, the X-Ray sheet has a `All files` tab: one row per source, with high/medium counts, revisions, GPS yes/no, attachments, and author.
+- `Download report (CSV)`: `file,pages,author,creator,producer,created,modified,revisions,changed_after_signing,gps_images,comments,attachments,javascript,hidden_text_pages,high_findings`.
+- For compliance teams checking a folder before publishing on a website: drop 50 PDFs, get one table.
+- `Clean all and download ZIP` runs the ZIP export with `Remove all hidden data` for this one export (it doesn't change the session setting).
+
+**Tests and fixtures for 4.5** (`scripts/generate-fixtures.mjs` and `src/xray/*.test.ts`):
+- `xray-everything.pdf`, with:
+  - Info with a Windows path in Title
+  - XMP with `xmpMM:History`
+  - a JPEG with GPS + serial
+  - a sticky note by "Reviewer A"
+  - an attachment
+  - document JavaScript
+  - 150 KB `/PieceInfo`
+  - a `/Thumb`
+  - text outside the CropBox
+  - a hidden OCG layer
+  - a tracking link
+- `xray-incremental-3.pdf` (3 revisions with visible text changes), `xray-signed-then-edited.pdf`, and the existing `edge-linearized.pdf` (must report **1** revision).
+- Each detector finds its item. Clean removes every removable item (verified with `scanPdf` on the output **and** by grepping the uncompressed save for marker strings).
+- Revisions: version 1 opens and shows the original text, and Compare finds the change.
+- Default policy: exporting a titled PDF keeps its Title and Author, and Producer is `pdfDoco` (regression test for "two facts", item 1).
+- Playwright: open X-Ray, tick "Remove all hidden data", download, and the green "Verified" toast appears.
+
+---
+
+### Phase 4 acceptance checklist
+
+- [ ] The finalizer is the only place that calls `save()` for PDF exports. The leak check and the X-Ray check run on the final bytes.
+- [ ] The sweep runs on every export, and a test proves removed objects are absent from the bytes.
+- [ ] "Smaller file" never returns a larger file, never touches text, and is remembered.
+- [ ] Blank-page detection passes the `blank-mixed.pdf` matrix. Deletion is one undo step.
+- [ ] Stamps land in the right visible corner at all four rotations, on cropped and redacted pages. Bates continues across ZIP files and has an index CSV.
+- [ ] The leave warning appears only when there are unexported edits. Autosave is opt-in, never stores passwords, and restores OCR and redactions.
+- [ ] Ordinary exports keep Title/Author and say `Producer: pdfDoco`.
+- [ ] X-Ray finds every item in `xray-everything.pdf`. Clean removes them, and the export is verified. History opens earlier versions and compares them.
+- [ ] No new runtime dependencies, and the main chunk stays under budget: the X-Ray, stamps, compress and autosave modules are lazy chunks.
+- [ ] Every new control is keyboard-reachable, labelled, and works in light/dark themes and on mobile (sheets become bottom sheets).
 
 ---
 
 ## Build Later Backlog
 
-High-value features deliberately kept **out of v1** so the first releases stay small and calm. Each one reuses engines and code the plan already has. Rough order of value:
+High-value features deliberately kept **out of v1** so the first releases stay small and calm. Each one reuses engines and code the plan already has. Rough order of value. (Compress, metadata, blank pages, page numbers/Bates and don't-lose-work moved into [Phase 4](#phase-4-specification--everyday-tools--privacy-x-ray).)
 
 | # | Feature | Why it matters | How (reuses) | Effort |
 | --- | --- | --- | --- | --- |
 | 1 | **Fill & Sign** | One of the most-searched PDF tasks, and the strongest privacy pitch: nobody wants to upload contracts. | Fill AcroForm fields and optionally flatten (`@cantoo/pdf-lib` forms API); place a drawn, typed or image signature, plus text and date stamps, as page overlays stored in source space (`SrcRect`). | M |
-| 2 | **Compress / smaller file** | Probably the single most-used PDF tool. | One export option, *"Smaller file"*: re-encode embedded images above ~150 DPI as JPEG through a canvas (`@cantoo/pdf-lib` object walk), with an honest before/after size estimate. Clean Scan's B&W preset already shrinks scans. Absorbs the old "Target-Size Compressor" idea. | M |
-| 3 | **Protect / remove password** | Common, quick task. | `@cantoo/pdf-lib` encryption on export (AES-256) as one optional field; removing a password already happens on every export, so just name it in the UI. | S |
-| 4 | **Export pages as images** | Common conversion (PDF → PNG/JPG). | `pdfjs-dist` renders at 150/300 DPI → `fflate` ZIP; reuses 6d's resolution presets. | S |
-| 5 | **Whole document as Markdown ("Copy for AI")** | Very common need in 2026; nearly free. | LiteParse already outputs `markdown`; one action on the group header, with an optional local PII scrubber later. | S |
-| 6 | **View / strip metadata ("PDF X-Ray")** | Fits the privacy theme; useful without redacting anything. | LiteParse `docMeta` + `/Info`/XMP display; a *"Remove metadata"* export toggle reusing Redact's scrub code. | S |
-| 7 | **Remove blank pages** | Duplex scans are full of blank backs. | `isComplex()` signals (`textLength`, image coverage) + a light pixel check → *"Select 6 blank pages"* through the existing selection bar. Pairs with the old "Smart Split by blank page/keyword" idea. | S |
-| 8 | **Page numbers & Bates stamps** | Page numbers are common; Bates numbering is standard for legal work and pairs with Redact. | Draw text with `@cantoo/pdf-lib` at a corner position chosen from 6 presets; numbering spans the whole export. | S–M |
-| 9 | **Don't lose work** | An accidental tab close can lose an hour of redaction or organizing. | A `beforeunload` warning when there are unexported edits; later, an opt-in local autosave of the workspace to IndexedDB (passwords are still never stored). | S, then M |
+| 2 | **Protect / remove password** | Common, quick task. | `@cantoo/pdf-lib` encryption on export (AES-256) as one optional field; removing a password already happens on every export, so just name it in the UI. | S |
+| 3 | **Export pages as images** | Common conversion (PDF → PNG/JPG). | `pdfjs-dist` renders at 150/300 DPI → `fflate` ZIP; reuses 6d's resolution presets. | S |
+| 4 | **Whole document as Markdown ("Copy for AI")** | Very common need in 2026; nearly free. | LiteParse already outputs `markdown`; one action on the group header, with an optional local PII scrubber later. | S |
 
-Still parked from earlier planning: Auto-Bookmarks outline builder, Ink-Saver dark-slide inverter.
+Still parked from earlier planning: Auto-Bookmarks outline builder, Ink-Saver dark-slide inverter. Ideas that grew out of Phase 4 and wait for later: a tracking-link cleaner (strip `utm_*` and similar from link URLs), removing hidden-layer content, and a target-size compressor ("make it under 10 MB").
 
 ---
 
@@ -1278,4 +2050,10 @@ Still parked from earlier planning: Auto-Bookmarks outline builder, Ink-Saver da
 - **Verify `@cantoo/pdf-lib` operator typing for `3 Tr` — VERIFIED (`src/pdf/invisibleTextLayer.test.ts`):**
   - `@cantoo/pdf-lib@2.11.1` exports typed `PDFOperatorNames.SetFontAndSize`, `SetTextHorizontalScaling`, `SetTextMatrix`, `ShowText`, `setTextRenderingMode(TextRenderingMode.Invisible)`, `font.encodeText(): PDFHexString`, `font.getCharacterSet(): number[]`, and `page.node.newFontDictionary(font.name, font.ref): PDFName`.
   - `@cantoo/fontkit@2.0.12` cleanly subsets `LiberationSans-Regular.ttf` (OFL-1.1); both `pdf.js` and LiteParse WASM extract Latin, accented, Cyrillic, and Greek invisible text at exact aligned positions. Unsupported codepoints (e.g., emojis) are sanitized via `font.getCharacterSet()` before encoding.
+- **Phase 4 export checks (Checkpoint #4) — TO VERIFY:** hidden layers after `copyPages()`, accessibility tags dropped, trailer `/ID` written or not, linearized revision count, and Safari `createImageBitmap` resize / `OffscreenCanvas` JPEG support. Record each result here.
+- **Already measured for Phase 4 (main d4a5abb, `@cantoo/pdf-lib@2.11.1`):**
+  - `PDFDocument.create()` writes Creator and Producer `pdf-lib (https://github.com/Hopding/pdf-lib)` plus both dates.
+  - `copyPages()` drops the source's `/Info`, XMP and `/Lang`.
+  - `PDFDocument.load()` rewrites Producer, Creator and ModDate unless `{ updateMetadata: false }`.
+  - Deleting a dict key leaves the referenced object in the saved file until `context.delete(ref)`.
 - **Optional COOP/COEP headers on deploy:** Confirm Cloudflare Pages `_headers` config for multi-threaded WASM SIMD without breaking any external links or downloads.
