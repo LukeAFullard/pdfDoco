@@ -7,7 +7,7 @@ A 100% client-side, privacy-first browser PDF tool in the `InYourOwnBrowser` fam
 - **UX & simplicity first:** High-value features without option bloat, modal wizards, or cluttered permanent toolbars.
 - **Sensible defaults & progressive disclosure:** Common workflows work in 1–2 clicks; secondary options appear only when relevant (e.g., on selection or hover).
 - **Non-destructive & safe:** Edits operate on lightweight metadata/references until export. Instant `Undo / Redo` instead of nagging confirmation dialogs.
-- **Local & fast:** Leverage WebAssembly and Web Workers where helpful (`@llamaindex/liteparse-wasm`, `pdfjs-dist`, `@cantoo/pdf-lib`, `onnxruntime-web`) while watching bundle size, memory, and first-load downloads.
+- **Local & fast:** Leverage WebAssembly and Web Workers where helpful (`@llamaindex/liteparse-wasm`, `pdfjs-dist`, `@cantoo/pdf-lib`, `onnxruntime-web`) while watching bundle size, memory, and first-load downloads. Organizing and exporting never wait on the 8.4 MB LiteParse download: it loads on first need (search, crop, Magic Copy, Compare, Redact).
 - **Permissive licensing end-to-end:** Code, fonts, and ML weights are strictly MIT / Apache-2.0 / BSD / ISC / OFL-1.1 compatible (see [License & Attribution Compliance Matrix](#license--attribution-compliance-matrix)).
 
 ---
@@ -29,7 +29,7 @@ A 100% client-side, privacy-first browser PDF tool in the `InYourOwnBrowser` fam
   - Interactive accent: subtle cobalt (`#2A4BD7` light / `#7C95FF` dark) for active states, selection rings, and primary actions.
   - Consistent semantic status tones across every feature (matching GitDoco `--fits` / `--near` / `--over` and TimeDoco `verdigris` / `signal` / `rust`):
     - **Green / Verdigris:** Safe crop, added diff text, verified zero-leak redaction, OCR complete.
-    - **Amber / Signal:** Header/footer crop notice, fuzzy search match, scanned-pages warning.
+    - **Amber / Signal:** Header/footer crop notice, fuzzy search match, scanned-pages warning, redacted text still found elsewhere.
     - **Red / Rust:** Clipped body text/image, removed diff text, destructive/delete hover cue.
 - **Geometry & Polish:**
   - Crisp, restrained radii: `4px` on controls, `8px` on panels/cards/popovers.
@@ -57,11 +57,12 @@ Rather than 9 tabs or a crowded ribbon toolbar, **every feature lives inside 3 q
 - **`Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`:** Undo / Redo across edits, crops, cleanups, and redaction boxes.
 - **`Esc`:** Close popover / exit active tool / clear selection.
 - **Arrow keys:** Step pages in Quick Peek, changes in Compare, and spreads in Flipbook.
+- **Scoping:** Single-key shortcuts (`/`, `Space`, `M`, arrows) are ignored while focus is in a text field, and `Space` only opens Quick Peek when a page has focus (never while a button has focus), so typing and native button behaviour are never hijacked.
 
 ### Privacy & Offline Posture
 - **Zero external tracking, fonts, or API calls inside the app** (mirroring TimeDoco's strict client-side app boundary). Only explicitly opted-in, lazily downloaded ML model weights trigger outbound fetches—cached locally afterward.
 - **PWA / offline-ready:** Works fully offline after first visit (and any lazily downloaded OCR/table/equation model caches locally in IndexedDB/Cache API).
-- **Honest UI copy:** Clearly labels real limitations inline rather than hiding them (e.g., `CropBox` ≠ redaction; Google Docs doesn't accept pasted MathML equations; `Easy Redact` verifies zero leaks after export).
+- **Honest UI copy:** Clearly labels real limitations inline rather than hiding them (e.g., `CropBox` ≠ redaction; Google Docs doesn't accept pasted MathML equations; `Easy Redact` checks the exported file and says plainly when there was nothing it could verify).
 - **Quiet "Licenses & Models" link** in the About/Privacy modal: shows third-party attributions (`THIRD_PARTY_NOTICES.md`) plus cached ML model sizes with one-click clear.
 
 ---
@@ -73,6 +74,14 @@ Rather than 9 tabs or a crowded ribbon toolbar, **every feature lives inside 3 q
 - **Fonts:** Self-hosted `@fontsource/ibm-plex-sans` and `@fontsource/ibm-plex-mono` (zero CDN calls).
 - **Testing:** **Vitest** (unit tests for coordinate math, diff mapping, table escaping, state reducers) + **Playwright** (E2E browser checks across Organize, Search, Compare, Flipbook, Crop, Redact, Magic Copy).
 - **Hosting & Repo License:** **MIT License**, deployed as a static site on **Cloudflare Pages** or **GitHub Pages**.
+  - *Hosting limit:* Cloudflare Pages caps each file at **25 MiB**. `liteparse_wasm_bg.wasm` is already **22.4 MiB** uncompressed (v2.26.0), so one version bump could break a deploy. CI checks every built file against the limit; if the wasm outgrows it, serve it from the same pinned mirror as the ML models (or deploy on GitHub Pages, 100 MB per file).
+
+### Test Fixture Corpus & Budgets (Built Before Features)
+Every feature is tested against one shared folder of real-world PDFs (`tests/fixtures/`, each with a note on its source and license):
+- **Geometry:** pages with `/Rotate` 90/180/270, a non-zero `MediaBox` origin, an existing `CropBox` smaller than the `MediaBox`, mixed page sizes in one file.
+- **Security & structure:** user-password and owner-password-only encrypted files, AcroForm forms, digitally signed files, files with incremental saves, linearized files, a file with a broken xref table.
+- **Content:** born-digital text, scans without a text layer, scans *with* a scanner-made text layer, tables (ruled and borderless), TeX math, CJK text, a 500+ page file, a 200 MB image-heavy file.
+- **Budgets (checked in CI with Playwright on a mid-range laptop profile):** first interactive paint < 2 s on a cold load without LiteParse; thumbnails for a 300-page PDF visible < 3 s; no tab crash on the 500-page and 200 MB fixtures; export of a 100-page merge < 5 s.
 
 ### 3-Engine PDF Core
 Each engine has a single, clear responsibility so we never duplicate work or hit missing WASM APIs:
@@ -80,7 +89,14 @@ Each engine has a single, clear responsibility so we never duplicate work or hit
 | Engine | License | Loading | Responsibility |
 | --- | --- | --- | --- |
 | **`pdfjs-dist`** | Apache-2.0 | Main bundle + worker | Fast interactive Canvas rendering (virtualized thumbnails, crisp zoom, transparent-background vector snapshots in 6d), PDF outline/bookmark reading, and internal link `dest` → page index resolution (Features 1 & 4 — `crates/liteparse-wasm/src/lib.rs` does not expose `outline` or internal link destinations). |
-| **`@llamaindex/liteparse-wasm`** | Apache-2.0 | Lazy Web Worker (~8.45 MB gzipped) after initial paint | Semantic & spatial parsing: `isComplex()`, `text_items` + `emitWordBoxes`, layout `blocks` (`table`, `merged_table`, `heading`, etc.), `tex_math` (born-digital TeX equations), lossless `extractImages`, `extractContentBounds`, `extractVectorGraphics`, `keepHeadersFooters`, `extractAnnotations` (`uri`), `extractFormFields`, and `doc_meta`. |
+| **`@llamaindex/liteparse-wasm`** | Apache-2.0 | Lazy Web Worker (~8.4 MB gzipped), loaded on first need and cached by the service worker at that point (not precached on first visit) | Semantic & spatial parsing: `isComplex()` (per-page `needsOcr`, `fullPageImage`, `textLength`, `reasons`), `textItems` + `emitWordBoxes`, layout `blocks` (`table`, `merged_table`, `heading`, etc.), lossless embedded images (`extractImages: true` → `ParseResult.images`), `extractContentBounds`, `extractVectorGraphics`, `extractAnnotations` (`uri`), `extractFormFields`, and `docMeta` (`extractDocumentMetadata`, incl. `signatureCount`). |
+
+**LiteParse API facts the features must respect (checked against the v2.26.0 type definitions):**
+- **No TeX math in the WASM API.** The `tex_math` code is compiled into the `.wasm`, but no result field or block kind exposes it. Equation tier 1 (6c) is a spike, not a given; see 6c.
+- **`keepHeadersFooters` only changes the `markdown` output.** It does not label or remove anything in `textItems`/word boxes. Features that need to know what is a header or footer use pdfDoco's own repeated-band detector (`src/pdf/headerFooter.ts`, see Feature 3).
+- **Large files need `openBatchSession()`.** The wasm heap has a hard ceiling, and `parse()` holds the whole result in memory. Files over ~150 pages or ~50 MB are parsed in batches of 25 pages. Cross-page passes inside LiteParse only see their own batch, which is another reason header/footer detection is done in pdfDoco.
+- **Embedded image bytes arrive as a JS `number[]`** (roughly 8× the memory of the raw bytes). Images are only ever extracted for one page at a time (`targetPages`), never for a whole document.
+- **Coordinates are top-left, 72-DPI viewport space with the file's `/Rotate` applied.** They go through one adapter (`liteParseToSrc()` in `coords.ts`) into the canonical source space.
 | **`@cantoo/pdf-lib`** + **`@cantoo/fontkit`** | MIT | Main / lazy export chunk | Maintained fork of upstream `pdf-lib@1.17.1` (unmaintained since 2021 and lacks decryption). Handles merging, splitting, page copying, `CropBox`, rotation, image embedding, AES-256/AES-128/RC4 decryption, `fflate` compression built-in, and Unicode font subsetting for invisible OCR layers (`3 Tr`). |
 
 ### Unified Lazy ML Runtime (`onnxruntime-web`)
@@ -89,10 +105,11 @@ All optional ML features share **one lazy-loaded `onnxruntime-web` (MIT) Web Wor
 | Feature(s) | Model / Package | License | Download Size | Notes |
 | --- | --- | --- | --- | --- |
 | **6a (Region OCR) & 8 (Searchable PDF)** | `ppu-paddle-ocr` (MIT) + **`PP-OCRv6_tiny`** | Apache-2.0 | **~6.15 MB** (`det.ort` 1.80 + `rec.ort` 4.32 + `dict.txt` 0.03) | 50+ languages in one unified model. Plugs directly into LiteParse WASM's `ocrEngine` callback. Optional `PP-OCRv5` Apache-2.0 script packs for scripts outside v6 (Arabic, Cyrillic, Korean, Devanagari, etc.). |
-| **6b Tier 2 (Deeper Table Structure)** | PaddleOCR **`SLANet_plus.onnx`** | Apache-2.0 | **~7.40 MB** | Opt-in wireless/borderless table structure recognition via the shared `onnxruntime-web` worker. |
-| **6c Tier 2 (Equation OCR)** | **`pix2text-mfr-int8`** | MIT | **~39.34 MB** (`enc` 22.79 + `dec` 8.86 + `dec_past` 7.65 + `tok` 0.04) | Pre-quantized TrOCR-based math recognizer (preserves Breezedeus + Microsoft TrOCR MIT notices). |
+| **6b Tier 2 (Deeper Table Structure)** | PaddleOCR **`SLANet_plus`** (PaddlePaddle's own ONNX export, `TABLE_MODEL_URL` in `ppu-paddle-ocr`) | Apache-2.0 | **~8 MB** | Opt-in wireless/borderless table structure recognition via the shared `onnxruntime-web` worker. Use the export `ppu-paddle-ocr` pins: the other `table/SLANet_plus.onnx` export on the same host is rejected by `onnxruntime-web` with a `ShapeInferenceError`. |
+| **6c Tier 2 (Equation OCR)** | **`pix2text-mfr-int8`** (`FORMULA_MODEL` in `ppu-paddle-ocr`) | MIT | **~41 MB** (encoder + decoder + decoder-with-cache + tokenizer) | Pre-quantized TrOCR-based math recognizer (preserves Breezedeus + Microsoft TrOCR MIT notices). ~320 CPU ms per formula with the decoder cache. |
 
-- **COOP/COEP hosting posture:** Single-threaded WASM SIMD works on **every** static host (including GitHub Pages with no custom headers). Multi-threaded WASM activates automatically when `self.crossOriginIsolated === true` (e.g., Cloudflare Pages / Netlify `_headers` setting `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`). WebGPU acceleration is used automatically when available with silent fallback to WASM.
+- **Reuse `ppu-paddle-ocr`'s table and formula code instead of writing it.** v6.12.0 already ships a `FormulaService` (encoder + greedy decoder with KV cache + tokenizer, reads a region of a canvas) and a SLANet table service. Neither is on the package's public `exports` in 6.12.0, and its public `recognizeDocument()` pipeline always loads a ~130 MB layout model, which is far too much for a region copy. Plan: ask upstream for public exports of the formula and table services; until then, vendor those MIT files (with their notice) into `src/vendor/ppu-paddle-ocr/`. This removes the riskiest hand-written ML code from 6b and 6c.
+- **COOP/COEP hosting posture:** Single-threaded WASM SIMD works on **every** static host (including GitHub Pages with no custom headers). Multi-threaded WASM activates automatically when `self.crossOriginIsolated === true` (e.g., Cloudflare Pages / Netlify `_headers` setting `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`; on GitHub Pages, the `coi-serviceworker.js` that ships with `ppu-paddle-ocr` can turn isolation on). Cross-origin model downloads must come with CORS headers so they still load under `require-corp`. WebGPU acceleration is used automatically when available with silent fallback to WASM.
 - **Model mirroring:** Mirror pinned model binaries (plus each upstream `LICENSE` file and SHA-256 manifest) under an `InYourOwnBrowser`-controlled Hugging Face repo or Cloudflare R2 bucket so third-party repo reorganizations never break downloads.
 
 ### Unified Non-Destructive State Model
@@ -103,19 +120,45 @@ Every feature reads and writes one canonical in-memory document state:
 
 export type Rotation = 0 | 90 | 180 | 270;
 
-/** Top-left origin, normalized to [0..1] against the *current* visible page box. */
-export interface NormRect {
+/**
+ * The ONE geometry space every stored box uses (redactions, OCR lines, search hits, word
+ * boxes): normalized [0..1], top-left origin, on the ORIGINAL source page — its effective
+ * CropBox (MediaBox when it has none) with NO rotation applied (neither the file's /Rotate
+ * nor the user's). Rotating or re-cropping a page never rewrites a stored box; views and
+ * exports project boxes on the fly through src/pdf/coords.ts.
+ */
+export interface SrcRect {
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
+/** A rectangle in PDF user space (points, bottom-left origin; x/y may be non-zero). */
+export interface PdfBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Crop insets in PDF points from each edge of the UNROTATED source box
+ * (top = the box's PDF top edge). The crop UI converts to and from what the user sees
+ * with visualToSourceInsets() / sourceToVisualInsets().
+ */
 export interface CropInsetsPt {
   top: number;
   right: number;
   bottom: number;
   left: number;
+}
+
+export interface SourcePageGeom {
+  /** Effective CropBox (or MediaBox) in PDF user space — what a viewer shows at rotation 0. */
+  box: PdfBox;
+  /** The file's own /Rotate. */
+  intrinsicRotation: Rotation;
 }
 
 export interface CleanScanSpec {
@@ -129,8 +172,17 @@ export interface CleanScanSpec {
 
 export interface OcrLine {
   text: string;
-  bbox: NormRect;
+  bbox: SrcRect;
   confidence: number;
+}
+
+export interface PageSignals {
+  needsOcr: boolean;
+  /** A single raster covers ≥90% of the page (LiteParse `fullPageImage`): it is a scan. */
+  fullPageImage: boolean;
+  /** Characters in the existing text layer (a scan with a scanner-made text layer is > 0). */
+  textLength: number;
+  reasons: string[];
 }
 
 export interface OutlineNode {
@@ -148,21 +200,29 @@ export interface SourceFile {
   /** Kept strictly in RAM — never persisted to IndexedDB/localStorage. */
   password?: string;
   pageCount: number;
-  complexity?: Array<{ pageNum: number; needsOcr: boolean; reasons: string[] }>;
+  /** Read via pdfjs-dist on load (cheap; no LiteParse needed). Indexed by 0-based page. */
+  pages: SourcePageGeom[];
+  /** Indexed by 0-based page. Filled lazily by LiteParse `isComplex()`. */
+  signals?: PageSignals[];
   /** Keyed by 0-based sourcePageIndex. Populated lazily by LiteParse worker. */
   liteParsePages: Map<number, unknown>;
   /** Read via pdfjs-dist getOutline() (LiteParse WASM does not emit outline). */
   outline: OutlineNode[];
+  /** True when the file has an AcroForm (fillable fields). */
+  hasForm: boolean;
+  /** Digital signatures in the file; any export invalidates them. */
+  signatureCount: number;
 }
 
 export interface PageRef {
   id: string;
   sourceId: string;
   sourcePageIndex: number;
+  /** User rotation ON TOP OF the file's own /Rotate. Displayed = (intrinsic + rotation) % 360. */
   rotation: Rotation;
   crop?: CropInsetsPt;
   cleanScan?: CleanScanSpec;
-  redactions: NormRect[];
+  redactions: SrcRect[];
   ocrOverlay?: OcrLine[];
   /** Set true when cleanScan changes after OCR so the UI prompts re-OCR. */
   ocrStale?: boolean;
@@ -177,74 +237,146 @@ export interface DocGroup {
 ```
 
 ### Canonical Coordinate Contract
-PDFs use a **bottom-left origin** in points (`MediaBox = [x0, y0, x1, y1]`, where `x0`/`y0` may be non-zero) plus intrinsic `/Rotate` (`0 | 90 | 180 | 270`). Browser overlays (Canvas, `pdfjs-dist` viewport, LiteParse `text_items` / `blocks` / `extractImages`) use **top-left viewport coordinates**. All overlays store `NormRect` (`[0..1]` top-left on the rotated visible page) and convert through one shared pure utility:
+PDFs use a **bottom-left origin** in points, a box that may not start at `(0, 0)` (`CropBox`, falling back to `MediaBox`), and an intrinsic clockwise `/Rotate` (`0 | 90 | 180 | 270`). Browser overlays (Canvas, `pdfjs-dist` viewport, LiteParse `textItems` / `blocks` / images) use **top-left viewport coordinates with rotation already applied**.
+
+**The rule:** every stored box is a `SrcRect` — normalized, top-left, on the **unrotated, uncropped source box** (see `src/state/types.ts`). Crop insets are stored against the same unrotated box. Nothing stored ever depends on the current crop or rotation, so rotating or re-cropping a page can never move a redaction or misalign an OCR line. Screens and exports convert through one pure module:
 
 ```ts
 // src/pdf/coords.ts
+import type { CropInsetsPt, PdfBox, Rotation, SrcRect } from "../state/types";
 
-export interface PdfBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+export type Insets = CropInsetsPt;
+const UNIT_BOX: PdfBox = { x: 0, y: 0, width: 1, height: 1 };
+
+/** Clockwise rotation as displayed: the file's /Rotate plus the user's. */
+export const totalRotation = (intrinsic: Rotation, user: Rotation): Rotation =>
+  ((intrinsic + user) % 360) as Rotation;
+
+/**
+ * Insets as the user sees them on the rotated page → insets on the unrotated source box.
+ * PDF /Rotate turns the page clockwise. Checked with pdf.js 6.5.438: at /Rotate 90 the PDF
+ * left edge is shown on top and the PDF top edge on the right.
+ */
+export function visualToSourceInsets(v: Insets, rot: Rotation): Insets {
+  switch (rot) {
+    case 0: return { ...v };
+    case 90: return { top: v.right, right: v.bottom, bottom: v.left, left: v.top };
+    case 180: return { top: v.bottom, right: v.left, bottom: v.top, left: v.right };
+    case 270: return { top: v.left, right: v.top, bottom: v.right, left: v.bottom };
+  }
+}
+
+/** Inverse of visualToSourceInsets, for showing stored insets in the crop panel. */
+export function sourceToVisualInsets(s: Insets, rot: Rotation): Insets {
+  switch (rot) {
+    case 0: return { ...s };
+    case 90: return { top: s.left, right: s.top, bottom: s.right, left: s.bottom };
+    case 180: return { top: s.bottom, right: s.left, bottom: s.top, left: s.right };
+    case 270: return { top: s.right, right: s.bottom, bottom: s.left, left: s.top };
+  }
 }
 
 /**
- * Converts top-left viewport crop insets (in PDF points) into a PDF CropBox
- * inside the page's potentially non-zero-origin MediaBox, accounting for total
- * clockwise page rotation (0 | 90 | 180 | 270).
+ * Stored insets → the CropBox written on export. `src` is the source page's EFFECTIVE box
+ * (its existing CropBox, else MediaBox) — the box pdf.js displays — never the raw MediaBox.
  */
-export function viewportCropToPdfBox(
-  mediaBox: PdfBox,
-  insets: { top: number; right: number; bottom: number; left: number },
-  totalRotation: 0 | 90 | 180 | 270
-): PdfBox {
-  // Map visual (top, right, bottom, left) insets back to unrotated PDF edges
-  let pdfTop = insets.top;
-  let pdfRight = insets.right;
-  let pdfBottom = insets.bottom;
-  let pdfLeft = insets.left;
-
-  if (totalRotation === 90) {
-    [pdfTop, pdfRight, pdfBottom, pdfLeft] = [insets.left, insets.top, insets.right, insets.bottom];
-  } else if (totalRotation === 180) {
-    [pdfTop, pdfRight, pdfBottom, pdfLeft] = [insets.bottom, insets.left, insets.top, insets.right];
-  } else if (totalRotation === 270) {
-    [pdfTop, pdfRight, pdfBottom, pdfLeft] = [insets.right, insets.bottom, insets.left, insets.top];
-  }
-
-  const x = mediaBox.x + pdfLeft;
-  const y = mediaBox.y + pdfBottom;
-  const width = Math.max(1, mediaBox.width - pdfLeft - pdfRight);
-  const height = Math.max(1, mediaBox.height - pdfBottom - pdfTop);
-  return { x, y, width, height };
+export function insetsToCropBox(src: PdfBox, s: Insets): PdfBox {
+  return {
+    x: src.x + s.left,
+    y: src.y + s.bottom, // PDF y grows upward, so the bottom inset moves the origin
+    width: Math.max(1, src.width - s.left - s.right),
+    height: Math.max(1, src.height - s.top - s.bottom),
+  };
 }
 
-export function normRectToViewport(rect: { x: number; y: number; width: number; height: number }, w: number, h: number) {
+/** Turn a normalized rect clockwise by `rot` inside the unit square. */
+function rotateRect(r: SrcRect, rot: Rotation): SrcRect {
+  const { x, y, width: w, height: h } = r;
+  switch (rot) {
+    case 0: return { x, y, width: w, height: h };
+    case 90: return { x: 1 - (y + h), y: x, width: h, height: w };
+    case 180: return { x: 1 - (x + w), y: 1 - (y + h), width: w, height: h };
+    case 270: return { x: y, y: 1 - (x + w), width: h, height: w };
+  }
+}
+
+/** The cropped area as a normalized frame inside the unrotated source box. */
+function cropFrame(src: PdfBox, crop?: Insets) {
+  const l = (crop?.left ?? 0) / src.width;
+  const t = (crop?.top ?? 0) / src.height;
   return {
-    x: rect.x * w,
-    y: rect.y * h,
-    width: rect.width * w,
-    height: rect.height * h,
+    l,
+    t,
+    w: 1 - l - (crop?.right ?? 0) / src.width,
+    h: 1 - t - (crop?.bottom ?? 0) / src.height,
   };
+}
+
+/** Stored rect → normalized rect on the visible page (cropped, then rotated). */
+export function srcToView(r: SrcRect, src: PdfBox, crop: Insets | undefined, rot: Rotation): SrcRect {
+  const f = cropFrame(src, crop);
+  return rotateRect(
+    { x: (r.x - f.l) / f.w, y: (r.y - f.t) / f.h, width: r.width / f.w, height: r.height / f.h },
+    rot
+  );
+}
+
+/** A rect drawn on the visible page → stored rect. Exact inverse of srcToView. */
+export function viewToSrc(v: SrcRect, src: PdfBox, crop: Insets | undefined, rot: Rotation): SrcRect {
+  const f = cropFrame(src, crop);
+  const r = rotateRect(v, ((360 - rot) % 360) as Rotation);
+  return { x: r.x * f.w + f.l, y: r.y * f.h + f.t, width: r.width * f.w, height: r.height * f.h };
+}
+
+/** Stored rect → PDF user space on the source box (for invisible text layers). */
+export function srcToPdf(r: SrcRect, src: PdfBox): PdfBox {
+  return {
+    x: src.x + r.x * src.width,
+    y: src.y + (1 - r.y - r.height) * src.height,
+    width: r.width * src.width,
+    height: r.height * src.height,
+  };
+}
+
+/**
+ * LiteParse (and pdf.js text content) rects: top-left 72-DPI viewport with the file's /Rotate
+ * applied; pageW/pageH are that page's reported (rotated) size. Undo the intrinsic rotation.
+ * Day-one check: confirm LiteParse measures from the CropBox, not the MediaBox (Open Questions).
+ */
+export function liteParseToSrc(r: PdfBox, pageW: number, pageH: number, intrinsic: Rotation): SrcRect {
+  const view = { x: r.x / pageW, y: r.y / pageH, width: r.width / pageW, height: r.height / pageH };
+  return viewToSrc(view, UNIT_BOX, undefined, intrinsic);
+}
+
+/** Normalized rect → pixels on a canvas of the given size. */
+export function toPixels(r: SrcRect, w: number, h: number) {
+  return { x: r.x * w, y: r.y * h, width: r.width * w, height: r.height * h };
 }
 ```
 
-### Deterministic Cross-Feature Transform & Export Order
-When multiple features touch the same page, export always applies transforms in this exact order so coordinates stay consistent and security guarantees never break:
+**Required unit tests (Phase 1, before any feature uses the module):** `viewToSrc(srcToView(r))` returns `r` for all four rotations with and without crops; the inset functions round-trip; and a pdf.js parity test renders the geometry fixtures (rotated, non-zero origin, existing `CropBox`) and checks that a known PDF point lands where `srcToView` says it should.
 
-1. **Clean Scan (Feature 9):** Runs **first** on raw scanned raster because deskewing shifts pixels. Updating Clean Scan sets any existing `ocrOverlay` on that page to `ocrStale = true` and prompts to re-OCR. Smart Crop, Magic Copy, and Redact all view and measure the cleaned page.
-2. **Smart Crop (Feature 5):** Sets the visible `CropBox` (lossless on unredacted pages).
-3. **Rotate (Feature 1):** Sets visual page orientation (`0 | 90 | 180 | 270`).
-4. **Invisible OCR Layer (Feature 8):** Embeds `3 Tr` text aligned to the current page box — **skipped on any page with `redactions.length > 0`**.
-5. **Easy Redact (Feature 7):** Runs **last** on any page with `redactions.length > 0`: renders the cleaned + cropped + rotated page at **300 DPI** onto an opaque white canvas, burns solid `#000000` rectangles directly into pixels, embeds a fresh image with **zero** underlying text, vectors, links, annotations, form fields, or OCR, and triggers full document rebuild + `/Info` / `XMP` / `Outlines` / `PageLabels` scrub + LiteParse leak check.
+### Deterministic Cross-Feature Transform & Export Order
+Because all stored geometry lives in source space, most features are **page-dictionary edits that do not depend on each other's order**. Only two features touch pixels, and they have a fixed order.
+
+**Page-dictionary edits (lossless, any order):**
+- **Smart Crop (5):** writes `CropBox = insetsToCropBox(source box, crop)`.
+- **Rotate (1):** writes `/Rotate = totalRotation(intrinsic, user)`.
+- **Invisible OCR layer (8):** writes `3 Tr` text in source-box PDF space (`srcToPdf`). The viewer applies the CropBox and `/Rotate` on top, so the text stays aligned however the page is later cropped or rotated.
+
+**Pixel steps (only on pages that need them):**
+1. **Clean Scan (9) first:** replaces the scan image with the cleaned raster, drawn into the **same source box**. Deskew turns the content inside that frame; the frame itself does not move, so crop, rotation and stored boxes stay valid. Changing Clean Scan sets `ocrStale = true` on pages with pdfDoco OCR and offers to re-OCR. Smart Crop, Magic Copy and Redact all view and measure the cleaned page.
+2. **Easy Redact (7) last:** on any page with `redactions.length > 0`, renders the visible page (cleaned + cropped + rotated) onto an opaque white canvas (300 DPI, capped by canvas size), burns solid `#000000` rectangles into the pixels, and builds a **new page** at the visible size with `/Rotate 0` and no CropBox. That page has zero original text, vectors, links, annotations or form fields. It gets an invisible text layer made only from words that do not touch any box, so it stays searchable. Then the document is rebuilt, `/Info` / XMP / `PageLabels` are scrubbed, and the leak check runs (Feature 7).
 
 ### Cross-Feature Consistency Rules
 - **Search (2) + Organizer (1) + OCR (8):** Search index is keyed by `(sourceId, sourcePageIndex)` and projected dynamically onto active `DocGroup[]`—deleted pages disappear immediately, split/reordered pages report live group and page labels, and newly completed OCR lines index incrementally into `MiniSearch`.
 - **Compare (3) + Organizer (1) + OCR (8):** Compares the **active edited `DocGroup` state** (honoring deletions, reorders, rotations, and completed OCR). If >50% of pages in either pane are un-OCR'd scans, shows a subtle one-click suggestion to switch to **Visual Diff** or run **Make Searchable**.
 - **Flipbook (4) + Organizer (1) + Redact (7):** Renders current edited `DocGroup` pages (applying Clean Scan, Smart Crop, Rotate, and burned-in Redactions). Remaps internal links to surviving page indices within that group (dropping links targeting deleted pages). `Show Download PDF` bundles the **exported edited** group PDF (never the raw unredacted source!). Single-File HTML shows a soft warning above **~25 MB** (due to base64's +33% overhead) recommending the ZIP bundle instead.
-- **Encrypted PDFs:** Inline password modal on load → password kept strictly in RAM → forwarded consistently to `pdfjs-dist`, `@llamaindex/liteparse-wasm`, and `@cantoo/pdf-lib`.
-- **Memory Hygiene:** Virtualized thumbnail grid, explicit `ImageBitmap.close()` and `pdfPage.cleanup()`, and worker task cancellation via `AbortController` / incrementing job generation IDs.
+- **Encrypted PDFs:** Inline password modal on load → password kept strictly in RAM → forwarded consistently to `pdfjs-dist`, `@llamaindex/liteparse-wasm`, and `@cantoo/pdf-lib`. Owner-password-only files (print/copy restrictions, no open password) load without a prompt. Exports are always unencrypted, and the export button says so in its caption (*"Exported copy has no password"*).
+- **Forms (AcroForm):** `copyPages()` copies field widgets but not the document's `/AcroForm` dictionary, so merged forms silently break. On export pdfDoco rebuilds `/AcroForm` from the surviving widgets and renames clashing field names when two source forms are merged (`name` → `name_2`). Redacted pages never carry fields (see 7). If rebuilding fails for a file, show a quiet inline notice on that group: *"Form fields will be flattened in the export"*, and flatten them.
+- **Digital signatures:** Any export changes the bytes, so existing signatures stop validating. When `signatureCount > 0`, the document header shows a quiet note: *"Signed PDF. Editing will invalidate the signature."* No modal.
+- **Memory Hygiene:** Virtualized thumbnail grid, explicit `ImageBitmap.close()` and `pdfPage.cleanup()`, and worker task cancellation via `AbortController` / incrementing job generation IDs. Source bytes are **transferred** to workers (never copied), and each engine opens only the files it needs. LiteParse parses large files in 25-page batches (`openBatchSession()`) and frees each `ParseSession`. Embedded images are extracted one page at a time. Files over 500 MB show a gentle warning that the browser may run out of memory.
+- **Text in non-spaced scripts:** All tokenizing (search index, diff, repeat detection) uses `Intl.Segmenter` word segmentation, so Chinese, Japanese and Thai text, which has no spaces, is searchable and diffable.
 
 ---
 
@@ -275,9 +407,13 @@ A single visual workspace that replaces separate "Merge", "Split", "Rotate", and
 
 #### Supported Inputs & Preservation
 - **Images as pages:** Dropping PNG, JPG, or WebP files adds them directly as pages in the grid alongside PDFs (zero extra UI chrome).
+  - **Orientation:** phone photos carry an EXIF orientation flag that `embedJpg()` ignores, which would make pages sideways. Images are decoded with `createImageBitmap(file, { imageOrientation: "from-image" })`; when the flag says the photo is turned, the upright bitmap is re-encoded (JPEG q 0.92) before embedding. Correctly oriented JPEGs are embedded as-is (lossless).
+  - **WebP:** `@cantoo/pdf-lib` embeds only PNG and JPEG, so WebP is converted through a canvas (PNG when it has transparency, else JPEG q 0.92).
+  - **HEIC (iPhone photos):** only Safari can decode it. In Safari it is converted like WebP; elsewhere the drop zone explains in one line: *"HEIC photos can't be opened in this browser. Export them as JPEG first."*
 - **Best-effort metadata, bookmark & link preservation:**
   - *Implementation pitfall:* `@cantoo/pdf-lib`'s `copyPages()` does **not** copy document `/Outlines` or remap internal `GoTo` link annotations to new page references.
-  - **Fix:** Read bookmarks (`getOutline()`) and internal link destinations (`getAnnotations()` + `getPageIndex()`) via `pdfjs-dist` on load, then rebuild surviving outline entries and internal link annotations against a `Map<"sourceId:sourcePageIndex", newPageIndex>` during export (dropping entries whose target page was deleted). Skip outline rebuild when Easy Redact scrubs metadata.
+  - **Fix:** Read bookmarks (`getOutline()`) and internal link destinations (`getAnnotations()` + `getPageIndex()`) via `pdfjs-dist` on load, then rebuild surviving outline entries and internal link annotations against a `Map<"sourceId:sourcePageIndex", newPageIndex>` during export (dropping entries whose target page was deleted). On a redacted export, bookmarks are still rebuilt, except any bookmark whose title contains redacted text; bookmark titles are part of the leak check (Feature 7).
+  - **Forms and signatures:** see *Cross-Feature Consistency Rules*.
 
 #### Export Behavior
 - **Single output:** Downloads directly as a PDF.
@@ -315,7 +451,8 @@ Fast, unified search across every loaded document right inside the main organize
 
 #### Browser Tech
 - **Text extraction & complexity check:** `@llamaindex/liteparse-wasm` (`emitWordBoxes: true`) inside a background Web Worker after files load (non-blocking).
-- **Fuzzy search engine:** `MiniSearch` (MIT, ~7 KB gzipped; fast incremental index supporting exact, prefix, and fuzzy queries) paired with lightweight phrase matching for quoted queries and snippet generation.
+- **Fuzzy search engine:** `MiniSearch` (MIT, ~7 KB gzipped; fast incremental index supporting exact, prefix, and fuzzy queries) paired with lightweight phrase matching for quoted queries and snippet generation. MiniSearch's default tokenizer splits on spaces and would skip Chinese/Japanese/Thai entirely, so both index and query use a custom `tokenize` built on `Intl.Segmenter(undefined, { granularity: "word" })`, keeping only segments where `isWordLike` is true.
+- **Hit geometry:** word boxes are converted once with `liteParseToSrc()` and stored as `SrcRect`, so highlights stay correct on rotated and cropped pages.
 
 ---
 
@@ -331,8 +468,10 @@ Compare any two PDFs side by side with synchronized navigation and smart change 
 #### Diff Modes
 - **Text Diff (default):**
   - Whole-document reading-order diff (not naive page-1-vs-page-1), so adding a line that pushes a paragraph onto the next page highlights **only the new line**—position on the page doesn't trigger false diffs.
-  - Parses with `keepHeadersFooters: false` so repeated headers/footers are stripped *before* joining pages into one continuous token stream, and normalizes whitespace/hyphenation across line and page breaks so reflowed paragraphs stay completely unhighlighted.
-  - Maps removed/added/modified spans directly back to LiteParse `(page, bbox)` coordinates to paint crisp highlights over both rendered PDFs (red for removed, green for added).
+  - Running headers, footers and page numbers are removed *before* the pages are joined into one word stream, using pdfDoco's own repeated-band detector (`detectRunningBands()` below). LiteParse's `keepHeadersFooters` cannot do this: it only changes markdown output, and it only sees one batch at a time.
+  - Diffs **words, not characters**: each distinct word becomes one symbol, so a 300-page document diffs in a fraction of a second and never hits `diff-match-patch`'s timeout and returns a half-finished diff.
+  - **Reflow-safe comparison key:** whitespace is ignored, Unicode is NFKC-normalized, and **hyphens are ignored when comparing**. A word split across a line end (`docu-` / `ment`) is joined only when the hyphen really ends a line. So `self-` + `contained` at a line break in A matches `self-contained` mid-line in B, and reflowed paragraphs stay unhighlighted.
+  - Maps removed/added words straight back to their stored `SrcRect` word boxes (a joined word keeps both halves' boxes, even across pages) to paint crisp highlights over both rendered PDFs (red for removed, green for added).
 - **Visual Diff (single toggle):**
   - Fast Canvas pixel comparison (`pixelmatch`) at matching scale to catch changes text diff can't see—scans, diagrams, signatures, stamps, or pure layout shifts.
 
@@ -344,93 +483,152 @@ Compare any two PDFs side by side with synchronized navigation and smart change 
 - **Floating change stepper:** Minimal pill (e.g., `‹ 3 of 14 changes ›`) that smoothly jumps and centers both panes on the previous/next change.
 - *(Kept out of v1 to stay uncluttered: collapsible change-summary sidebar and Markdown/PDF diff report export — easy to add later if requested.)*
 
-#### Reference: Reflow-Safe Text Diff → `(page, bbox)` Mapper
+#### Reference: Running Header/Footer Detector (shared by Compare and Smart Crop)
 ```ts
-// src/diff/textDiffMapper.ts
-import DiffMatchPatch from "diff-match-patch";
+// src/pdf/headerFooter.ts
+import type { SrcRect } from "../state/types";
 
-export interface TokenSpan {
-  start: number;
-  end: number;
-  pageIndex: number;
-  bbox: { x: number; y: number; width: number; height: number };
-}
-
-export interface StreamDoc {
+/** One text line, with its rect normalized in the page's READING orientation
+ *  (srcToView with the file's intrinsic /Rotate, no crop), so "top" means the top of the text. */
+export interface BandLine {
   text: string;
-  tokens: TokenSpan[];
+  rect: SrcRect;
 }
 
 /**
- * Joins reading-order word boxes across all pages into one normalized stream
- * while stripping end-of-line hyphenation across line/page breaks.
+ * Flags running headers/footers: lines in the top or bottom band whose text recurs at about the
+ * same height on at least 40% of pages (min. 3, so alternating odd/even book headers count).
+ * Digits are ignored, so "Page 3 of 9" matches "Page 4 of 9". Runs over the whole document,
+ * independent of LiteParse batching. Returns the flagged line indices for each page.
  */
-export function buildNormalizedStream(
-  pages: Array<{ pageIndex: number; words: Array<{ text: string; bbox: TokenSpan["bbox"] }> }>
-): StreamDoc {
-  const parts: string[] = [];
-  const tokens: TokenSpan[] = [];
-  let cursor = 0;
+export function detectRunningBands(pages: BandLine[][], band = 0.1): Set<number>[] {
+  const key = (l: BandLine): string | null => {
+    const zone = l.rect.y + l.rect.height <= band ? "top" : l.rect.y >= 1 - band ? "bottom" : null;
+    if (!zone) return null;
+    const sig = l.text.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
+    return sig ? `${zone}|${Math.round(l.rect.y * 50)}|${sig}` : null; // ~2% height buckets
+  };
 
+  const pagesWithKey = new Map<string, number>();
+  for (const lines of pages) {
+    for (const k of new Set(lines.map(key))) if (k) pagesWithKey.set(k, (pagesWithKey.get(k) ?? 0) + 1);
+  }
+  const minPages = Math.max(3, Math.ceil(pages.length * 0.4));
+  return pages.map(
+    (lines) =>
+      new Set(
+        lines.flatMap((l, i) => {
+          const k = key(l);
+          return k && (pagesWithKey.get(k) ?? 0) >= minPages ? [i] : [];
+        })
+      )
+  );
+}
+```
+
+#### Reference: Reflow-Safe Word Diff → Highlight Boxes
+```ts
+// src/diff/textDiffMapper.ts
+import DiffMatchPatch from "diff-match-patch";
+import type { SrcRect } from "../state/types";
+
+export interface SourceWord {
+  text: string;
+  rect: SrcRect;
+  /** True for the last word on its visual line (the next word starts a new line or page). */
+  lineEnd: boolean;
+}
+
+export interface WordToken {
+  /** Comparison key: NFKC, no whitespace, no hyphens. */
+  key: string;
+  /** Where to paint it; two entries when a hyphenated word was joined across lines/pages. */
+  boxes: Array<{ pageIndex: number; rect: SrcRect }>;
+}
+
+const HYPHENS = /[-\u00AD\u2010\u2011]/g;
+const compareKey = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").replace(HYPHENS, "");
+
+/** Joins reading-order words (headers/footers already removed) into one token stream. */
+export function buildTokens(pages: Array<{ pageIndex: number; words: SourceWord[] }>): WordToken[] {
   const flat = pages.flatMap((p) => p.words.map((w) => ({ ...w, pageIndex: p.pageIndex })));
+  const out: WordToken[] = [];
   for (let i = 0; i < flat.length; i++) {
-    const raw = flat[i].text.replace(/\s+/g, " ").trim();
-    if (!raw) continue;
-
-    // De-hyphenate wrapped words like "docu-" + "ment" across lines/pages
-    const dehyphen = raw.endsWith("-") && i + 1 < flat.length && /^[a-z]/.test(flat[i + 1].text);
-    const chunk = dehyphen ? raw.slice(0, -1) : raw;
-    const start = cursor;
-    parts.push(chunk);
-    cursor += chunk.length;
-    tokens.push({ start, end: cursor, pageIndex: flat[i].pageIndex, bbox: flat[i].bbox });
-
-    if (!dehyphen) {
-      parts.push(" ");
-      cursor += 1;
+    const w = flat[i];
+    const text = w.text.trim();
+    if (!text) continue;
+    const next = flat[i + 1];
+    // Join "docu-" + "ment" only when the hyphen really ends a line and the next word is lowercase.
+    if (text.endsWith("-") && w.lineEnd && next && /^\p{Ll}/u.test(next.text.trim())) {
+      out.push({
+        key: compareKey(text + next.text),
+        boxes: [
+          { pageIndex: w.pageIndex, rect: w.rect },
+          { pageIndex: next.pageIndex, rect: next.rect },
+        ],
+      });
+      i++;
+      continue;
     }
+    const key = compareKey(text);
+    if (key) out.push({ key, boxes: [{ pageIndex: w.pageIndex, rect: w.rect }] });
   }
-  return { text: parts.join(""), tokens };
+  return out;
 }
 
-export function findOverlappingTokens(tokens: TokenSpan[], start: number, end: number): TokenSpan[] {
-  let lo = 0;
-  let hi = tokens.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (tokens[mid].end <= start) lo = mid + 1;
-    else hi = mid;
-  }
-  const hits: TokenSpan[] = [];
-  for (let i = lo; i < tokens.length && tokens[i].start < end; i++) hits.push(tokens[i]);
-  return hits;
+/**
+ * Encodes each distinct word as ONE UTF-16 code unit (skipping the surrogate block) so
+ * diff-match-patch diffs words, not characters. Returns null past ~63k distinct words;
+ * the caller then diffs page windows instead.
+ */
+function encodeWords(a: WordToken[], b: WordToken[]): [string, string] | null {
+  const ids = new Map<string, number>();
+  const encode = (tokens: WordToken[]): string | null => {
+    const units: number[] = [];
+    for (const t of tokens) {
+      let id = ids.get(t.key);
+      if (id === undefined) ids.set(t.key, (id = ids.size));
+      let unit = 0x100 + id;
+      if (unit >= 0xd800) unit += 0x800; // skip surrogates
+      if (unit > 0xffff) return null;
+      units.push(unit);
+    }
+    let s = "";
+    for (let i = 0; i < units.length; i += 8192) s += String.fromCharCode(...units.slice(i, i + 8192));
+    return s;
+  };
+  const ea = encode(a);
+  const eb = encode(b);
+  return ea !== null && eb !== null ? [ea, eb] : null;
 }
 
-export function computeDiffHighlights(docA: StreamDoc, docB: StreamDoc) {
+/** Runs in the diff Web Worker; cancelled by terminating the worker (generation IDs). */
+export function computeWordDiff(a: WordToken[], b: WordToken[]) {
+  const encoded = encodeWords(a, b);
+  if (!encoded) throw new Error("too-many-distinct-words"); // caller falls back to page windows
+
   const dmp = new DiffMatchPatch();
-  const diffs = dmp.diff_main(docA.text, docB.text);
+  dmp.Diff_Timeout = 0; // word-level input is small: never accept a truncated diff
+  const diffs = dmp.diff_main(encoded[0], encoded[1], false);
   dmp.diff_cleanupSemantic(diffs);
 
-  let posA = 0;
-  let posB = 0;
-  const removed: TokenSpan[] = [];
-  const added: TokenSpan[] = [];
-  const anchors: Array<{ a: TokenSpan; b: TokenSpan }> = [];
-
+  let ia = 0;
+  let ib = 0;
+  const removed: WordToken[] = [];
+  const added: WordToken[] = [];
+  const anchors: Array<{ a: WordToken; b: WordToken }> = [];
   for (const [op, chunk] of diffs) {
-    const len = chunk.length;
+    const n = chunk.length; // one code unit per word
     if (op === -1) {
-      removed.push(...findOverlappingTokens(docA.tokens, posA, posA + len));
-      posA += len;
+      removed.push(...a.slice(ia, ia + n));
+      ia += n;
     } else if (op === 1) {
-      added.push(...findOverlappingTokens(docB.tokens, posB, posB + len));
-      posB += len;
+      added.push(...b.slice(ib, ib + n));
+      ib += n;
     } else {
-      const aHit = findOverlappingTokens(docA.tokens, posA, posA + 1)[0];
-      const bHit = findOverlappingTokens(docB.tokens, posB, posB + 1)[0];
-      if (len >= 40 && aHit && bHit) anchors.push({ a: aHit, b: bHit });
-      posA += len;
-      posB += len;
+      if (n >= 8) anchors.push({ a: a[ia], b: b[ib] }); // long equal runs anchor scroll sync
+      ia += n;
+      ib += n;
     }
   }
   return { removed, added, anchors };
@@ -438,7 +636,7 @@ export function computeDiffHighlights(docA: StreamDoc, docB: StreamDoc) {
 ```
 
 #### Browser Tech
-- **Text & geometry extraction:** `@llamaindex/liteparse-wasm` (`keepHeadersFooters: false`, `emitWordBoxes: true`) reusing Feature 2's cache.
+- **Text & geometry extraction:** `@llamaindex/liteparse-wasm` (`emitWordBoxes: true`) reusing Feature 2's cache; header/footer removal by `detectRunningBands()`.
 - **Diff engine:** `diff-match-patch` (Apache-2.0) running inside a Web Worker.
 - **Visual diff:** `pixelmatch` (ISC) over lazily rendered Canvas 2D pages.
 
@@ -453,11 +651,11 @@ Convert any document group into a clean, zero-watermark, zero-tracking interacti
 - **Single-file HTML (optional toggle):** Bundles the player and inlined assets into one standalone `.html` file for small PDFs, emailing, or quick drop-in sharing. Shows a soft warning above **~25 MB** (base64 adds +33% overhead) recommending the ZIP folder instead.
 
 #### Viewer Experience (Exported Flipbook)
-- **Responsive layout:** Double-page spread on desktop (single front cover), single page on mobile; mouse drag, corner click, arrow keys, swipe, fullscreen, zoom, and thumbnail strip.
-- **Live clickable links:** Preserves external URLs **and** internal page-to-page links (e.g., Table of Contents jumps) read via **`pdfjs-dist`** (`getAnnotations()` + `getPageIndex()`)—since LiteParse WASM's `DocumentAnnotation` only exposes `uri`. Remaps internal targets to surviving edited group page indices (dropping targets that were deleted) and overlays real `<a>` tags.
+- **Responsive layout:** Double-page spread on desktop (single front cover), single page on mobile; mouse drag, corner click, arrow keys, swipe, fullscreen, zoom, and thumbnail strip. `page-flip` has no zoom of its own: zoom is a small custom layer (CSS transform on the open spread, with pan) that pauses flipping while zoomed.
+- **Live clickable links:** Preserves external URLs **and** internal page-to-page links (e.g., Table of Contents jumps) read via **`pdfjs-dist`** (`getAnnotations()` + `getPageIndex()`)—since LiteParse WASM's `DocumentAnnotation` only exposes `uri`. Remaps internal targets to surviving edited group page indices (dropping targets that were deleted) and overlays real `<a>` tags. Link and text positions use the same `srcToView()` projection as the app, so they line up on cropped and rotated pages.
 - **Searchable / selectable text layer (optional):** Embeds lightweight text + bbox data from LiteParse so visitors can select, copy, and search inside the flipbook even with image-backed pages.
 - **Download original PDF button (optional):** Toggleable control inside the exported viewer—bundles the **current edited / redacted group PDF** (never the raw unredacted source bytes).
-- **Web-friendly polish:** Hash deep-linking (`#page=5`) and generated `og:title` / `og:image` (cover page) social meta tags in `index.html`.
+- **Web-friendly polish:** Hash deep-linking (`#page=5`) and generated `og:title` / `og:image` (cover page) social meta tags in `index.html`. Social sites only accept an **absolute** `og:image` URL, which pdfDoco cannot know, so the post-export helper has one optional *"Where will you host it?"* URL field. Filled in, `index.html` gets a full `og:image`/`og:url`. Left empty, `og:image` is omitted rather than written broken.
 - **Zero watermarks, zero tracking, zero SaaS lock-in.**
 
 #### Builder UX (Inside pdfDoco)
@@ -466,11 +664,11 @@ Convert any document group into a clean, zero-watermark, zero-tracking interacti
   - **Title** (pre-filled from group name / PDF metadata) & **Background theme** (`Light`, `Dark`, or custom color swatch).
   - **Quality preset:** `Small (Web)` / `Balanced` (default) / `Sharp` with a **live estimated export size** shown on the Download button.
   - **Simple toggles:** `Show Download PDF button`, `Include searchable text`, `Single HTML file`.
-  - **Post-export helper:** Copy-ready `<iframe src="...">` embed snippet + one-line hosting note (also included as a tiny `README.txt` inside the ZIP).
+  - **Post-export helper:** Copy-ready `<iframe src="...">` embed snippet + one-line hosting note (also included as a tiny `README.txt` inside the ZIP), plus the optional hosting-URL field for social previews.
 - *(Kept out of v1 to stay focused: ad/analytics fields, lead-gen gates, custom CSS editors, curl-vs-slide option menus.)*
 
 #### Browser Tech
-- **Flipbook player:** `page-flip` (MIT, zero runtime dependencies) bundled cleanly into the exported template.
+- **Flipbook player:** `page-flip` (MIT, zero runtime dependencies) bundled cleanly into the exported template, used in its **HTML mode** (`loadFromHTML`): each page is a `<div>` holding the page image plus absolutely positioned link `<a>`s and transparent text spans. Its canvas mode cannot host clickable links or selectable text. `page-flip` has had no release since 2022, so pin `2.0.7`, keep the integration behind one small adapter (`player/flip.ts`), and treat a swap to a maintained or tiny custom page-turn as acceptable if it breaks.
 - **Page rendering & links:** `pdfjs-dist` (reflecting Clean Scan, Smart Crop, Rotate, and burned-in Redactions) exported to WebP blobs (`canvas.toBlob("image/webp", q)`), packaged with `fflate` (MIT).
 - **Text layer:** `@llamaindex/liteparse-wasm` cached word/line bboxes (updated with OCR overlays when present).
 
@@ -484,12 +682,12 @@ Crop single pages, selected pages, or entire documents visually or numerically�
 - **Scope selector (reuses organizer selection):** `This page` | `Selected pages (N)` | `Whole doc` (auto-defaults to `Selected pages` when pages are selected).
 - **Direct visual editing:** Draggable crop rectangle with corner and edge handles over the rendered page; outside region dims softly.
 - **Compact numeric panel:** `Top / Right / Bottom / Left` margin-inset inputs with a single unit switcher (`mm` / `in` / `pt`), plus a **symmetry lock** toggle to mirror Left/Right or Top/Bottom while dragging.
-- **One-click "Auto-trim margins":** Uses LiteParse `content_bounds` across the target scope with a small safe padding buffer (plus `Reset`).
-- **Mixed page sizes & Clean Scan ordering:** Applying margin insets handles mixed page sizes/orientations predictably without surprising coordinate offsets. On scanned pages with Clean Scan enabled, Smart Crop operates on the deskewed/cleaned image.
+- **One-click "Auto-trim margins":** Uses LiteParse `contentBounds` (`extractContentBounds: true`) across the target scope with a small safe padding buffer (plus `Reset`).
+- **Mixed page sizes, rotation & Clean Scan ordering:** The user drags and types insets as they see the page; they are stored against the unrotated source box (`visualToSourceInsets()`), so rotating a cropped page later keeps the same content visible. On mixed sizes, one set of visual insets is applied to each page's own box. On scanned pages with Clean Scan enabled, Smart Crop operates on the deskewed/cleaned image.
 
 #### Smart Collision Warnings (No Nagging Modals)
 - **Live color-coded outlines on the page:**
-  - **Amber:** Repeated header/footer being clipped (often intentional).
+  - **Amber:** Running header/footer being clipped (often intentional), as found by `detectRunningBands()` (Feature 3).
   - **Red:** Body text, images, or figures being clipped.
 - **Clickable status pill below the preview:**
   - e.g., `✓ Safe — nothing clipped`, `⚠ Clips header/footer (pages 1–12)`, or `⛔ Clips text on 3 pages (p. 4, 7, 9) · 1 image`.
@@ -502,8 +700,8 @@ Crop single pages, selected pages, or entire documents visually or numerically�
 - *(Kept out of v1 to stay focused: destructive flatten-to-image cropping, odd/even book-spread mirrored presets.)*
 
 #### Browser Tech
-- **Bounds & collision detection:** `@llamaindex/liteparse-wasm` (`extractContentBounds`, `text_items` bboxes, figure/image bboxes, and repeated header/footer detection via `keepHeadersFooters`).
-- **Applying crop:** `@cantoo/pdf-lib` (`page.setCropBox(...)` using shared `viewportCropToPdfBox()` in `src/pdf/coords.ts` to handle non-zero `MediaBox` origins and page rotation).
+- **Bounds & collision detection:** `@llamaindex/liteparse-wasm` (`extractContentBounds`, `textItems` boxes, figure/image boxes), all converted to source space with `liteParseToSrc()`; running header/footer detection by `detectRunningBands()`.
+- **Applying crop:** `@cantoo/pdf-lib` (`page.setCropBox(...)` with `insetsToCropBox(sourceBox, crop)` from `src/pdf/coords.ts`, where `sourceBox` is the page's existing CropBox (else MediaBox), so non-zero origins, existing crops and rotation are all handled).
 
 ---
 
@@ -525,56 +723,49 @@ A unified, low-friction draw-a-box extraction toolkit right inside the PDF viewe
 ```ts
 // src/workers/ocrBridge.ts
 import initLiteParse, { LiteParse } from "@llamaindex/liteparse-wasm";
-import { PaddleOcrService, V6_TINY_MODEL } from "ppu-paddle-ocr";
+import { PaddleOcrService } from "ppu-paddle-ocr/web"; // the browser build lives on the /web subpath
+import { loadVerifiedModel } from "../ml/modelStore"; // pdfDoco's SHA-256-checked IndexedDB/Cache API store
 
 let ocrService: PaddleOcrService | null = null;
 
-async function ensurePaddleOcr(modelBaseUrl: string) {
+/** Loads PP-OCRv6 tiny from pdfDoco's own verified cache (files pinned in sha256.json). */
+export async function ensurePaddleOcr(): Promise<PaddleOcrService> {
   if (ocrService) return ocrService;
-  ocrService = new PaddleOcrService({
-    model: {
-      detection: `${modelBaseUrl}/detection/ort/PP-OCRv6_tiny_det.ort`,
-      recognition: `${modelBaseUrl}/recognition/ort/PP-OCRv6_tiny_rec.ort`,
-      dictionary: `${modelBaseUrl}/recognition/ppocrv6_tiny_dict.txt`,
-    },
-    session: { graphOptimizationLevel: "disabled" }, // recommended for .ort FlatBuffers
-  });
+  const [detection, recognition, charactersDictionary] = await Promise.all([
+    loadVerifiedModel("pp-ocrv6-tiny/det"),
+    loadVerifiedModel("pp-ocrv6-tiny/rec"),
+    loadVerifiedModel("pp-ocrv6-tiny/dict"),
+  ]); // each resolves to an ArrayBuffer
+  ocrService = new PaddleOcrService({ model: { detection, recognition, charactersDictionary } });
   await ocrService.initialize();
   return ocrService;
 }
 
-export async function createLiteParseWithPaddleOcr(modelBaseUrl: string) {
+export async function createLiteParseWithPaddleOcr(): Promise<LiteParse> {
   await initLiteParse();
-  const engine = await ensurePaddleOcr(modelBaseUrl);
+  const engine = await ensurePaddleOcr();
 
   return new LiteParse({
     ocrEnabled: true,
     outputFormat: "markdown",
     emitWordBoxes: true,
-    numWorkers: 1, // increase only if worker pool supports parallel ORT sessions
+    numWorkers: 1, // each active call holds one page raster; raise only with a worker pool
     ocrEngine: {
-      /**
-       * `imageData` is PNG-encoded bytes from LiteParse WASM.
-       * Return boxes in pixel coordinates [x1, y1, x2, y2].
-       */
+      /** `imageData` is a PNG of the page; return pixel boxes as [x1, y1, x2, y2]. */
       async recognize(imageData: Uint8Array, _width: number, _height: number, _lang: string) {
-        const res = await engine.recognize(imageData.buffer as ArrayBuffer);
-        return res.lines.map((line) => ({
-          text: line.text,
-          bbox: [line.box.x, line.box.y, line.box.x + line.box.width, line.box.y + line.box.height] as [
-            number,
-            number,
-            number,
-            number,
-          ],
-          confidence: line.confidence ?? 0.9,
+        // slice(): the view may point into wasm memory; give OCR its own exact-length buffer
+        const res = await engine.recognize(imageData.slice().buffer, { flatten: true });
+        return res.results.map((r) => ({
+          text: r.text,
+          bbox: [r.box.x, r.box.y, r.box.x + r.box.width, r.box.y + r.box.height] as [number, number, number, number],
+          confidence: r.confidence,
         }));
       },
     },
   });
 }
 ```
-*(For region-only Magic Copy OCR, crop the rendered `pdfjs-dist` Canvas to the drawn `NormRect` first and pass that small PNG to `engine.recognize(...)` directly—skipping full-page rendering.)*
+*(For region-only Magic Copy OCR, render just the drawn region with `pdfjs-dist` (`srcToView` → pixels) and pass that canvas to `engine.recognize(canvas, { flatten: true })` directly, skipping full-page rendering. Map the result boxes back to source space with `viewToSrc`.)*
 
 #### 6b. Robust Table Copy & Visual Fix-Up Editor
 A 3-tier extraction pipeline built for reliability on born-digital, borderless, and scanned tables—without turning the UI into a bloated spreadsheet app.
@@ -582,8 +773,8 @@ A 3-tier extraction pipeline built for reliability on born-digital, borderless, 
 - **Auto-detection & entry (fits straight into Magic Copy popover):**
   - When a drawn box overlaps a detected table, the popover surfaces `Table (R×C)` with quick **Copy** (`CSV` / `Markdown` / `LaTeX` / `HTML`) and an **`Edit & fix`** button (users can also switch manually to Table mode if auto-detection misses an unusual table).
 - **3-tier extraction strategy:**
-  1. **Instant structural parse (default):** LiteParse `extractBlocks` (`kind: "table"` and `"merged_table"` with per-cell `bbox`, `colspan`, `rowspan`) + `extractVectorGraphics` ruled lines for fast, zero-download accuracy on native PDFs.
-  2. **Optional deeper table AI (`SLANet_plus`, Apache-2.0):** A single **`Try deeper detection`** button inside the editor runs PaddleOCR **`SLANet_plus.onnx` (~7.4 MB, Apache-2.0)** via the shared `onnxruntime-web` worker (lazily cached on demand) to reconstruct messy borderless or scanned tables.
+  1. **Instant structural parse (default):** LiteParse `extractBlocks` (`kind: "table"` and `"merged_table"` with per-cell `bbox`, `colspan`, `rowspan`) + `extractVectorGraphics` ruled lines for fast, zero-download accuracy on native PDFs. On scanned pages without OCR, tier 1 has nothing to read, so the editor opens on tier 2 (after OCR) instead.
+  2. **Optional deeper table AI (`SLANet_plus`, Apache-2.0):** A single **`Try deeper detection`** button inside the editor runs PaddleOCR **`SLANet_plus` (~8 MB, Apache-2.0)** via the shared `onnxruntime-web` worker (lazily cached on demand) to reconstruct messy borderless or scanned tables. Uses `ppu-paddle-ocr`'s table service (vendored until it is a public export) and the exact model export it pins (`TABLE_MODEL_URL`). SLANet returns row/column structure and cell boxes; cell text comes from the page's native words, or from PP-OCRv6 tiny on scans. Known limit (from upstream): borderless tables can lose columns, which is what the fix-up editor is for.
   3. **Visual fix-up editor:** Shows the original cropped table image right alongside a compact editable grid so any parsing mistake takes seconds to fix:
      - **Draggable column/row split lines** drawn directly over the table image (add/remove/drag lines to re-bucket cells live).
      - **Inline cell editing** (fix typos or OCR glitches) + simple **add/delete row or column**.
@@ -599,8 +790,8 @@ A 3-tier extraction pipeline built for reliability on born-digital, borderless, 
 Convert any highlighted formula into clean LaTeX, a native editable Word equation, or a crisp Google Docs-ready image—100% locally.
 
 - **2-tier MIT-safe recognition pipeline:**
-  1. **Zero-download embedded math (default first pass):** Uses LiteParse's built-in `tex_math` extractor (`crates/liteparse/src/tex_math/`) automatically in WASM on born-digital TeX PDFs (Computer Modern, Latin Modern, AMS, Euler, `tx`/`px` math fonts) in milliseconds.
-  2. **Lazy visual OCR fallback:** When a region is scanned, image-based, or uses non-TeX fonts, prompts once to download and browser-cache pre-quantized **`pix2text-mfr-int8` ONNX** (MIT, **~39.34 MB** total; fp32 is ~114 MB if ever needed). Preserves Breezedeus + Microsoft TrOCR copyright notices in `THIRD_PARTY_NOTICES.md`.
+  1. **Zero-download embedded math (only if the spike succeeds):** LiteParse has a `tex_math` extractor for born-digital TeX PDFs (Computer Modern, Latin Modern, AMS, Euler, `tx`/`px` math fonts), and the code is compiled into the WASM build, **but v2.26.0 exposes no math field or block kind**. Before Phase 3, a short spike checks whether recovered TeX appears inside the `markdown` output for the TeX fixtures. If it does, tier 1 reads it from there; if not, tier 1 is dropped (or requested upstream) and every equation goes to tier 2.
+  2. **Lazy visual OCR (always available):** When tier 1 has nothing (scanned, image-based, non-TeX fonts, or tier 1 dropped), prompts once to download and browser-cache pre-quantized **`pix2text-mfr-int8` ONNX** (MIT, **~41 MB** total). Runs through `ppu-paddle-ocr`'s `FormulaService` (encoder + greedy decoder with KV cache + tokenizer, ~320 CPU ms per formula; vendored with its MIT notice until it is a public export), so pdfDoco writes no decoder loop of its own. Formulas longer than 256 tokens come back empty; the popover then says *"Too long to read — select a smaller part"*. Preserves Breezedeus + Microsoft TrOCR copyright notices in `THIRD_PARTY_NOTICES.md`.
 - **Popover UX (plugs into Magic Copy):**
   - Switch to **`Equation`** inside the Magic Copy popover.
   - **Editable LaTeX + live preview:** Shows the recognized LaTeX in a compact editable input right beside a live rendered preview (via **Temml**), so users can spot and fix any OCR typo instantly before copying.
@@ -666,13 +857,13 @@ export async function copyCanvasPng(canvas: HTMLCanvasElement): Promise<"copied"
 
 #### Browser Tech
 - **LaTeX → MathML & preview:** `temml` (MIT, ~50 kB, fast native MathML output).
-- **ONNX inference:** Shared `onnxruntime-web` (MIT) Web Worker; model cached via IndexedDB/Cache API.
+- **ONNX inference:** Shared `onnxruntime-web` (MIT) Web Worker; model cached via IndexedDB/Cache API; formula decoding via vendored `ppu-paddle-ocr` `FormulaService` (MIT).
 
 #### 6d. Easy Copy Image (Click Embedded or Snapshot Region)
 Copy or download photos, vector charts, and figures cleanly at the exact resolution you need—straight from the same Magic Copy mode.
 
 - **Two effortless entry paths:**
-  - **Single-click any embedded image:** When Magic Copy is active, hovering over an embedded raster image shows a soft outline and subtle pixel-size badge (e.g., `1600×920 px`). Clicking opens the compact popover with access to the **exact original embedded bytes** via LiteParse WASM `extractImages` (`new Uint8Array(img.bytes)` — lossless, zero re-compression).
+  - **Single-click any embedded image:** When Magic Copy is active, hovering over an embedded raster image shows a soft outline and subtle pixel-size badge (e.g., `1600×920 px`). Clicking opens the compact popover with access to the **exact original embedded bytes** via LiteParse WASM (`extractImages: true`, `targetPages` = this page only; `new Uint8Array(img.bytes)` — lossless, zero re-compression). Images are never extracted for the whole document, because the bytes arrive as a memory-hungry `number[]`.
   - **Drag a box over anything:** Works for vector diagrams, charts, multi-panel figures with captions/labels, or screenshots—rendering that exact crop cleanly via **`pdfjs-dist`** Canvas rendering (`background: "rgba(0,0,0,0)"` for transparent vs `"#ffffff"` for white).
 - **Simple resolution selector:**
   - 3-way preset: **`Original`** *(embedded images only)* | **`Standard (150 DPI)`** | **`High-res (300 DPI)`**, showing live output dimensions (`W×H px`) so sharpness is obvious at a glance.
@@ -694,37 +885,71 @@ Drag boxes over sensitive details and export a genuinely unrecoverable PDF—no 
 - **Safe filename default:** Exports with a `-redacted.pdf` suffix so originals are never accidentally overwritten.
 
 #### True Unrecoverability Guarantees
-- **Affected-page high-DPI rasterization (300 DPI, runs LAST in pipeline):**
-  - Only pages containing redaction boxes are rendered onto an **opaque white canvas** (respecting Clean Scan, Smart Crop, and Rotate) with solid `#000000` rectangles burned directly into the pixels—then embedded as fresh lossless PNG images with **zero underlying text, vectors, clipped content, links, annotations, form fields, or OCR overlay**.
-  - **Untouched pages stay crisp, selectable vector PDFs** (note: untouched pages that have a Smart Crop retain their non-destructive `CropBox` by design, while redacted pages are fully clipped to the visible cropped region before rasterizing).
+- **Affected-page rasterization (runs LAST in the pipeline):**
+  - Only pages containing redaction boxes are rendered onto an **opaque white canvas** (respecting Clean Scan, Smart Crop, and Rotate) with solid `#000000` rectangles burned directly into the pixels. Each becomes a **new page** at the visible size (`/Rotate 0`, no `CropBox`) with **zero underlying text, vectors, clipped content, links, annotations, or form fields**.
+  - **Resolution:** 300 DPI, lowered automatically so the canvas stays under **16 million pixels**. iOS Safari refuses larger canvases, and an A3 page at 300 DPI is ~17.4 MP.
+  - **Image format:** PNG for text and line-art pages (sharp); JPEG q 0.9 for scans and photo pages (Clean Scan presets other than `Crisp B&W`), which would otherwise balloon to 10–25 MB per page. The burned-in black boxes survive either encoding.
+  - **Still searchable:** the new page gets an invisible text layer (Feature 8's `embedInvisibleTextLayer`) made from the page's native or OCR words, **minus every word that touches a box** (with a small padding). Redacted pages stay searchable, selectable, and readable by screen readers, and the hidden text never contains what was redacted.
+  - **Untouched pages stay crisp, selectable vector PDFs** (untouched pages that have a Smart Crop keep their non-destructive `CropBox` by design).
 - **Clean rebuild & metadata scrubbing (ON by default):**
-  - Rebuilds the exported PDF from scratch via `@cantoo/pdf-lib`, wiping **incremental saves / hidden previous versions**, `/Info` metadata, XMP packet, bookmarks/outline, `PageLabels`, and embedded thumbnails (where redacted strings can otherwise leak).
+  - Rebuilds the exported PDF from scratch via `@cantoo/pdf-lib`, wiping **incremental saves / hidden previous versions**, `/Info` metadata, XMP packet, `PageLabels`, and embedded page thumbnails (where redacted strings can otherwise leak). Bookmarks are rebuilt except any whose title contains redacted text.
+- **Honest limits shown inline (no modal):**
+  - On scans without OCR, pdfDoco cannot read what is under a box, so `Also redact N other matches` cannot find repeats. The pill instead offers *"Make searchable first to find other matches"*.
+  - Redaction removes what is under the boxes only; text outside every box (including on untouched pages) is kept as is.
 
 #### Post-Export Verification ("Redaction Proof")
-- Right after generating the final PDF bytes in memory, **re-parses the actual exported bytes with LiteParse WASM** (checking `text_items`, `annotations`, `form_fields`, `creator`/`producer`, and `doc_meta`).
-- Displays a clear reassurance badge: **`✓ Verified: 0 leaks found in exported PDF`**, or immediately flags any page/field where a redacted string still appears (e.g., an unboxed occurrence on another page).
+- Right after generating the final PDF bytes in memory, **re-parses the actual exported bytes with LiteParse WASM** (`textItems`, `annotations`, `formFields`, `creator`/`producer`, `docMeta`) plus the rebuilt bookmark titles.
+- What it checks: for every box, the words it covered are joined into a phrase (e.g. `Jane Doe`, `555-0142`).
+- One of three results, worded plainly:
+  - **`✓ Verified: no redacted text found in the exported PDF`**: there was text under the boxes, and none of it appears anywhere in the output.
+  - **`⚠ "Jane Doe" still appears unredacted on pages 4, 9`**: the phrase was covered here but also occurs elsewhere. Each page number jumps to the page, next to a one-click `Redact these too`. (If a phrase ever survives on its own redacted page or in metadata, that is a pdfDoco bug: the export is blocked with an error instead of being offered for download.)
+  - **`Nothing to verify: no readable text under the boxes`**: for scans without OCR, with a link to `Make searchable` for a stronger check. Never shown as a green tick.
 
-#### Reference: Affected-Page 300 DPI Redaction + Metadata Scrub + Leak Proof
+#### Reference: Affected-Page Redaction + Text Layer + Metadata Scrub + Leak Proof
 ```ts
 // src/pdf/exportRedacted.ts
-import { PDFDocument } from "@cantoo/pdf-lib";
+import { PDFDocument, type PDFFont } from "@cantoo/pdf-lib";
+import fontkit from "@cantoo/fontkit";
 import type { LiteParse } from "@llamaindex/liteparse-wasm";
-import type { NormRect } from "../state/types";
+import type { SrcRect } from "../state/types";
+import { embedInvisibleTextLayer } from "./invisibleTextLayer";
+
+/** iOS Safari refuses canvases above ~16.7 MP (A3 at 300 DPI is ~17.4 MP). */
+const MAX_CANVAS_PIXELS = 16_000_000;
+/** Normalized padding: a word that merely touches a box is treated as covered. */
+const PAD = 0.002;
 
 export interface RedactExportPage {
+  /** Renders the VISIBLE page (Clean Scan + crop + rotation applied) on an opaque background. */
   renderToCanvas: (dpi: number, background: string) => Promise<HTMLCanvasElement>;
   copyUntouchedInto: (outDoc: PDFDocument) => Promise<void>;
-  widthPt: number;
-  heightPt: number;
-  redactions: NormRect[];
+  /** Visible size in points after crop and rotation (width/height swap at 90/270). */
+  visibleWidthPt: number;
+  visibleHeightPt: number;
+  /** Redaction boxes projected onto the visible page (coords.srcToView), normalized. */
+  boxes: SrcRect[];
+  /** Native or OCR words in reading order, projected onto the visible page, normalized. */
+  words: Array<{ text: string; rect: SrcRect }>;
+  /** Scan or photo page (JPEG); otherwise PNG. */
+  photographic: boolean;
 }
+
+export type LeakCheck =
+  | { status: "verified" }
+  | { status: "elsewhere"; matches: Array<{ text: string; pages: number[] }> }
+  | { status: "unverifiable" };
+
+const touches = (a: SrcRect, b: SrcRect) =>
+  a.x < b.x + b.width + PAD && a.x + a.width > b.x - PAD && a.y < b.y + b.height + PAD && a.y + a.height > b.y - PAD;
+const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 export async function exportAndVerifyRedactedPdf(
   pages: RedactExportPage[],
-  redactedStrings: string[],
-  liteParse: LiteParse
-): Promise<{ bytes: Uint8Array; leaks: string[] }> {
-  // Always assemble into a brand-new PDFDocument (wipes incremental saves, XMP, Outlines, PageLabels)
+  keptBookmarkTitles: string[],
+  unicodeFontBytes: Uint8Array,
+  liteParse: LiteParse // built with extractAnnotations, extractFormFields, extractDocumentMetadata
+): Promise<{ bytes: Uint8Array; check: LeakCheck }> {
+  // A brand-new document: no incremental saves, XMP, PageLabels or old /Info survive.
   const out = await PDFDocument.create();
   out.setTitle("");
   out.setAuthor("");
@@ -732,60 +957,86 @@ export async function exportAndVerifyRedactedPdf(
   out.setKeywords([]);
   out.setCreator("");
   out.setProducer("");
+  out.registerFontkit(fontkit);
+  let font: PDFFont | null = null; // embedded once, only if some page needs a text layer
+
+  const phrases: Array<{ outPage: number; text: string }> = [];
 
   for (const p of pages) {
-    if (p.redactions.length === 0) {
+    if (p.boxes.length === 0) {
       await p.copyUntouchedInto(out);
       continue;
     }
-    const canvas = await p.renderToCanvas(300, "#ffffff");
+    const outPage = out.getPageCount();
+
+    const areaIn2 = (p.visibleWidthPt / 72) * (p.visibleHeightPt / 72);
+    const dpi = Math.min(300, Math.floor(Math.sqrt(MAX_CANVAS_PIXELS / areaIn2)));
+    const canvas = await p.renderToCanvas(dpi, "#ffffff");
     const ctx = canvas.getContext("2d")!;
-    ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = "#000000";
-    for (const r of p.redactions) {
+    for (const r of p.boxes) {
+      // floor the origin and add a pixel to the size so anti-aliased edges never show through
       ctx.fillRect(
         Math.floor(r.x * canvas.width),
         Math.floor(r.y * canvas.height),
-        Math.ceil(r.width * canvas.width),
-        Math.ceil(r.height * canvas.height)
+        Math.ceil(r.width * canvas.width) + 1,
+        Math.ceil(r.height * canvas.height) + 1
       );
     }
 
-    const pngBlob = await new Promise<Blob>((res, rej) =>
-      canvas.toBlob((b) => (b ? res(b) : rej(new Error("Redaction PNG encode failed"))), "image/png")
+    const type = p.photographic ? "image/jpeg" : "image/png";
+    const blob = await new Promise<Blob>((res, rej) =>
+      canvas.toBlob((b) => (b ? res(b) : rej(new Error("Redaction image encode failed"))), type, 0.9)
     );
-    const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-    const img = await out.embedPng(pngBytes);
-    const outPage = out.addPage([p.widthPt, p.heightPt]);
-    outPage.drawImage(img, { x: 0, y: 0, width: p.widthPt, height: p.heightPt });
+    const imgBytes = new Uint8Array(await blob.arrayBuffer());
+    const img = p.photographic ? await out.embedJpg(imgBytes) : await out.embedPng(imgBytes);
+    const page = out.addPage([p.visibleWidthPt, p.visibleHeightPt]);
+    page.drawImage(img, { x: 0, y: 0, width: p.visibleWidthPt, height: p.visibleHeightPt });
+    canvas.width = canvas.height = 0; // free canvas memory right away on large docs
 
-    // Free backing canvas memory immediately on large docs
-    canvas.width = 0;
-    canvas.height = 0;
+    // Phrases for the leak check: the words each box covered, in reading order.
+    for (const b of p.boxes) {
+      const text = p.words.filter((w) => touches(w.rect, b)).map((w) => w.text).join(" ");
+      if (norm(text).length >= 3) phrases.push({ outPage, text });
+    }
+    // Keep the page searchable with every word that touches NO box.
+    const kept = p.words.filter((w) => !p.boxes.some((b) => touches(w.rect, b)));
+    if (kept.length > 0) {
+      font ??= await out.embedFont(unicodeFontBytes, { subset: true });
+      const frame = { x: 0, y: 0, width: p.visibleWidthPt, height: p.visibleHeightPt };
+      embedInvisibleTextLayer(page, kept.map((w) => ({ text: w.text, bbox: w.rect })), font, frame);
+    }
   }
 
   const bytes = await out.save({ useObjectStreams: true });
+  if (phrases.length === 0) return { bytes, check: { status: "unverifiable" } };
 
-  // Post-export proof: re-parse actual output bytes
-  const check = await liteParse.parse(bytes);
-  const haystack = [
-    check.text,
-    check.creator ?? "",
-    check.producer ?? "",
-    JSON.stringify(check.docMeta ?? {}),
-    ...check.pages.flatMap((pg) => [
-      ...(pg.annotations ?? []).map((a) => `${a.contents ?? ""} ${a.uri ?? ""} ${a.title ?? ""}`),
-      ...(pg.formFields ?? []).map((f) => JSON.stringify(f)),
-    ]),
-  ]
-    .join("\n")
-    .toLowerCase();
-
-  const leaks = [...new Set(redactedStrings.map((s) => s.trim()).filter((s) => s.length >= 2))].filter((s) =>
-    haystack.includes(s.toLowerCase())
+  // Proof: re-parse the ACTUAL output bytes.
+  const parsed = await liteParse.parse(bytes);
+  const pageText = parsed.pages.map((pg) => norm(pg.text));
+  const metaText = norm(
+    [
+      parsed.creator ?? "",
+      parsed.producer ?? "",
+      JSON.stringify(parsed.docMeta ?? {}),
+      ...keptBookmarkTitles,
+      ...parsed.pages.flatMap((pg) => [
+        ...(pg.annotations ?? []).map((a) => `${a.contents ?? ""} ${a.uri ?? ""} ${a.title ?? ""}`),
+        ...(pg.formFields ?? []).map((f) => `${f.name ?? ""} ${f.value ?? ""}`),
+      ]),
+    ].join("\n")
   );
 
-  return { bytes, leaks };
+  const matches: Array<{ text: string; pages: number[] }> = [];
+  for (const ph of phrases) {
+    const needle = norm(ph.text);
+    if (pageText[ph.outPage]?.includes(needle) || metaText.includes(needle)) {
+      throw new Error(`Redaction leak on its own page or in metadata: refusing to export`); // a bug, never a warning
+    }
+    const pagesFound = pageText.flatMap((t, i) => (t.includes(needle) ? [i + 1] : []));
+    if (pagesFound.length > 0) matches.push({ text: ph.text, pages: pagesFound });
+  }
+  return { bytes, check: matches.length > 0 ? { status: "elsewhere", matches } : { status: "verified" } };
 }
 ```
 
@@ -811,64 +1062,60 @@ Turn scanned, image-only PDFs into fully searchable, selectable documents 100% l
 Embeds an **invisible, aligned text layer** using PDF operator `3 Tr` (invisible text) and horizontal scaling `Tz` so `Ctrl+F`, text selection, copy/paste, and screen readers align accurately over the original scan while visual appearance stays identical. Standard PDF Helvetica (WinAnsi) fails on accented/non-Latin characters—so embed a **lazy subsetted Unicode TTF font via `@cantoo/fontkit`** (e.g., Noto Sans subset / IBM Plex Sans subset for Latin+Cyrillic+Greek, CJK font only if needed).
 
 ```ts
-// src/pdf/invisibleOcrLayer.ts
+// src/pdf/invisibleTextLayer.ts
 import {
-  PDFDocument,
   PDFPage,
+  PDFFont,
   PDFName,
+  PDFNumber,
+  PDFOperator,
+  PDFHexString,
   pushGraphicsState,
   popGraphicsState,
   beginText,
   endText,
   setTextRenderingMode,
   TextRenderingMode,
-  PDFOperator,
-  PDFNumber,
-  PDFHexString,
 } from "@cantoo/pdf-lib";
-import fontkit from "@cantoo/fontkit";
-import type { OcrLine } from "../state/types";
+import type { PdfBox, SrcRect } from "../state/types";
+import { srcToPdf } from "./coords";
 
-export async function embedInvisibleOcrLayer(
-  doc: PDFDocument,
+/**
+ * Writes invisible (3 Tr) text aligned to each line's box.
+ * `frame` is the PDF box the normalized rects refer to:
+ *   - Make Searchable (8): the page's SOURCE box, with rects in source space. The viewer applies
+ *     the CropBox and /Rotate on top, so the text stays aligned however the page is later
+ *     cropped or rotated.
+ *   - Easy Redact (7): the new page's full box, with rects on the visible page.
+ * The caller embeds the subsetted Unicode font ONCE per document and passes it in.
+ */
+export function embedInvisibleTextLayer(
   page: PDFPage,
-  lines: OcrLine[],
-  unicodeFontBytes: Uint8Array
-): Promise<void> {
-  doc.registerFontkit(fontkit);
-  const font = await doc.embedFont(unicodeFontBytes, { subset: true });
-  const fontKey = doc.context.nextRef ? (page.node.newFontDictionary(font.name, font.ref) as PDFName) : undefined;
-  if (!fontKey) return;
-
-  const { width: pageW, height: pageH } = page.getSize();
-  const ops = [
-    pushGraphicsState(),
-    setTextRenderingMode(TextRenderingMode.Invisible), // emits "3 Tr"
-    beginText(),
-  ];
+  lines: Array<{ text: string; bbox: SrcRect }>,
+  font: PDFFont,
+  frame: PdfBox
+): void {
+  const fontKey: PDFName = page.node.newFontDictionary(font.name, font.ref);
+  const ops = [pushGraphicsState(), setTextRenderingMode(TextRenderingMode.Invisible), beginText()];
 
   for (const line of lines) {
-    const clean = line.text.trim();
-    if (!clean) continue;
+    const text = line.text.trim();
+    if (!text) continue;
 
-    // Convert normalized top-left viewport bbox → bottom-left PDF points
-    const boxW = Math.max(1, line.bbox.width * pageW);
-    const boxH = Math.max(1, line.bbox.height * pageH);
-    const x = line.bbox.x * pageW;
-    const y = pageH - (line.bbox.y + line.bbox.height) * pageH + boxH * 0.15;
-
-    const fontSize = Math.max(1, boxH * 0.85);
-    const measuredW = Math.max(0.1, font.widthOfTextAtSize(clean, fontSize));
-    const hScalePct = Math.min(400, Math.max(25, (boxW / measuredW) * 100));
+    const box = srcToPdf(line.bbox, frame); // bottom-left origin, points
+    const fontSize = Math.max(1, box.height * 0.85);
+    const measured = Math.max(0.1, font.widthOfTextAtSize(text, fontSize));
+    const hScalePct = Math.min(400, Math.max(25, (box.width / measured) * 100));
+    const baseline = box.y + box.height * 0.15; // sit the baseline slightly above the box bottom
 
     ops.push(
       PDFOperator.of("Tf" as any, [fontKey, PDFNumber.of(fontSize)]),
       PDFOperator.of("Tz" as any, [PDFNumber.of(hScalePct)]),
       PDFOperator.of("Tm" as any, [
         PDFNumber.of(1), PDFNumber.of(0), PDFNumber.of(0), PDFNumber.of(1),
-        PDFNumber.of(x), PDFNumber.of(y),
+        PDFNumber.of(box.x), PDFNumber.of(baseline),
       ]),
-      PDFOperator.of("Tj" as any, [font.encodeText(clean) as unknown as PDFHexString])
+      PDFOperator.of("Tj" as any, [font.encodeText(text) as unknown as PDFHexString])
     );
   }
 
@@ -876,7 +1123,7 @@ export async function embedInvisibleOcrLayer(
   page.pushOperators(...ops);
 }
 ```
-*(Note: skipped on any page that also contains redactions in Feature 7. Verify exact `@cantoo/pdf-lib` operator typing and `font.encodeText` / `newFontDictionary` API during Phase 3 unit tests.)*
+*(Redacted pages get their text layer from Feature 7 instead, built from the words that touch no box, so the OCR layer is never written onto a redacted page. Verify exact `@cantoo/pdf-lib` operator typing and the `font.encodeText` / `newFontDictionary` API during Phase 3 unit tests.)*
 
 - *(Kept out of v1 to stay focused: "Force OCR on all pages" override, custom `-searchable.pdf` suffix rules — uses standard export unless overridden.)*
 
@@ -887,9 +1134,11 @@ export async function embedInvisibleOcrLayer(
 Turn crooked, shadowy phone scans and grey flatbed pages into crisp, clean documents—100% locally with zero ML model downloads.
 
 #### Entry Points & Scope
-- **Contextual surfacing (no clutter on digital PDFs):** Appears when LiteParse `isComplex()` detects scanned/image-backed pages, or via the selection bar / page menu.
+- **Contextual surfacing (no clutter on digital PDFs):** Appears on pages where LiteParse reports `fullPageImage: true` (a single raster covers ≥90% of the page), or via the selection bar / page menu. It deliberately does **not** use `needsOcr`: most scanner software adds its own text layer, so those scans report `needsOcr: false` and would never get the badge.
 - **Scope:** `This page` | `Selected pages (N)` | `Whole doc` — strictly processes **scanned/image-backed pages only**, never accidentally rasterizing crisp born-digital vector pages.
 - **Non-destructive until export:** Preview changes live with full `Undo / Redo`. Cleaned rasters are cached by `(pageId, cleanScan.revision)` so Smart Crop, Magic Copy, Redact, and OCR align seamlessly to the deskewed image; changing settings releases old `ImageBitmap`s promptly.
+- **Resolution:** the cleaned raster matches the scan's own resolution (embedded image pixel size from LiteParse vs. page size), capped at 300 DPI and 16 MP, so cleaning never bloats a file or blurs a sharp scan. It is drawn into the page's same source box, so crop, rotation and stored boxes stay valid.
+- **Keeps an existing text layer:** replacing the scan image would otherwise throw away a scanner-made text layer (`textLength > 0`). pdfDoco re-embeds those original words as an invisible layer (`embedInvisibleTextLayer`), each box turned by the same deskew angle around the page centre, so the page stays searchable with no OCR. Pages that had pdfDoco OCR are marked `ocrStale` as before.
 
 #### Simple Controls & Visual Feedback
 - **3 presets (no slider cockpit):**
@@ -900,7 +1149,7 @@ Turn crooked, shadowy phone scans and grey flatbed pages into crisp, clean docum
 - **Interactive before/after split slider:** Lets users inspect the cleaned page side by side against the raw scan before applying.
 
 #### Synergy with OCR & Smart Crop
-- **Direct handoff to Feature 8:** After cleaning scans, offers a concise **`Make searchable now`** action so `PP-OCRv6_tiny` runs on the straightened, high-contrast images for noticeably better accuracy. Changing Clean Scan later marks existing `ocrOverlay` as `ocrStale = true`.
+- **Direct handoff to Feature 8:** After cleaning scans that have no text layer, offers a concise **`Make searchable now`** action so `PP-OCRv6_tiny` runs on the straightened, high-contrast images for noticeably better accuracy. Changing Clean Scan later marks existing `ocrOverlay` as `ocrStale = true`.
 - Pairs naturally with **Smart Crop (Feature 5)** for trimming dark scanner borders after deskewing.
 - *(Kept out of v1 to stay focused: manual brightness/contrast sliders, manual ±10° angle override, forcing cleanup on born-digital pages.)*
 
@@ -926,7 +1175,7 @@ Every bundled library, font, and lazily downloaded ML weight is verified to be c
 | **`@cantoo/pdf-lib`**, **`@cantoo/fontkit`** | `2.11.1` / `2.0.12` | **MIT** | Retain copyright & permission notice. |
 | **`fflate`**, **`minisearch`**, **`temml`**, **`page-flip`** | `0.8.4` / `7.2.0` / `0.14.1` / `2.0.7` | **MIT** | Retain copyright & permission notices. |
 | **`@dnd-kit/core`**, **`@dnd-kit/sortable`** | `6.3.1` / `10.0.0` | **MIT** | Retain copyright & permission notices. |
-| **`onnxruntime-web`**, **`ppu-paddle-ocr`** | `1.31.1` / `6.12.0` | **MIT** | Retain copyright & permission notices. |
+| **`onnxruntime-web`**, **`ppu-paddle-ocr`** | `1.31.1` / `6.12.0` | **MIT** | Retain copyright & permission notices (also covers the vendored `FormulaService` / table service files under `src/vendor/ppu-paddle-ocr/`). |
 | **`diff-match-patch`** *(or `diff`)* | `1.0.5` *(or `9.0.0`)* | **Apache-2.0** *(or BSD-3-Clause)* | Include matching license notice. |
 | **`pixelmatch`** | `8.0.0` | **ISC** | Retain copyright & ISC notice. |
 | **`@fontsource/ibm-plex-sans`**, **`@fontsource/ibm-plex-mono`** | `5.3.1` / `5.3.2` | **OFL-1.1** | Include SIL Open Font License 1.1 text; no renaming reserved font names if modified. |
@@ -950,29 +1199,54 @@ Guardrail for contributors — do **not** integrate or bundle these weights with
 To keep shipping momentum high and the UX crisp at every milestone:
 
 - **Phase 1 — Core Workspace (Zero ML Downloads):**
-  - App shell (React 19 + TS + Vite + Tailwind), `InYourOwnBrowser` design tokens (`IBM Plex`, light/dark, keyboard shortcuts, PWA base), 3-engine setup (`pdfjs-dist`, lazy `@llamaindex/liteparse-wasm`, `@cantoo/pdf-lib`), shared `coords.ts` & state store.
-  - **1. Cross-Document Page Organizer** (merge, reorder, rotate, split, delete, Undo/Redo, images-as-pages, outline/link rebuild, ZIP/PDF export).
-  - **2. Cross-Document Search** (`emitWordBoxes: true`, hybrid exact + fuzzy, live `DocGroup` projection, "Select matching pages", `isComplex()` scan notice).
-  - **5. Smart Crop** (draggable handles, numeric insets, Auto-trim, live amber/red warnings, multi-page ghost bounds).
-  - **6d. Easy Copy Image** (LiteParse raw bytes + `pdfjs-dist` transparent/white crops) & **6a (native-text portion)** inside Magic Copy popover.
+  - **Foundations first (before any feature):** the test fixture corpus and CI budgets; `coords.ts` with its round-trip and pdf.js parity tests; a one-day **LiteParse geometry spike** (does it measure from the CropBox or the MediaBox, and does it apply `/Rotate` as assumed?) wired into `liteParseToSrc()`.
+  - App shell (React 19 + TS + Vite + Tailwind), `InYourOwnBrowser` design tokens (`IBM Plex`, light/dark, keyboard shortcuts, PWA base), 3-engine setup (`pdfjs-dist`, `@cantoo/pdf-lib`, and `@llamaindex/liteparse-wasm` loaded on first need), state store.
+  - **1. Cross-Document Page Organizer** (merge, reorder, rotate, split, delete, Undo/Redo, images-as-pages with EXIF/WebP/HEIC handling, outline/link rebuild, AcroForm rebuild, signature notice, ZIP/PDF export). Usable on its own with pdf.js + pdf-lib only.
+  - **2. Cross-Document Search** (`emitWordBoxes: true`, `Intl.Segmenter` tokenizer, hybrid exact + fuzzy, live `DocGroup` projection, "Select matching pages", `isComplex()` scan notice).
+  - **5. Smart Crop** (draggable handles, numeric insets stored in source space, Auto-trim, live amber/red warnings via `detectRunningBands()`, multi-page ghost bounds).
+  - **6d. Easy Copy Image** (per-page LiteParse raw bytes + `pdfjs-dist` transparent/white crops) & **6a (native-text portion)** inside Magic Copy popover.
 - **Phase 2 — High-Value Differentiators:**
-  - **3. Side-by-Side Viewer & Version Compare** (reflow-safe whole-doc Text Diff mapper, `pixelmatch` Visual Diff, smart anchor scroll lock, synced zoom, change stepper).
-  - **7. Easy Redact** (selective 300 DPI burn-in rasterization, `@cantoo/pdf-lib` clean rebuild & metadata scrub, repeat-match pill, post-export LiteParse leak proof).
-  - **9. Clean Scan** (pure Canvas deskew & whiten, 3 presets, before/after split slider, `ocrStale` invalidation).
-  - **4. Self-Hostable Flipbook Builder** (`page-flip`, ZIP + single-HTML export with 25 MB warning, `pdfjs-dist` internal/external links, searchable text layer, edited/redacted PDF toggle, `<iframe>` snippet).
+  - **Shared invisible text layer** (`embedInvisibleTextLayer` + lazily loaded subsetted Unicode font), built here because Redact and Clean Scan need it; Feature 8 reuses it in Phase 3.
+  - **3. Side-by-Side Viewer & Version Compare** (word-level reflow-safe diff, `detectRunningBands()` header/footer removal, `pixelmatch` Visual Diff, smart anchor scroll lock, synced zoom, change stepper).
+  - **7. Easy Redact** (canvas-capped burn-in rasterization, PNG/JPEG by page type, kept-words text layer, `@cantoo/pdf-lib` clean rebuild & metadata scrub, repeat-match pill, three-state LiteParse leak proof).
+  - **9. Clean Scan** (pure Canvas deskew & whiten, 3 presets, `fullPageImage` surfacing, native-resolution output, existing text layer kept, before/after split slider, `ocrStale` invalidation).
+  - **4. Self-Hostable Flipbook Builder** (`page-flip` HTML mode behind an adapter, custom zoom, ZIP + single-HTML export with 25 MB warning, internal/external links, searchable text layer, edited/redacted PDF toggle, `<iframe>` snippet, optional hosting URL for `og:image`).
 - **Phase 3 — Lazy Local ML & Heavy Extraction:**
-  - **Shared `onnxruntime-web` worker & model cache manager** (SHA-256 verification, COOP/COEP auto-threading, pinned model mirror).
-  - **6a (OCR) & 8. Make Scanned PDFs Searchable** (`ppu-paddle-ocr` + `PP-OCRv6_tiny` ~6.15 MB, optional `PP-OCRv5` packs, invisible `3 Tr` + `Tz` + subsetted Unicode font layer).
-  - **6b. Robust Table Copy** (instant LiteParse blocks + visual fix-up editor + optional `SLANet_plus` ~7.4 MB upgrade).
-  - **6c. Equation Copy** (`tex_math` zero-download tier + lazy `pix2text-mfr-int8` ~39.34 MB + Temml Word MathML / Google Docs high-DPI PNG).
+  - **Shared `onnxruntime-web` worker & model cache manager** (SHA-256 verification, COOP/COEP auto-threading, pinned model mirror, vendored `ppu-paddle-ocr` formula/table services).
+  - **6a (OCR) & 8. Make Scanned PDFs Searchable** (`ppu-paddle-ocr/web` + `PP-OCRv6_tiny` ~6.15 MB, optional `PP-OCRv5` packs, reusing the Phase 2 invisible text layer).
+  - **6b. Robust Table Copy** (instant LiteParse blocks + visual fix-up editor + optional `SLANet_plus` ~8 MB upgrade).
+  - **6c. Equation Copy** (`tex_math` tier only if the spike succeeds + lazy `pix2text-mfr-int8` ~41 MB via `FormulaService` + Temml Word MathML / Google Docs high-DPI PNG).
 
-*(Parking lot for future consideration: PDF X-Ray / Provenance badge via `doc_meta`, "Copy for AI" Markdown + local PII scrubber, Smart Split by blank page/keyword, Auto-Bookmarks outline builder, Target-Size Compressor, Ink-Saver dark-slide inverter.)*
+---
+
+## Build Later Backlog
+
+High-value features deliberately kept **out of v1** so the first releases stay small and calm. Each one reuses engines and code the plan already has. Rough order of value:
+
+| # | Feature | Why it matters | How (reuses) | Effort |
+| --- | --- | --- | --- | --- |
+| 1 | **Fill & Sign** | One of the most-searched PDF tasks, and the strongest privacy pitch: nobody wants to upload contracts. | Fill AcroForm fields and optionally flatten (`@cantoo/pdf-lib` forms API); place a drawn, typed or image signature, plus text and date stamps, as page overlays stored in source space (`SrcRect`). | M |
+| 2 | **Compress / smaller file** | Probably the single most-used PDF tool. | One export option, *"Smaller file"*: re-encode embedded images above ~150 DPI as JPEG through a canvas (`@cantoo/pdf-lib` object walk), with an honest before/after size estimate. Clean Scan's B&W preset already shrinks scans. Absorbs the old "Target-Size Compressor" idea. | M |
+| 3 | **Protect / remove password** | Common, quick task. | `@cantoo/pdf-lib` encryption on export (AES-256) as one optional field; removing a password already happens on every export, so just name it in the UI. | S |
+| 4 | **Export pages as images** | Common conversion (PDF → PNG/JPG). | `pdfjs-dist` renders at 150/300 DPI → `fflate` ZIP; reuses 6d's resolution presets. | S |
+| 5 | **Whole document as Markdown ("Copy for AI")** | Very common need in 2026; nearly free. | LiteParse already outputs `markdown`; one action on the group header, with an optional local PII scrubber later. | S |
+| 6 | **View / strip metadata ("PDF X-Ray")** | Fits the privacy theme; useful without redacting anything. | LiteParse `docMeta` + `/Info`/XMP display; a *"Remove metadata"* export toggle reusing Redact's scrub code. | S |
+| 7 | **Remove blank pages** | Duplex scans are full of blank backs. | `isComplex()` signals (`textLength`, image coverage) + a light pixel check → *"Select 6 blank pages"* through the existing selection bar. Pairs with the old "Smart Split by blank page/keyword" idea. | S |
+| 8 | **Page numbers & Bates stamps** | Page numbers are common; Bates numbering is standard for legal work and pairs with Redact. | Draw text with `@cantoo/pdf-lib` at a corner position chosen from 6 presets; numbering spans the whole export. | S–M |
+| 9 | **Don't lose work** | An accidental tab close can lose an hour of redaction or organizing. | A `beforeunload` warning when there are unexported edits; later, an opt-in local autosave of the workspace to IndexedDB (passwords are still never stored). | S, then M |
+
+Still parked from earlier planning: Auto-Bookmarks outline builder, Ink-Saver dark-slide inverter.
 
 ---
 
 ## Open Questions / Verification Items During Build
+- **LiteParse geometry basis (Phase 1, day one):** Confirm whether LiteParse's `textItems` / `contentBounds` / image boxes are measured from the CropBox or the MediaBox, and that `/Rotate` is applied as `liteParseToSrc()` assumes, using the geometry fixtures. Adjust the adapter, not the callers.
+- **LiteParse `tex_math` spike (before Phase 3):** Check whether recovered TeX shows up inside `markdown` output for the TeX fixtures. Decides whether 6c keeps its zero-download tier.
+- **`ppu-paddle-ocr` exports:** Ask upstream to publicly export the formula and table services; until then, vendor them with their MIT notice and pin the version.
+- **AcroForm rebuild after merge:** Confirm field widgets copied by `copyPages()` can be re-attached to a rebuilt `/AcroForm` with renamed clashing names, on the form fixtures (including radio groups and calculated fields).
+- **Owner-password-only files in `@cantoo/pdf-lib`:** Confirm they load and re-save without asking for a password.
 - **Benchmark `PP-OCRv6_tiny` latency in browser:** Measure single-threaded WASM vs. cross-origin-isolated multi-threaded WASM vs. WebGPU on a typical laptop CPU for full-page scans vs. small Magic Copy crops (tune batching/progress UX accordingly).
-- **Evaluate `SLANet_plus` accuracy & memory in browser:** Compare `SLANet_plus.onnx` (~7.4 MB) side-by-side against LiteParse's heuristic `extractBlocks` on borderless/merged real-world tables to verify it earns its download slot.
+- **Evaluate `SLANet_plus` accuracy & memory in browser:** Compare `SLANet_plus` (~8 MB, the export `ppu-paddle-ocr` pins) side-by-side against LiteParse's heuristic `extractBlocks` on borderless/merged real-world tables to verify it earns its download slot.
 - **Select model mirror host:** Pick an `InYourOwnBrowser` Hugging Face repo vs. Cloudflare R2 bucket to host pinned weights + `LICENSE` files + `sha256.json`.
 - **Verify Safari `ClipboardItem` Word MathML paste:** Test `copyEquationForWord` across Chrome, Edge, Firefox, and Safari pasting into Word desktop, Word for Web, OneNote, and LibreOffice Math.
 - **Verify `@cantoo/pdf-lib` operator typing for `3 Tr`:** Confirm exact TypeScript typings for `PDFOperator` / `font.encodeText` / `newFontDictionary` when implementing Feature 8's invisible Unicode text layer.
