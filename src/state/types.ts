@@ -1,0 +1,140 @@
+export type Rotation = 0 | 90 | 180 | 270;
+
+/**
+ * The ONE geometry space every stored box uses (redactions, OCR lines, search hits, word
+ * boxes): normalized [0..1], top-left origin, on the ORIGINAL source page — its effective
+ * CropBox (MediaBox when it has none) with NO rotation applied (neither the file's /Rotate
+ * nor the user's). Rotating or re-cropping a page never rewrites a stored box; views and
+ * exports project boxes on the fly through src/pdf/coords.ts.
+ */
+export interface SrcRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A rectangle in PDF user space (points, bottom-left origin; x/y may be non-zero). */
+export interface PdfBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Crop insets in PDF points from each edge of the UNROTATED source box
+ * (top = the box's PDF top edge). The crop UI converts to and from what the user sees
+ * with visualToSourceInsets() / sourceToVisualInsets().
+ */
+export interface CropInsetsPt {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export interface SourcePageGeom {
+  /** Effective CropBox (or MediaBox) in PDF user space — what a viewer shows at rotation 0. */
+  box: PdfBox;
+  /** The file's own /Rotate. */
+  intrinsicRotation: Rotation;
+}
+
+export interface LinkAnnotationInfo {
+  /** Location of the link on the unrotated source page. */
+  rect: SrcRect;
+  /** External URL if URI link. */
+  uri?: string;
+  /** 0-based target page index inside the same source PDF if internal GoTo link. */
+  destPageIndex?: number;
+}
+
+export interface CleanScanSpec {
+  preset: "auto" | "bw" | "color";
+  deskew: boolean;
+  /** Detected deskew angle in degrees, cached after analysis. */
+  angleDeg?: number;
+  /** Bumped whenever preset/deskew changes so downstream caches invalidate cleanly. */
+  revision: number;
+}
+
+export interface OcrLine {
+  text: string;
+  bbox: SrcRect;
+  confidence: number;
+}
+
+export interface PageSignals {
+  needsOcr: boolean;
+  /** A single raster covers >=90% of the page (LiteParse `fullPageImage`): it is a scan. */
+  fullPageImage: boolean;
+  /** Characters in the existing text layer (a scan with a scanner-made text layer is > 0). */
+  textLength: number;
+  reasons: string[];
+}
+
+export interface OutlineNode {
+  title: string;
+  /** 0-based source page index, or null if unresolved. */
+  sourcePageIndex: number | null;
+  children: OutlineNode[];
+}
+
+export interface SourceFile {
+  id: string;
+  name: string;
+  kind: "pdf" | "image";
+  /** For PDFs, the original file bytes. For images, PNG/JPEG bytes ready to embed. */
+  bytes: Uint8Array;
+  /** Image MIME type when kind === "image". */
+  imageMime?: "image/png" | "image/jpeg";
+  /** Kept strictly in RAM — never persisted to IndexedDB/localStorage. */
+  password?: string;
+  /** True when the PDF required a password or was encrypted (including owner-only). */
+  wasEncrypted?: boolean;
+  pageCount: number;
+  /** Read via pdfjs-dist on load (cheap; no LiteParse needed). Indexed by 0-based page. */
+  pages: SourcePageGeom[];
+  /** Per-page link annotations read via pdfjs-dist. Indexed by 0-based page. */
+  links?: LinkAnnotationInfo[][];
+  /** Indexed by 0-based page. Filled lazily by LiteParse `isComplex()`. */
+  signals?: PageSignals[];
+  /** Keyed by 0-based sourcePageIndex. Populated lazily by LiteParse worker. */
+  liteParsePages: Map<number, unknown>;
+  /** Read via pdfjs-dist getOutline() (LiteParse WASM does not emit outline). */
+  outline: OutlineNode[];
+  /** True when the file has an AcroForm (fillable fields). */
+  hasForm: boolean;
+  /** Digital signatures in the file; any export invalidates them. */
+  signatureCount: number;
+}
+
+export interface PageRef {
+  id: string;
+  sourceId: string;
+  sourcePageIndex: number;
+  /** User rotation ON TOP OF the file's own /Rotate. Displayed = (intrinsic + rotation) % 360. */
+  rotation: Rotation;
+  crop?: CropInsetsPt;
+  cleanScan?: CleanScanSpec;
+  redactions: SrcRect[];
+  ocrOverlay?: OcrLine[];
+  /** Set true when cleanScan changes after OCR so the UI prompts re-OCR. */
+  ocrStale?: boolean;
+}
+
+export interface DocGroup {
+  id: string;
+  name: string;
+  colorToken: string;
+  pages: PageRef[];
+}
+
+export type ToastTone = "info" | "success" | "warning" | "error";
+
+export interface ToastMessage {
+  id: string;
+  message: string;
+  tone: ToastTone;
+}

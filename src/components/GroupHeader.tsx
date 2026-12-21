@@ -1,0 +1,140 @@
+import { useState, useRef, useEffect } from "react";
+import { Download, GripVertical, Trash2 } from "lucide-react";
+import type { DocGroup } from "../state/types";
+
+interface GroupHeaderProps {
+  group: DocGroup;
+  isSigned: boolean;
+  hasForm: boolean;
+  isEncrypted: boolean;
+  dragHandleProps?: Record<string, unknown>;
+  onRename: (name: string) => void;
+  onDownload: () => void;
+  onRemove: () => void;
+}
+
+export function GroupHeader({
+  group,
+  isSigned,
+  hasForm,
+  isEncrypted,
+  dragHandleProps,
+  onRename,
+  onDownload,
+  onRemove,
+}: GroupHeaderProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(group.name);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDraft(group.name);
+  }, [group.name]);
+
+  useEffect(() => {
+    if (editing) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [editing]);
+
+  const commit = () => {
+    setEditing(false);
+    const trimmed = draft.trim();
+    if (trimmed && trimmed !== group.name) {
+      onRename(trimmed);
+    } else {
+      setDraft(group.name);
+    }
+  };
+
+  return (
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          {...dragHandleProps}
+          title="Drag to reorder document group"
+          aria-label={`Reorder group ${group.name}`}
+          className="cursor-grab touch-none rounded-control p-0.5 text-ink-soft hover:bg-cobalt-subtle hover:text-ink active:cursor-grabbing"
+        >
+          <GripVertical className="h-4 w-4" />
+        </button>
+
+        <span
+          className="h-2.5 w-2.5 shrink-0 rounded-full"
+          style={{ backgroundColor: group.colorToken }}
+          aria-hidden="true"
+        />
+
+        {editing ? (
+          <input
+            ref={inputRef}
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commit();
+              if (e.key === "Escape") {
+                setDraft(group.name);
+                setEditing(false);
+              }
+            }}
+            className="h-6 rounded-control border border-cobalt bg-sheet px-1.5 text-sm font-semibold text-ink outline-none"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            title="Click to rename output file"
+            className="truncate rounded-control px-1 py-0.5 text-left text-sm font-semibold text-ink hover:bg-cobalt-subtle"
+          >
+            {group.name}
+          </button>
+        )}
+
+        <span className="tabular font-mono text-[11px] text-ink-soft">
+          {group.pages.length} {group.pages.length === 1 ? "page" : "pages"}
+        </span>
+
+        {isSigned && (
+          <span className="rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] text-near">
+            Signed PDF. Editing will invalidate the signature.
+          </span>
+        )}
+        {hasForm && (
+          <span className="rounded-control bg-cobalt-subtle px-1.5 py-0.5 text-[11px] text-cobalt">
+            Fillable form
+          </span>
+        )}
+        {isEncrypted && (
+          <span className="rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] text-near">
+            Unlocked
+          </span>
+        )}
+      </div>
+
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={onDownload}
+          title={`Download ${group.name}.pdf`}
+          className="inline-flex h-7 items-center gap-1 rounded-control px-2 text-xs font-medium text-ink-soft transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">PDF</span>
+        </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          title={`Remove group ${group.name}`}
+          aria-label={`Remove group ${group.name}`}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-control text-ink-soft transition-colors hover:bg-over-bg hover:text-over"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}

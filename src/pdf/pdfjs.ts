@@ -1,0 +1,279 @@
+import * as pdfjsLib from "pdfjs-dist";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist/types/src/display/api";
+import { normalizeRotation, pdfToSrc, totalRotation, insetsToCropBox } from "./coords";
+import type {
+  CropInsetsPt,
+  LinkAnnotationInfo,
+  OutlineNode,
+  PdfBox,
+  Rotation,
+  SourcePageGeom,
+} from "../state/types";
+
+// Configure worker for Vite bundling (no external CDN URL).
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+  "pdfjs-dist/build/pdf.worker.min.mjs",
+  import.meta.url
+).toString();
+
+export type PdfLoadResult =
+  | {
+      status: "ok";
+      doc: PDFDocumentProxy;
+      pageCount: number;
+      pages: SourcePageGeom[];
+      outline: OutlineNode[];
+      links: LinkAnnotationInfo[][];
+      hasForm: boolean;
+      signatureCount: number;
+      wasEncrypted: boolean;
+    }
+  | { status: "need-password" }
+  | { status: "wrong-password" }
+  | { status: "error"; message: string };
+
+const docCache = new Map<string, PDFDocumentProxy>();
+
+export function cachePdfDoc(sourceId: string, doc: PDFDocumentProxy): void {
+  const prev = docCache.get(sourceId);
+  if (prev && prev !== doc) {
+    void prev.cleanup();
+    void prev.loadingTask?.destroy();
+  }
+  docCache.set(sourceId, doc);
+}
+
+export function getCachedPdfDoc(sourceId: string): PDFDocumentProxy | undefined {
+  return docCache.get(sourceId);
+}
+
+export function evictUnusedPdfDocs(activeSourceIds: Set<string>): void {
+  for (const [id, doc] of docCache.entries()) {
+    if (!activeSourceIds.has(id)) {
+      void doc.cleanup();
+      void doc.loadingTask?.destroy();
+      docCache.delete(id);
+    }
+  }
+}
+
+async function resolveDestPageIndex(
+  doc: PDFDocumentProxy,
+  dest: unknown
+): Promise<number | null> {
+  try {
+    let resolved = dest;
+    if (typeof resolved === "string") {
+      resolved = await doc.getDestination(resolved);
+    }
+    if (Array.isArray(resolved) && resolved.length > 0 && resolved[0] != null) {
+      const ref = resolved[0];
+      if (typeof ref === "number") return ref;
+      return await doc.getPageIndex(ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function convertOutline(
+  doc: PDFDocumentProxy,
+  items: Awaited<ReturnType<PDFDocumentProxy["getOutline"]>>
+): Promise<OutlineNode[]> {
+  if (!items || items.length === 0) return [];
+  const out: OutlineNode[] = [];
+  for (const item of items) {
+    const sourcePageIndex = item.dest ? await resolveDestPageIndex(doc, item.dest) : null;
+    const children = item.items?.length ? await convertOutline(doc, item.items) : [];
+    out.push({
+      title: item.title || "Untitled",
+      sourcePageIndex,
+      children,
+    });
+  }
+  return out;
+}
+
+/**
+ * Loads a PDF in pdf.js, detects password errors cleanly, and extracts page
+ * geometry, bookmarks/outlines, internal/external links, form flag, and signature count.
+ */
+export async function loadPdfMetadata(
+  bytes: Uint8Array,
+  password?: string
+): Promise<PdfLoadResult> {
+  let wasEncrypted = Boolean(password);
+  const loadingTask = pdfjsLib.getDocument({
+    // Pass a copy so pdf.js worker transfer never detaches our canonical SourceFile.bytes buffer.
+    data: bytes.slice(),
+    password,
+    verbosity: 0,
+  });
+
+  try {
+    const doc = await loadingTask.promise;
+    const pages: SourcePageGeom[] = [];
+    const links: LinkAnnotationInfo[][] = [];
+    let hasForm = false;
+    let signatureCount = 0;
+
+    for (let i = 0; i < doc.numPages; i++) {
+      const page = await doc.getPage(i + 1);
+      const [x0, y0, x1, y1] = page.view;
+      const box: PdfBox = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+      const intrinsicRotation = normalizeRotation(page.rotate);
+      pages.push({ box, intrinsicRotation });
+
+      const annots = await page.getAnnotations();
+      const pageLinks: LinkAnnotationInfo[] = [];
+      for (const annot of annots) {
+        if (annot.subtype === "Widget") {
+          hasForm = true;
+          if (annot.fieldType === "Sig") {
+            signatureCount++;
+          }
+        }
+        if (annot.subtype === "Link" && Array.isArray(annot.rect) && annot.rect.length === 4) {
+          const [rx0, ry0, rx1, ry1] = annot.rect as number[];
+          const rect = pdfToSrc(
+            {
+              x: Math.min(rx0, rx1),
+              y: Math.min(ry0, ry1),
+              width: Math.abs(rx1 - rx0),
+              height: Math.abs(ry1 - ry0),
+            },
+            box
+          );
+          if (typeof annot.url === "string" && annot.url) {
+            pageLinks.push({ rect, uri: annot.url });
+          } else if (annot.dest) {
+            const destPageIndex = await resolveDestPageIndex(doc, annot.dest);
+            if (destPageIndex !== null) {
+              pageLinks.push({ rect, destPageIndex });
+            }
+          }
+        }
+      }
+      links.push(pageLinks);
+      page.cleanup();
+    }
+
+    const rawOutline = await doc.getOutline();
+    const outline = await convertOutline(doc, rawOutline);
+
+    // Check encryption flag if available via permissions
+    try {
+      const perms = await doc.getPermissions();
+      if (perms !== null) wasEncrypted = true;
+    } catch {
+      // ignore
+    }
+
+    return {
+      status: "ok",
+      doc,
+      pageCount: doc.numPages,
+      pages,
+      outline,
+      links,
+      hasForm,
+      signatureCount,
+      wasEncrypted,
+    };
+  } catch (err: unknown) {
+    const e = err as { name?: string; code?: number; message?: string };
+    if (e?.name === "PasswordException") {
+      // pdf.js: code 1 = NEED_PASSWORD, code 2 = INCORRECT_PASSWORD
+      if (e.code === 2) return { status: "wrong-password" };
+      return { status: "need-password" };
+    }
+    return { status: "error", message: e?.message || "Failed to read PDF file." };
+  }
+}
+
+export interface RenderOptions {
+  targetWidth: number;
+  userRotation: Rotation;
+  crop?: CropInsetsPt;
+  background?: string;
+}
+
+/**
+ * Renders a single PDF page onto a canvas element, applying crop and user rotation.
+ * Returns the active RenderTask so callers can cancel stale renders on scroll/unmount.
+ */
+export function startRenderPdfPage(
+  doc: PDFDocumentProxy,
+  pageIndex: number,
+  canvas: HTMLCanvasElement,
+  options: RenderOptions
+): { promise: Promise<void>; cancel: () => void } {
+  let activeTask: RenderTask | null = null;
+  let cancelled = false;
+
+  const promise = (async () => {
+    const page = await doc.getPage(pageIndex + 1);
+    if (cancelled) {
+      page.cleanup();
+      return;
+    }
+    const [x0, y0, x1, y1] = page.view;
+    const srcBox: PdfBox = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+    const effectiveRot = totalRotation(normalizeRotation(page.rotate), options.userRotation);
+    const cropBox = options.crop ? insetsToCropBox(srcBox, options.crop) : srcBox;
+    const rotatedW = effectiveRot === 90 || effectiveRot === 270 ? cropBox.height : cropBox.width;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scale = Math.max(0.1, (options.targetWidth / rotatedW) * dpr);
+
+    const viewBox: [number, number, number, number] = [
+      cropBox.x,
+      cropBox.y,
+      cropBox.x + cropBox.width,
+      cropBox.y + cropBox.height,
+    ];
+    const viewport = page.getViewport({ scale, rotation: effectiveRot, viewBox } as Parameters<
+      typeof page.getViewport
+    >[0]);
+
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      page.cleanup();
+      return;
+    }
+
+    if (options.background) {
+      ctx.fillStyle = options.background;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    } else {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    activeTask = page.render({
+      canvas,
+      canvasContext: ctx,
+      viewport,
+      background: options.background ?? "#ffffff",
+    });
+
+    try {
+      await activeTask.promise;
+    } catch (err: unknown) {
+      const e = err as { name?: string };
+      if (e?.name !== "RenderingCancelledException") throw err;
+    } finally {
+      page.cleanup();
+    }
+  })();
+
+  return {
+    promise,
+    cancel: () => {
+      cancelled = true;
+      activeTask?.cancel();
+    },
+  };
+}

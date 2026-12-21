@@ -1,0 +1,212 @@
+import { useEffect, useRef, useState } from "react";
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { Check, Maximize2, RotateCw, Trash2 } from "lucide-react";
+import { getCachedPdfDoc, startRenderPdfPage } from "../pdf/pdfjs";
+import { totalRotation, visiblePageSize } from "../pdf/coords";
+import type { PageRef, SourceFile } from "../state/types";
+
+interface PageCardProps {
+  page: PageRef;
+  pageNumberInGroup: number;
+  source: SourceFile;
+  groupColor: string;
+  isSelected: boolean;
+  onSelect: (e: React.MouseEvent) => void;
+  onRotate: () => void;
+  onPeek: () => void;
+  onDelete: () => void;
+}
+
+export function PageCard({
+  page,
+  pageNumberInGroup,
+  source,
+  groupColor,
+  isSelected,
+  onSelect,
+  onRotate,
+  onPeek,
+  onDelete,
+}: PageCardProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: page.id,
+    data: { type: "page", pageId: page.id },
+  });
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(false);
+  const [imgUrl, setImgUrl] = useState<string | null>(null);
+
+  const geom = source.pages[page.sourcePageIndex];
+  const effectiveRot = totalRotation(geom.intrinsicRotation, page.rotation);
+  const vis = visiblePageSize(geom.box, page.crop, effectiveRot);
+  const aspectRatio = `${vis.width} / ${vis.height}`;
+
+  // Lazy-render thumbnails only when near the viewport
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Image source URL (for dropped PNG/JPG/WebP pages)
+  useEffect(() => {
+    if (source.kind !== "image" || !inView) return;
+    const blob = new Blob([source.bytes.buffer as ArrayBuffer], {
+      type: source.imageMime ?? "image/jpeg",
+    });
+    const url = URL.createObjectURL(blob);
+    setImgUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [source, inView]);
+
+  // PDF thumbnail rendering
+  useEffect(() => {
+    if (source.kind !== "pdf" || !inView) return;
+    const doc = getCachedPdfDoc(source.id);
+    const canvas = canvasRef.current;
+    if (!doc || !canvas) return;
+    const render = startRenderPdfPage(doc, page.sourcePageIndex, canvas, {
+      targetWidth: 220,
+      userRotation: page.rotation,
+      crop: page.crop,
+      background: "#ffffff",
+    });
+    render.promise.catch(() => {
+      // cancelled or failed silently on thumbnail
+    });
+    return () => render.cancel();
+  }, [source.id, source.kind, page.sourcePageIndex, page.rotation, page.crop, inView]);
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.35 : 1,
+  };
+
+  return (
+    <div
+      ref={(node) => {
+        setNodeRef(node);
+        containerRef.current = node;
+      }}
+      style={style}
+      {...attributes}
+      {...listeners}
+      onClick={onSelect}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onPeek();
+      }}
+      data-page-id={page.id}
+      className={`group relative flex cursor-grab flex-col rounded-panel border bg-sheet p-2 transition-colors select-none active:cursor-grabbing ${
+        isSelected
+          ? "border-cobalt ring-2 ring-cobalt/30"
+          : "border-line hover:border-cobalt/50"
+      }`}
+    >
+      {/* Thumbnail surface */}
+      <div
+        className="relative flex w-full items-center justify-center overflow-hidden rounded-[4px] border border-line/70 bg-white"
+        style={{ aspectRatio, maxHeight: "230px" }}
+      >
+        {source.kind === "pdf" ? (
+          <canvas ref={canvasRef} className="h-full w-full object-contain" />
+        ) : imgUrl ? (
+          <img
+            src={imgUrl}
+            alt={`${source.name} page ${pageNumberInGroup}`}
+            draggable={false}
+            style={{
+              transform: `rotate(${page.rotation}deg)`,
+              maxWidth: page.rotation === 90 || page.rotation === 270 ? "100%" : "100%",
+            }}
+            className="h-full w-full object-contain"
+          />
+        ) : (
+          <div className="h-full w-full bg-page" />
+        )}
+
+        {/* Selection indicator */}
+        <span
+          className={`absolute left-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-[4px] border transition-opacity ${
+            isSelected
+              ? "border-cobalt bg-cobalt text-white opacity-100 dark:text-[#0F141A]"
+              : "border-line bg-sheet/90 text-transparent opacity-0 group-hover:opacity-100"
+          }`}
+          aria-hidden="true"
+        >
+          <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+        </span>
+
+        {/* Hover quick actions */}
+        <div
+          className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-control border border-line bg-sheet/95 p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={onRotate}
+            title="Rotate right 90°"
+            aria-label={`Rotate page ${pageNumberInGroup}`}
+            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onPeek}
+            title="Quick peek (Space)"
+            aria-label={`Preview page ${pageNumberInGroup}`}
+            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            title="Delete page"
+            aria-label={`Delete page ${pageNumberInGroup}`}
+            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-over-bg hover:text-over"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Footer badge */}
+      <div className="mt-2 flex items-center justify-between gap-1 px-0.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: groupColor }}
+            aria-hidden="true"
+          />
+          <span className="tabular font-mono text-[11px] font-medium text-ink">
+            p. {pageNumberInGroup}
+          </span>
+        </div>
+        <span className="tabular truncate font-mono text-[10px] text-ink-soft" title={source.name}>
+          {effectiveRot !== 0 ? `${effectiveRot}°` : ""}
+        </span>
+      </div>
+    </div>
+  );
+}

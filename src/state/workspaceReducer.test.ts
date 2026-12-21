@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import { initialWorkspaceState, workspaceReducer } from "./workspaceReducer";
+import type { SourceFile } from "./types";
+
+function makeSource(id: string, name: string, pageCount: number, kind: "pdf" | "image" = "pdf"): SourceFile {
+  return {
+    id,
+    name,
+    kind,
+    bytes: new Uint8Array([1, 2, 3]),
+    pageCount,
+    pages: Array.from({ length: pageCount }, () => ({
+      box: { x: 0, y: 0, width: 612, height: 792 },
+      intrinsicRotation: 0,
+    })),
+    liteParsePages: new Map(),
+    outline: [],
+    hasForm: false,
+    signatureCount: 0,
+  };
+}
+
+describe("workspaceReducer", () => {
+  it("adds PDFs as separate named groups and supports Undo/Redo", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [
+        { source: makeSource("a", "alpha.pdf", 3) },
+        { source: makeSource("b", "beta.pdf", 2) },
+      ],
+    });
+    expect(s1.groups).toHaveLength(2);
+    expect(s1.groups[0].name).toBe("alpha");
+    expect(s1.groups[0].pages).toHaveLength(3);
+    expect(s1.groups[1].name).toBe("beta");
+    expect(s1.groups[1].pages).toHaveLength(2);
+
+    const undone = workspaceReducer(s1, { type: "UNDO" });
+    expect(undone.groups).toHaveLength(0);
+    const redone = workspaceReducer(undone, { type: "REDO" });
+    expect(redone.groups).toHaveLength(2);
+  });
+
+  it("splits a group at a desired page index", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "report.pdf", 5) }],
+    });
+    const grpId = s1.groups[0].id;
+    const s2 = workspaceReducer(s1, { type: "SPLIT_GROUP_AT", groupId: grpId, index: 2 });
+    expect(s2.groups).toHaveLength(2);
+    expect(s2.groups[0].pages).toHaveLength(2);
+    expect(s2.groups[1].pages).toHaveLength(3);
+    expect(s2.groups[0].name).toBe("report (part 1)");
+    expect(s2.groups[1].name).toBe("report (part 2)");
+  });
+
+  it("moves multiple selected pages across groups and extracts selection", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [
+        { source: makeSource("a", "one.pdf", 3) },
+        { source: makeSource("b", "two.pdf", 2) },
+      ],
+    });
+    const [p1, p2] = s1.groups[0].pages;
+    const s2 = workspaceReducer(s1, {
+      type: "MOVE_PAGES",
+      pageIds: [p1.id, p2.id],
+      targetGroupId: s1.groups[1].id,
+      targetIndex: 1,
+    });
+    expect(s2.groups[0].pages).toHaveLength(1);
+    expect(s2.groups[1].pages).toHaveLength(4);
+    expect(s2.groups[1].pages[1].id).toBe(p1.id);
+    expect(s2.groups[1].pages[2].id).toBe(p2.id);
+
+    const s3 = workspaceReducer(s2, { type: "SELECT_SINGLE", pageId: p1.id });
+    const s4 = workspaceReducer(s3, { type: "SELECT_RANGE", pageId: p2.id });
+    expect(s4.selectedIds).toEqual([p1.id, p2.id]);
+
+    const s5 = workspaceReducer(s4, { type: "EXTRACT_SELECTED_TO_GROUP", name: "Picked" });
+    expect(s5.groups).toHaveLength(3);
+    expect(s5.groups[2].name).toBe("Picked");
+    expect(s5.groups[2].pages.map((p) => p.id)).toEqual([p1.id, p2.id]);
+  });
+
+  it("rotates and deletes pages cleanly", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "doc.pdf", 2) }],
+    });
+    const [p1, p2] = s1.groups[0].pages;
+    const s2 = workspaceReducer(s1, { type: "ROTATE_PAGES", pageIds: [p1.id], delta: -90 });
+    expect(s2.groups[0].pages[0].rotation).toBe(270);
+
+    const s3 = workspaceReducer(s2, { type: "DELETE_PAGES", pageIds: [p1.id] });
+    expect(s3.groups[0].pages.map((p) => p.id)).toEqual([p2.id]);
+
+    const s4 = workspaceReducer(s3, { type: "DELETE_PAGES", pageIds: [p2.id] });
+    expect(s4.groups).toHaveLength(0);
+  });
+
+  it("reorders whole groups and renames inline", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [
+        { source: makeSource("a", "first.pdf", 1) },
+        { source: makeSource("b", "second.pdf", 1) },
+      ],
+    });
+    const s2 = workspaceReducer(s1, {
+      type: "REORDER_GROUPS",
+      activeGroupId: s1.groups[1].id,
+      overGroupId: s1.groups[0].id,
+    });
+    expect(s2.groups[0].name).toBe("second");
+
+    const s3 = workspaceReducer(s2, {
+      type: "RENAME_GROUP",
+      groupId: s2.groups[0].id,
+      name: "renamed-doc",
+    });
+    expect(s3.groups[0].name).toBe("renamed-doc");
+  });
+});

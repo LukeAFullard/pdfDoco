@@ -1,0 +1,402 @@
+import type { DocGroup, PageRef, Rotation, SourceFile } from "./types";
+
+export const GROUP_COLORS = [
+  "#2A4BD7",
+  "#9A6E22",
+  "#1E7F57",
+  "#8A4B9E",
+  "#B93A2B",
+  "#2C7A8C",
+];
+
+const MAX_HISTORY = 50;
+
+export interface WorkspaceSnapshot {
+  groups: DocGroup[];
+}
+
+export interface WorkspaceState {
+  sources: Record<string, SourceFile>;
+  groups: DocGroup[];
+  selectedIds: string[];
+  lastSelectedId: string | null;
+  history: {
+    past: WorkspaceSnapshot[];
+    future: WorkspaceSnapshot[];
+  };
+  nextColorIdx: number;
+}
+
+export const initialWorkspaceState: WorkspaceState = {
+  sources: {},
+  groups: [],
+  selectedIds: [],
+  lastSelectedId: null,
+  history: { past: [], future: [] },
+  nextColorIdx: 0,
+};
+
+export type WorkspaceAction =
+  | { type: "ADD_FILES"; entries: Array<{ source: SourceFile; groupName?: string }>; groupImagesTogether?: boolean }
+  | { type: "REORDER_GROUPS"; activeGroupId: string; overGroupId: string }
+  | { type: "RENAME_GROUP"; groupId: string; name: string }
+  | { type: "REMOVE_GROUP"; groupId: string }
+  | { type: "MOVE_PAGES"; pageIds: string[]; targetGroupId: string; targetIndex: number }
+  | { type: "SPLIT_GROUP_AT"; groupId: string; index: number }
+  | { type: "EXTRACT_SELECTED_TO_GROUP"; name?: string }
+  | { type: "ROTATE_PAGES"; pageIds: string[]; delta: 90 | -90 }
+  | { type: "DELETE_PAGES"; pageIds: string[] }
+  | { type: "SELECT_SINGLE"; pageId: string }
+  | { type: "TOGGLE_SELECT"; pageId: string }
+  | { type: "SELECT_RANGE"; pageId: string }
+  | { type: "SELECT_ALL" }
+  | { type: "CLEAR_SELECTION" }
+  | { type: "UNDO" }
+  | { type: "REDO" };
+
+let idCounter = 1;
+export function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${(idCounter++).toString(36)}`;
+}
+
+function cloneGroups(groups: DocGroup[]): DocGroup[] {
+  return groups.map((g) => ({
+    ...g,
+    pages: g.pages.map((p) => ({ ...p, redactions: [...p.redactions] })),
+  }));
+}
+
+function pushHistory(state: WorkspaceState, nextGroups: DocGroup[]): WorkspaceState {
+  const past = [...state.history.past, { groups: cloneGroups(state.groups) }];
+  if (past.length > MAX_HISTORY) past.shift();
+  return {
+    ...state,
+    groups: nextGroups,
+    history: { past, future: [] },
+  };
+}
+
+function allPageIds(groups: DocGroup[]): string[] {
+  return groups.flatMap((g) => g.pages.map((p) => p.id));
+}
+
+function pruneSelection(selectedIds: string[], groups: DocGroup[]): string[] {
+  const valid = new Set(allPageIds(groups));
+  return selectedIds.filter((id) => valid.has(id));
+}
+
+function stripExt(filename: string): string {
+  return filename.replace(/\.[^.]+$/, "") || filename;
+}
+
+function uniqueGroupName(existing: DocGroup[], base: string): string {
+  const names = new Set(existing.map((g) => g.name));
+  if (!names.has(base)) return base;
+  let i = 2;
+  while (names.has(`${base} (${i})`)) i++;
+  return `${base} (${i})`;
+}
+
+export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
+  switch (action.type) {
+    case "ADD_FILES": {
+      if (action.entries.length === 0) return state;
+      const nextSources = { ...state.sources };
+      const nextGroups = cloneGroups(state.groups);
+      let colorIdx = state.nextColorIdx;
+
+      const imagePages: PageRef[] = [];
+      let imageGroupLabel = "Images";
+
+      for (const { source, groupName } of action.entries) {
+        nextSources[source.id] = source;
+        const pages: PageRef[] = Array.from({ length: source.pageCount }, (_, i) => ({
+          id: makeId("pg"),
+          sourceId: source.id,
+          sourcePageIndex: i,
+          rotation: 0,
+          redactions: [],
+        }));
+
+        if (source.kind === "image" && action.groupImagesTogether !== false) {
+          imagePages.push(...pages);
+          if (groupName) imageGroupLabel = groupName;
+        } else {
+          const baseName = groupName ?? stripExt(source.name);
+          nextGroups.push({
+            id: makeId("grp"),
+            name: uniqueGroupName(nextGroups, baseName),
+            colorToken: GROUP_COLORS[colorIdx++ % GROUP_COLORS.length],
+            pages,
+          });
+        }
+      }
+
+      if (imagePages.length > 0) {
+        const baseName =
+          imagePages.length === 1 && action.entries.length === 1
+            ? stripExt(action.entries[0].source.name)
+            : imageGroupLabel;
+        nextGroups.push({
+          id: makeId("grp"),
+          name: uniqueGroupName(nextGroups, baseName),
+          colorToken: GROUP_COLORS[colorIdx++ % GROUP_COLORS.length],
+          pages: imagePages,
+        });
+      }
+
+      const withHist = pushHistory(state, nextGroups);
+      return {
+        ...withHist,
+        sources: nextSources,
+        nextColorIdx: colorIdx,
+      };
+    }
+
+    case "REORDER_GROUPS": {
+      const from = state.groups.findIndex((g) => g.id === action.activeGroupId);
+      const to = state.groups.findIndex((g) => g.id === action.overGroupId);
+      if (from === -1 || to === -1 || from === to) return state;
+      const nextGroups = cloneGroups(state.groups);
+      const [moved] = nextGroups.splice(from, 1);
+      nextGroups.splice(to, 0, moved);
+      return pushHistory(state, nextGroups);
+    }
+
+    case "RENAME_GROUP": {
+      const trimmed = action.name.trim();
+      if (!trimmed) return state;
+      const target = state.groups.find((g) => g.id === action.groupId);
+      if (!target || target.name === trimmed) return state;
+      const nextGroups = state.groups.map((g) => (g.id === action.groupId ? { ...g, name: trimmed } : g));
+      return pushHistory(state, nextGroups);
+    }
+
+    case "REMOVE_GROUP": {
+      const nextGroups = state.groups.filter((g) => g.id !== action.groupId);
+      if (nextGroups.length === state.groups.length) return state;
+      const withHist = pushHistory(state, nextGroups);
+      return {
+        ...withHist,
+        selectedIds: pruneSelection(state.selectedIds, nextGroups),
+        lastSelectedId: null,
+      };
+    }
+
+    case "MOVE_PAGES": {
+      const idSet = new Set(action.pageIds);
+      if (idSet.size === 0) return state;
+      const targetGroupExists = state.groups.some((g) => g.id === action.targetGroupId);
+      if (!targetGroupExists) return state;
+
+      // Preserve document order of moved pages
+      const movedPages: PageRef[] = [];
+      let removedBeforeTarget = 0;
+      const intermediate = state.groups.map((g) => {
+        const remaining: PageRef[] = [];
+        g.pages.forEach((p, idx) => {
+          if (idSet.has(p.id)) {
+            movedPages.push({ ...p });
+            if (g.id === action.targetGroupId && idx < action.targetIndex) {
+              removedBeforeTarget++;
+            }
+          } else {
+            remaining.push({ ...p });
+          }
+        });
+        return { ...g, pages: remaining };
+      });
+
+      if (movedPages.length === 0) return state;
+
+      const adjustedIndex = Math.max(0, action.targetIndex - removedBeforeTarget);
+      const nextGroups = intermediate
+        .map((g) => {
+          if (g.id !== action.targetGroupId) return g;
+          const insertAt = Math.min(adjustedIndex, g.pages.length);
+          const pages = [...g.pages];
+          pages.splice(insertAt, 0, ...movedPages);
+          return { ...g, pages };
+        })
+        .filter((g) => g.pages.length > 0 || g.id === action.targetGroupId);
+
+      // Avoid empty history entries when order didn't change
+      const prevOrder = allPageIds(state.groups).join(",");
+      const nextOrder = allPageIds(nextGroups).join(",");
+      const prevGrpMap = state.groups.map((g) => `${g.id}:${g.pages.length}`).join(",");
+      const nextGrpMap = nextGroups.map((g) => `${g.id}:${g.pages.length}`).join(",");
+      if (prevOrder === nextOrder && prevGrpMap === nextGrpMap) return state;
+
+      return pushHistory(state, nextGroups);
+    }
+
+    case "SPLIT_GROUP_AT": {
+      const idx = state.groups.findIndex((g) => g.id === action.groupId);
+      if (idx === -1) return state;
+      const group = state.groups[idx];
+      if (action.index <= 0 || action.index >= group.pages.length) return state;
+
+      const leftPages = group.pages.slice(0, action.index);
+      const rightPages = group.pages.slice(action.index);
+
+      const base = group.name.replace(/ \(part \d+\)$/, "");
+      const nextGroups = cloneGroups(state.groups);
+      const left: DocGroup = {
+        ...group,
+        name: `${base} (part 1)`,
+        pages: leftPages,
+      };
+      const right: DocGroup = {
+        id: makeId("grp"),
+        name: uniqueGroupName(nextGroups, `${base} (part 2)`),
+        colorToken: GROUP_COLORS[state.nextColorIdx % GROUP_COLORS.length],
+        pages: rightPages,
+      };
+      nextGroups.splice(idx, 1, left, right);
+
+      const withHist = pushHistory(state, nextGroups);
+      return { ...withHist, nextColorIdx: state.nextColorIdx + 1 };
+    }
+
+    case "EXTRACT_SELECTED_TO_GROUP": {
+      const idSet = new Set(state.selectedIds);
+      if (idSet.size === 0) return state;
+
+      const extracted: PageRef[] = [];
+      const nextGroups = state.groups
+        .map((g) => {
+          const keep: PageRef[] = [];
+          for (const p of g.pages) {
+            if (idSet.has(p.id)) extracted.push({ ...p });
+            else keep.push({ ...p });
+          }
+          return { ...g, pages: keep };
+        })
+        .filter((g) => g.pages.length > 0);
+
+      if (extracted.length === 0) return state;
+
+      const newGroup: DocGroup = {
+        id: makeId("grp"),
+        name: uniqueGroupName(nextGroups, action.name ?? "Extracted"),
+        colorToken: GROUP_COLORS[state.nextColorIdx % GROUP_COLORS.length],
+        pages: extracted,
+      };
+      nextGroups.push(newGroup);
+
+      const withHist = pushHistory(state, nextGroups);
+      return {
+        ...withHist,
+        nextColorIdx: state.nextColorIdx + 1,
+        selectedIds: extracted.map((p) => p.id),
+      };
+    }
+
+    case "ROTATE_PAGES": {
+      const idSet = new Set(action.pageIds);
+      if (idSet.size === 0) return state;
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (!idSet.has(p.id)) return p;
+          changed = true;
+          const nextRot = (((p.rotation + action.delta) % 360) + 360) % 360;
+          return { ...p, rotation: nextRot as Rotation };
+        }),
+      }));
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "DELETE_PAGES": {
+      const idSet = new Set(action.pageIds);
+      if (idSet.size === 0) return state;
+      const nextGroups = state.groups
+        .map((g) => ({ ...g, pages: g.pages.filter((p) => !idSet.has(p.id)) }))
+        .filter((g) => g.pages.length > 0);
+      if (allPageIds(nextGroups).length === allPageIds(state.groups).length) return state;
+
+      const withHist = pushHistory(state, nextGroups);
+      return {
+        ...withHist,
+        selectedIds: pruneSelection(state.selectedIds, nextGroups),
+        lastSelectedId:
+          state.lastSelectedId && !idSet.has(state.lastSelectedId) ? state.lastSelectedId : null,
+      };
+    }
+
+    case "SELECT_SINGLE":
+      return {
+        ...state,
+        selectedIds: [action.pageId],
+        lastSelectedId: action.pageId,
+      };
+
+    case "TOGGLE_SELECT": {
+      const exists = state.selectedIds.includes(action.pageId);
+      const selectedIds = exists
+        ? state.selectedIds.filter((id) => id !== action.pageId)
+        : [...state.selectedIds, action.pageId];
+      return {
+        ...state,
+        selectedIds,
+        lastSelectedId: action.pageId,
+      };
+    }
+
+    case "SELECT_RANGE": {
+      const ordered = allPageIds(state.groups);
+      if (!state.lastSelectedId) {
+        return { ...state, selectedIds: [action.pageId], lastSelectedId: action.pageId };
+      }
+      const a = ordered.indexOf(state.lastSelectedId);
+      const b = ordered.indexOf(action.pageId);
+      if (a === -1 || b === -1) {
+        return { ...state, selectedIds: [action.pageId], lastSelectedId: action.pageId };
+      }
+      const [start, end] = a < b ? [a, b] : [b, a];
+      return {
+        ...state,
+        selectedIds: ordered.slice(start, end + 1),
+      };
+    }
+
+    case "SELECT_ALL":
+      return {
+        ...state,
+        selectedIds: allPageIds(state.groups),
+      };
+
+    case "CLEAR_SELECTION":
+      return {
+        ...state,
+        selectedIds: [],
+        lastSelectedId: null,
+      };
+
+    case "UNDO": {
+      if (state.history.past.length === 0) return state;
+      const past = [...state.history.past];
+      const previous = past.pop()!;
+      const future = [{ groups: cloneGroups(state.groups) }, ...state.history.future];
+      return {
+        ...state,
+        groups: previous.groups,
+        selectedIds: pruneSelection(state.selectedIds, previous.groups),
+        history: { past, future },
+      };
+    }
+
+    case "REDO": {
+      if (state.history.future.length === 0) return state;
+      const [next, ...rest] = state.history.future;
+      const past = [...state.history.past, { groups: cloneGroups(state.groups) }];
+      return {
+        ...state,
+        groups: next.groups,
+        selectedIds: pruneSelection(state.selectedIds, next.groups),
+        history: { past, future: rest },
+      };
+    }
+  }
+}

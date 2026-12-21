@@ -1259,11 +1259,16 @@ Still parked from earlier planning: Auto-Bookmarks outline builder, Ink-Saver da
 ---
 
 ## Open Questions / Verification Items During Build
-- **LiteParse geometry basis (Phase 1, day one):** Confirm whether LiteParse's `textItems` / `contentBounds` / image boxes are measured from the CropBox or the MediaBox, and that `/Rotate` is applied as `liteParseToSrc()` assumes, using the geometry fixtures. Adjust the adapter, not the callers.
+- **LiteParse geometry basis (Phase 1, day one) — VERIFIED (`src/pdf/coords.parity.test.ts`, v2.26.0):**
+  - `textItems` / `words` and reported `lpPage.width`/`height` are measured from the **effective `CropBox`** (not raw `MediaBox`), with non-zero origin shifted to `(0, 0)` and `/Rotate` (`0 | 90 | 180 | 270`) already applied. `liteParseToSrc()` matches `pdf.js` across all 4 geometry fixtures (`Δx = 0.0000`, `Δy = 0.0025–0.0032` from font ascent/baseline rounding).
+  - **Extra finding for Feature 5 (Smart Crop):** `contentBounds` is returned **unrotated** relative to the CropBox and can be **negative** when content lies outside the CropBox (`OUTSIDE_MARGIN` on `geom-cropped-rotated.pdf`: `x = -49.53, y = -48.84`). Auto-trim must undo rotation assumptions for `contentBounds` and clamp to `[0..1]`.
 - **LiteParse `tex_math` spike (before Phase 3):** Check whether recovered TeX shows up inside `markdown` output for the TeX fixtures. Decides whether 6c keeps its zero-download tier.
 - **`ppu-paddle-ocr` exports:** Ask upstream to publicly export the formula and table services; until then, vendor them with their MIT notice and pin the version.
-- **AcroForm rebuild after merge:** Confirm field widgets copied by `copyPages()` can be re-attached to a rebuilt `/AcroForm` with renamed clashing names, on the form fixtures (including radio groups and calculated fields).
-- **Owner-password-only files in `@cantoo/pdf-lib`:** Confirm they load and re-save without asking for a password.
+- **AcroForm rebuild after merge (Checkpoint #3) — PARTIALLY VERIFIED (`src/pdf/exportPdf.test.ts`):**
+  - Merging `forms-a.pdf` + `forms-b.pdf` cleanly rebuilds `/AcroForm` with de-duplicated field names (`agree`, `agree_2`, `full_name`, `full_name_2`, `tier`, `tier_2`) and preserves text values, checkbox state, and radio group selections. **Key pitfall caught:** `@cantoo/pdf-lib` stores `/T` as **`PDFHexString`**, not only `PDFString` — both must be decoded when renaming.
+  - Still to verify later: calculated fields (`/CO`) and real-reader smoke check (Acrobat / Chrome / Preview).
+- **Owner-password-only files in `@cantoo/pdf-lib` — VERIFIED (`src/pdf/exportPdf.test.ts`):**
+  - Loads and re-saves unencrypted without a prompt **only when passed `password: ""` explicitly** (`password: undefined` throws *"Input document to `PDFDocument.load` is encrypted"*). Fixed in `src/pdf/exportPdf.ts`.
 - **Benchmark `PP-OCRv6_tiny` latency in browser:** Measure single-threaded WASM vs. cross-origin-isolated multi-threaded WASM vs. WebGPU on a typical laptop CPU for full-page scans vs. small Magic Copy crops (tune batching/progress UX accordingly).
 - **Evaluate `SLANet_plus` accuracy & memory in browser:** Compare `SLANet_plus` (~8 MB, the export `ppu-paddle-ocr` pins) side-by-side against LiteParse's heuristic `extractBlocks` on borderless/merged real-world tables to verify it earns its download slot.
 - **Select model mirror host:** Pick an `InYourOwnBrowser` Hugging Face repo vs. Cloudflare R2 bucket to host pinned weights + `LICENSE` files + `sha256.json`.
