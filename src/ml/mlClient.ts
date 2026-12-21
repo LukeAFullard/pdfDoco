@@ -136,3 +136,20 @@ export function terminateMlWorker(): void {
   }
   pending.clear();
 }
+
+export function getMlRuntimeInfo(): {
+  crossOriginIsolated: boolean;
+  threads: number;
+  label: string;
+} {
+  const crossOriginIsolated =
+    typeof globalThis !== "undefined" && Boolean(globalThis.crossOriginIsolated);
+  const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 1 : 1;
+  const threads = crossOriginIsolated ? Math.min(4, Math.max(1, cores)) : 1;
+  return {
+    crossOriginIsolated,
+    threads,
+    label:
+      threads > 1 ? `Multi-threaded WASM (${threads} threads)` : "Single-threaded WASM",
+  };
+}

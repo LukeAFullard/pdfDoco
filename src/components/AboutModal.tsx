@@ -6,7 +6,7 @@ import {
   getCachedModelSummary,
   type CachedModelSummary,
 } from "../ml/modelStore";
-import { terminateMlWorker } from "../ml/mlClient";
+import { getMlRuntimeInfo, terminateMlWorker } from "../ml/mlClient";
 
 interface AboutModalProps {
   onClose: () => void;
@@ -31,6 +31,7 @@ export function AboutModal({ onClose }: AboutModalProps) {
   }, []);
 
   const totalBytes = models.reduce((s, m) => s + m.bytes, 0);
+  const runtime = getMlRuntimeInfo();
 
   return (
     <div
@@ -92,6 +93,12 @@ export function AboutModal({ onClose }: AboutModalProps) {
                 </button>
               )}
             </div>
+            <p className="mt-1 font-mono text-[11px] text-ink-soft">
+              Local AI runtime:{" "}
+              <span className={runtime.threads > 1 ? "text-fits" : "text-ink-soft"}>
+                {runtime.label}
+              </span>
+            </p>
             {models.length > 0 && (
               <ul className="mt-2 space-y-1.5">
                 {models.map((m) => (

@@ -2,7 +2,19 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
+const COI_HEADERS = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
+
 export default defineConfig({
+  server: {
+    headers: COI_HEADERS,
+  },
+  preview: {
+    headers: COI_HEADERS,
+  },
   plugins: [
     react(),
     VitePWA({
@@ -10,7 +22,8 @@ export default defineConfig({
       injectRegister: "auto",
       includeAssets: ["favicon.svg"],
       workbox: {
-        // Never precache large WASM bundles or PDF embedding fonts on first visit; cache them lazily on first use.
+        // Precache app shell and bundled UI .woff2 fonts offline; keep large WASM and PDF embedding fonts lazy.
+        globPatterns: ["**/*.{js,css,html,woff2,svg}"],
         globIgnores: ["**/*.wasm", "fonts/**"],
         runtimeCaching: [
           {

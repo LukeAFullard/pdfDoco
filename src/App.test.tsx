@@ -34,6 +34,7 @@ describe("App smoke test", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /Privacy & licenses/i }));
     expect(screen.getByText(/Privacy, Licenses & Local Models/i)).toBeTruthy();
+    expect(screen.getByText(/Local AI runtime:/i)).toBeTruthy();
     expect(screen.getByText(/minisearch/i)).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     expect(screen.queryByText(/Privacy, Licenses & Local Models/i)).toBeNull();
@@ -95,6 +96,7 @@ describe("SearchBar component", () => {
 });
 
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
+import { getMlRuntimeInfo } from "./ml/mlClient";
 
 describe("ViewErrorBoundary", () => {
   it("catches lazy view errors, shows recovery actions, and resets on Retry", () => {
@@ -123,5 +125,41 @@ describe("ViewErrorBoundary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(screen.getByText("Loaded OK")).toBeTruthy();
     spy.mockRestore();
+  });
+});
+
+describe("getMlRuntimeInfo", () => {
+  it("reports single-threaded without crossOriginIsolated and caps multi-threaded at 4", () => {
+    const prevIso = Object.getOwnPropertyDescriptor(globalThis, "crossOriginIsolated");
+    const prevCores = Object.getOwnPropertyDescriptor(navigator, "hardwareConcurrency");
+
+    try {
+      Object.defineProperty(globalThis, "crossOriginIsolated", {
+        value: false,
+        configurable: true,
+      });
+      Object.defineProperty(navigator, "hardwareConcurrency", {
+        value: 8,
+        configurable: true,
+      });
+      expect(getMlRuntimeInfo()).toEqual({
+        crossOriginIsolated: false,
+        threads: 1,
+        label: "Single-threaded WASM",
+      });
+
+      Object.defineProperty(globalThis, "crossOriginIsolated", {
+        value: true,
+        configurable: true,
+      });
+      expect(getMlRuntimeInfo()).toEqual({
+        crossOriginIsolated: true,
+        threads: 4,
+        label: "Multi-threaded WASM (4 threads)",
+      });
+    } finally {
+      if (prevIso) Object.defineProperty(globalThis, "crossOriginIsolated", prevIso);
+      if (prevCores) Object.defineProperty(navigator, "hardwareConcurrency", prevCores);
+    }
   });
 });
