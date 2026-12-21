@@ -1,4 +1,5 @@
 import type {
+  CleanScanSpec,
   CropInsetsPt,
   DocGroup,
   PageRef,
@@ -6,6 +7,7 @@ import type {
   ParsedLitePage,
   Rotation,
   SourceFile,
+  SrcRect,
 } from "./types";
 import { totalRotation, visualToSourceInsets } from "../pdf/coords";
 
@@ -60,6 +62,18 @@ export type WorkspaceAction =
       visualInsets: CropInsetsPt | undefined;
       sources: Record<string, SourceFile>;
     }
+  | { type: "ADD_REDACTION"; pageId: string; rect: SrcRect }
+  | { type: "ADD_REDACTIONS_BATCH"; items: Array<{ pageId: string; rect: SrcRect }> }
+  | { type: "UPDATE_REDACTION"; pageId: string; index: number; rect: SrcRect }
+  | { type: "DELETE_REDACTION"; pageId: string; index: number }
+  | {
+      type: "SET_CLEAN_SCAN";
+      pageIds: string[];
+      preset?: CleanScanSpec["preset"];
+      deskew?: boolean;
+      angleByPageId?: Record<string, number>;
+      clear?: boolean;
+    }
   | { type: "DELETE_PAGES"; pageIds: string[] }
   | { type: "SELECT_SINGLE"; pageId: string }
   | { type: "SELECT_IDS"; pageIds: string[] }
@@ -84,7 +98,11 @@ export function makeId(prefix: string): string {
 function cloneGroups(groups: DocGroup[]): DocGroup[] {
   return groups.map((g) => ({
     ...g,
-    pages: g.pages.map((p) => ({ ...p, redactions: [...p.redactions] })),
+    pages: g.pages.map((p) => ({
+      ...p,
+      cleanScan: p.cleanScan ? { ...p.cleanScan } : undefined,
+      redactions: p.redactions.map((r) => ({ ...r })),
+    })),
   }));
 }
 
@@ -373,6 +391,109 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         }),
       }));
 
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "ADD_REDACTION": {
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (p.id !== action.pageId) return p;
+          changed = true;
+          return { ...p, redactions: [...p.redactions, { ...action.rect }] };
+        }),
+      }));
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "ADD_REDACTIONS_BATCH": {
+      if (action.items.length === 0) return state;
+      const byPage = new Map<string, SrcRect[]>();
+      for (const item of action.items) {
+        const list = byPage.get(item.pageId) ?? [];
+        list.push({ ...item.rect });
+        byPage.set(item.pageId, list);
+      }
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          const additions = byPage.get(p.id);
+          if (!additions || additions.length === 0) return p;
+          changed = true;
+          return { ...p, redactions: [...p.redactions, ...additions] };
+        }),
+      }));
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "UPDATE_REDACTION": {
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (p.id !== action.pageId || action.index < 0 || action.index >= p.redactions.length) {
+            return p;
+          }
+          changed = true;
+          const next = p.redactions.map((r, i) => (i === action.index ? { ...action.rect } : r));
+          return { ...p, redactions: next };
+        }),
+      }));
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "DELETE_REDACTION": {
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (p.id !== action.pageId || action.index < 0 || action.index >= p.redactions.length) {
+            return p;
+          }
+          changed = true;
+          return { ...p, redactions: p.redactions.filter((_, i) => i !== action.index) };
+        }),
+      }));
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "SET_CLEAN_SCAN": {
+      const idSet = new Set(action.pageIds);
+      if (idSet.size === 0) return state;
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (!idSet.has(p.id)) return p;
+          if (action.clear) {
+            if (!p.cleanScan) return p;
+            changed = true;
+            return {
+              ...p,
+              cleanScan: undefined,
+              ocrStale: p.ocrOverlay ? true : p.ocrStale,
+            };
+          }
+          const prev = p.cleanScan;
+          const nextPreset = action.preset ?? prev?.preset ?? "auto";
+          const nextDeskew = action.deskew ?? prev?.deskew ?? true;
+          const nextAngle = action.angleByPageId?.[p.id] ?? prev?.angleDeg;
+          const nextSpec: CleanScanSpec = {
+            preset: nextPreset,
+            deskew: nextDeskew,
+            angleDeg: nextAngle,
+            revision: (prev?.revision ?? 0) + 1,
+          };
+          changed = true;
+          return {
+            ...p,
+            cleanScan: nextSpec,
+            ocrStale: p.ocrOverlay ? true : p.ocrStale,
+          };
+        }),
+      }));
       return changed ? pushHistory(state, nextGroups) : state;
     }
 

@@ -111,6 +111,25 @@ export async function extractPageImagesInWorker(
   return res.images;
 }
 
+/**
+ * Re-parses exported redacted PDF bytes in the LiteParse worker to verify no redacted
+ * phrases remain in page text, annotations, form fields, or metadata.
+ */
+export async function verifyRedactionInWorker(
+  bytes: Uint8Array
+): Promise<{ pageTexts: string[]; metaText: string }> {
+  const id = nextId++;
+  const copy = bytes.slice().buffer;
+  const res = await new Promise<LiteParseWorkerResponse>((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    getWorker().postMessage({ id, type: "verifyRedaction", bytes: copy }, [copy]);
+  });
+  if (!res.ok || res.type !== "verifyRedaction") {
+    throw new Error(res.ok ? "Unexpected worker reply" : res.error);
+  }
+  return { pageTexts: res.pageTexts, metaText: res.metaText };
+}
+
 export function terminateLiteParseWorker(): void {
   if (worker) {
     worker.terminate();

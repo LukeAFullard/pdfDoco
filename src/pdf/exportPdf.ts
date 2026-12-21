@@ -10,8 +10,11 @@ import {
   PDFString,
   degrees,
 } from "@cantoo/pdf-lib";
+import fontkit from "@cantoo/fontkit";
 import { insetsToCropBox, srcToPdf, totalRotation } from "./coords";
-import type { DocGroup, OutlineNode, SourceFile } from "../state/types";
+import { embedInvisibleTextLayer } from "./invisibleTextLayer";
+import { rotateRectAroundCenter } from "./cleanScan";
+import type { DocGroup, OutlineNode, PageRef, SourceFile } from "../state/types";
 
 export interface ExportResult {
   bytes: Uint8Array;
@@ -20,11 +23,21 @@ export interface ExportResult {
   hasEncryptedInput: boolean;
 }
 
+export interface CleanScanExportRaster {
+  bytes: Uint8Array;
+  mime: "image/png" | "image/jpeg";
+  angleDeg: number;
+}
+
 export interface ExportOptions {
   /** Skip rebuilding bookmarks/outlines (used when scrubbing metadata on redaction). */
   skipOutline?: boolean;
   /** Optional phrase list: skip any bookmark whose title matches a redacted string. */
   blockedBookmarkPhrases?: string[];
+  /** Optional callback to render a Clean Scan page's unrotated source raster at export time. */
+  renderCleanScan?: (page: PageRef, source: SourceFile) => Promise<CleanScanExportRaster>;
+  /** Optional Unicode TTF font bytes for keeping scanner-made text layers on cleaned scans. */
+  unicodeFontBytes?: Uint8Array;
 }
 
 function sanitizeFilename(name: string): string {
@@ -215,6 +228,7 @@ export async function exportGroupsToPdfBytes(
   const warnings: string[] = [];
   let formsFlattened = false;
   let hasEncryptedInput = false;
+  let cleanScanFont: Awaited<ReturnType<PDFDocument["embedFont"]>> | null = null;
 
   const loadedPdfs = new Map<string, PDFDocument>();
   const sourcePageMap = new Map<string, number>(); // `${sourceId}:${sourcePageIndex}` -> newPageIndex
@@ -240,6 +254,54 @@ export async function exportGroupsToPdfBytes(
     const geom = source.pages[pageRef.sourcePageIndex];
     const newPageIndex = outDoc.getPageCount();
     sourcePageMap.set(`${source.id}:${pageRef.sourcePageIndex}`, newPageIndex);
+
+    if (pageRef.cleanScan && options.renderCleanScan) {
+      const cleaned = await options.renderCleanScan(pageRef, source);
+      const embedded =
+        cleaned.mime === "image/png"
+          ? await outDoc.embedPng(cleaned.bytes)
+          : await outDoc.embedJpg(cleaned.bytes);
+      const outPage = outDoc.addPage([geom.box.width, geom.box.height]);
+      outPage.drawImage(embedded, {
+        x: 0,
+        y: 0,
+        width: geom.box.width,
+        height: geom.box.height,
+      });
+
+      // Keep any existing scanner-made text layer (textLength > 0) aligned with deskewed scan
+      const parsed = source.liteParsePages.get(pageRef.sourcePageIndex);
+      if (parsed && parsed.words.length > 0 && options.unicodeFontBytes) {
+        if (!cleanScanFont) {
+          outDoc.registerFontkit(fontkit);
+          cleanScanFont = await outDoc.embedFont(options.unicodeFontBytes, { subset: true });
+        }
+        const angle = pageRef.cleanScan.deskew ? cleaned.angleDeg : 0;
+        const lines = parsed.words.map((w) => ({
+          text: w.text,
+          bbox: angle ? rotateRectAroundCenter(w.rect, angle) : w.rect,
+        }));
+        embedInvisibleTextLayer(outPage, lines, cleanScanFont, {
+          x: 0,
+          y: 0,
+          width: geom.box.width,
+          height: geom.box.height,
+        });
+      }
+
+      if (pageRef.crop) {
+        const cropBox = insetsToCropBox(
+          { x: 0, y: 0, width: geom.box.width, height: geom.box.height },
+          pageRef.crop
+        );
+        outPage.setCropBox(cropBox.x, cropBox.y, cropBox.width, cropBox.height);
+      }
+      const finalRot = totalRotation(geom.intrinsicRotation, pageRef.rotation);
+      if (finalRot !== 0) {
+        outPage.setRotation(degrees(finalRot));
+      }
+      continue;
+    }
 
     if (source.kind === "image") {
       const embedded =

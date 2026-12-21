@@ -10,8 +10,8 @@ export default defineConfig({
       injectRegister: "auto",
       includeAssets: ["favicon.svg"],
       workbox: {
-        // Never precache large WASM bundles on first visit; cache them lazily on first use.
-        globIgnores: ["**/*.wasm"],
+        // Never precache large WASM bundles or PDF embedding fonts on first visit; cache them lazily on first use.
+        globIgnores: ["**/*.wasm", "fonts/**"],
         runtimeCaching: [
           {
             urlPattern: /\.wasm(\?.*)?$/,
@@ -19,6 +19,15 @@ export default defineConfig({
             options: {
               cacheName: "pdfdoco-wasm-cache",
               expiration: { maxEntries: 6, maxAgeSeconds: 60 * 60 * 24 * 90 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            urlPattern: /fonts\/.*\.ttf(\?.*)?$/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "pdfdoco-fonts-cache",
+              expiration: { maxEntries: 4, maxAgeSeconds: 60 * 60 * 24 * 90 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

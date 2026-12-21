@@ -4,6 +4,8 @@ import { TopBar } from "./components/TopBar";
 import { EmptyDropZone } from "./components/EmptyDropZone";
 import { SearchBar } from "./components/SearchBar";
 import { OrganizerCanvas } from "./components/OrganizerCanvas";
+import { CompareView } from "./components/CompareView";
+import { FlipbookModal } from "./components/FlipbookModal";
 import { SelectionBar } from "./components/SelectionBar";
 import { QuickPeekModal, type StudioMode } from "./components/QuickPeekModal";
 import { PasswordModal } from "./components/PasswordModal";
@@ -13,9 +15,18 @@ import { initialWorkspaceState, makeId, workspaceReducer } from "./state/workspa
 import { cachePdfDoc, evictUnusedPdfDocs, loadPdfMetadata } from "./pdf/pdfjs";
 import { parseDocumentInWorker } from "./pdf/liteparseClient";
 import { ingestImageFile } from "./pdf/imageInput";
-import { exportGroupsAsZip, exportGroupsToPdfBytes, triggerDownload } from "./pdf/exportPdf";
+import {
+  exportGroupsAsZip,
+  exportGroupsToPdfBytes,
+  triggerDownload,
+  type CleanScanExportRaster,
+} from "./pdf/exportPdf";
+import { exportGroupWithRedactions } from "./pdf/exportRedacted";
+import { ensureCleanedSourceCanvas, renderWorkspacePageToCanvas, safeDpiForSize } from "./pdf/renderPage";
+import { evictUnusedCleanScans } from "./pdf/cleanScanCache";
+import { loadUnicodeFontBytes } from "./pdf/unicodeFont";
 import { CrossDocSearchIndex } from "./search/searchEngine";
-import type { SourceFile, ToastMessage, ToastTone } from "./state/types";
+import type { PageRef, SourceFile, ToastMessage, ToastTone } from "./state/types";
 
 const MAX_SOFT_BYTES = 500 * 1024 * 1024; // 500 MB soft browser memory warning
 
@@ -50,6 +61,8 @@ export default function App() {
   const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [workspaceView, setWorkspaceView] = useState<"organize" | "compare">("organize");
+  const [flipbookGroupId, setFlipbookGroupId] = useState<string | null>(null);
   const [peekPageId, setPeekPageId] = useState<string | null>(null);
   const [studioMode, setStudioMode] = useState<StudioMode>("preview");
   const [searchQuery, setSearchQuery] = useState("");
@@ -85,10 +98,16 @@ export default function App() {
     }
   }, [theme]);
 
-  // Evict cached pdf.js documents when no pages reference them anymore
+  // Evict cached pdf.js documents and Clean Scan rasters when no pages reference them anymore
   useEffect(() => {
     const activeSourceIds = new Set(state.groups.flatMap((g) => g.pages.map((p) => p.sourceId)));
+    const activePageIds = new Set(state.groups.flatMap((g) => g.pages.map((p) => p.id)));
     evictUnusedPdfDocs(activeSourceIds);
+    evictUnusedCleanScans(activePageIds);
+    if (state.groups.length === 0) {
+      setWorkspaceView("organize");
+      setFlipbookGroupId(null);
+    }
   }, [state.groups]);
 
   // Flat ordered page list for Page Studio navigation
@@ -349,12 +368,87 @@ export default function App() {
     }
   }, []);
 
+  const renderCleanScanForExport = useCallback(
+    async (page: PageRef, source: SourceFile): Promise<CleanScanExportRaster> => {
+      const geom = source.pages[page.sourcePageIndex];
+      const safeDpi = safeDpiForSize(geom.box.width, geom.box.height, 300);
+      const targetWidth = Math.max(1, Math.round((geom.box.width / 72) * safeDpi));
+      const { canvas, angleDeg } = await ensureCleanedSourceCanvas(page, source, targetWidth);
+      const mime: "image/png" | "image/jpeg" =
+        page.cleanScan?.preset === "bw" ? "image/png" : "image/jpeg";
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error("Clean Scan image encode failed"))),
+          mime,
+          0.9
+        )
+      );
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), mime, angleDeg };
+    },
+    []
+  );
+
   const handleExportGroups = useCallback(
     async (groupsToExport: typeof state.groups, filename: string) => {
       if (groupsToExport.length === 0) return;
       setIsExporting(true);
       try {
-        const res = await exportGroupsToPdfBytes(groupsToExport, state.sources);
+        const allExportPages = groupsToExport.flatMap((g) => g.pages);
+        const hasRedactions = allExportPages.some((p) => p.redactions.length > 0);
+        const hasCleanScans = allExportPages.some((p) => Boolean(p.cleanScan));
+        const fontBytes = hasRedactions || hasCleanScans ? await loadUnicodeFontBytes() : undefined;
+
+        if (hasRedactions) {
+          const virtualGroup =
+            groupsToExport.length === 1
+              ? groupsToExport[0]
+              : {
+                  id: "export-merged",
+                  name: filename.replace(/\.pdf$/i, ""),
+                  colorToken: groupsToExport[0].colorToken,
+                  pages: allExportPages,
+                };
+          const outName = filename.toLowerCase().endsWith("-redacted.pdf")
+            ? filename
+            : filename.replace(/\.pdf$/i, "-redacted.pdf");
+
+          const res = await exportGroupWithRedactions(
+            virtualGroup,
+            state.sources,
+            fontBytes!,
+            async (pg, src, dpi, background) => {
+              const c = document.createElement("canvas");
+              await renderWorkspacePageToCanvas(pg, src, c, {
+                dpi,
+                background,
+                burnRedactions: false,
+              });
+              return c;
+            },
+            undefined,
+            hasCleanScans ? renderCleanScanForExport : undefined
+          );
+          triggerDownload(res.bytes, outName, "application/pdf");
+          if (res.check.status === "verified") {
+            pushToast(`Verified: no redacted text found in ${outName}`, "success");
+          } else if (res.check.status === "elsewhere") {
+            pushToast(
+              `Exported ${outName} — redacted text still appears unredacted on other pages.`,
+              "warning"
+            );
+          } else {
+            pushToast(
+              `Exported ${outName} — nothing to verify (no readable text under boxes).`,
+              "info"
+            );
+          }
+          return;
+        }
+
+        const res = await exportGroupsToPdfBytes(groupsToExport, state.sources, {
+          renderCleanScan: hasCleanScans ? renderCleanScanForExport : undefined,
+          unicodeFontBytes: fontBytes,
+        });
         triggerDownload(res.bytes, filename, "application/pdf");
         for (const w of res.warnings) pushToast(w, "warning");
         pushToast(`Exported ${filename}`, "success");
@@ -364,7 +458,7 @@ export default function App() {
         setIsExporting(false);
       }
     },
-    [state.sources, pushToast]
+    [state.sources, renderCleanScanForExport, pushToast]
   );
 
   const handleExportMerged = useCallback(() => {
@@ -377,6 +471,53 @@ export default function App() {
     if (state.groups.length === 0) return;
     setIsExporting(true);
     try {
+      const hasAnyClean = state.groups.some((g) => g.pages.some((p) => Boolean(p.cleanScan)));
+      const hasAnyRedact = state.groups.some((g) => g.pages.some((p) => p.redactions.length > 0));
+      const fontBytes = hasAnyClean || hasAnyRedact ? await loadUnicodeFontBytes() : undefined;
+
+      if (hasAnyRedact) {
+        const { zipSync } = await import("fflate");
+        const files: Record<string, Uint8Array> = {};
+        const warnings: string[] = [];
+        for (const g of state.groups) {
+          if (g.pages.length === 0) continue;
+          const base = g.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "document";
+          if (g.pages.some((p) => p.redactions.length > 0)) {
+            const res = await exportGroupWithRedactions(
+              g,
+              state.sources,
+              fontBytes!,
+              async (pg, src, dpi, background) => {
+                const c = document.createElement("canvas");
+                await renderWorkspacePageToCanvas(pg, src, c, {
+                  dpi,
+                  background,
+                  burnRedactions: false,
+                });
+                return c;
+              },
+              undefined,
+              hasAnyClean ? renderCleanScanForExport : undefined
+            );
+            files[`${base}-redacted.pdf`] = res.bytes;
+            if (res.check.status === "elsewhere") {
+              warnings.push(`${g.name}: redacted text still appears on other pages.`);
+            }
+          } else {
+            const res = await exportGroupsToPdfBytes([g], state.sources, {
+              renderCleanScan: hasAnyClean ? renderCleanScanForExport : undefined,
+              unicodeFontBytes: fontBytes,
+            });
+            files[`${base}.pdf`] = res.bytes;
+            warnings.push(...res.warnings);
+          }
+        }
+        triggerDownload(zipSync(files, { level: 0 }), "pdfdoco-documents.zip", "application/zip");
+        for (const w of warnings) pushToast(w, "warning");
+        pushToast(`Exported ${state.groups.length} PDFs as ZIP`, "success");
+        return;
+      }
+
       const res = await exportGroupsAsZip(state.groups, state.sources);
       triggerDownload(res.bytes, "pdfdoco-documents.zip", "application/zip");
       for (const w of res.warnings) pushToast(w, "warning");
@@ -386,12 +527,30 @@ export default function App() {
     } finally {
       setIsExporting(false);
     }
-  }, [state.groups, state.sources, pushToast]);
+  }, [state.groups, state.sources, renderCleanScanForExport, pushToast]);
 
   const hasPages = flatPages.length > 0;
   const activePeekHighlights = peekPageId
     ? searchOutput.hitsByPageId.get(peekPageId)?.highlightRects
     : undefined;
+
+  const selectedScanIds = useMemo(() => {
+    const selSet = new Set(state.selectedIds);
+    return flatPages
+      .filter((fp) => {
+        if (!selSet.has(fp.page.id)) return false;
+        const src = state.sources[fp.page.sourceId];
+        return (
+          src?.kind === "image" ||
+          Boolean(src?.signals?.[fp.page.sourcePageIndex]?.fullPageImage)
+        );
+      })
+      .map((fp) => fp.page.id);
+  }, [flatPages, state.selectedIds, state.sources]);
+
+  const flipbookGroup = flipbookGroupId
+    ? state.groups.find((g) => g.id === flipbookGroupId) ?? null
+    : null;
 
   return (
     <div className="min-h-screen bg-page text-ink">
@@ -410,11 +569,13 @@ export default function App() {
       <TopBar
         hasPages={hasPages}
         groupCount={state.groups.length}
+        workspaceView={workspaceView}
         canUndo={state.history.past.length > 0}
         canRedo={state.history.future.length > 0}
         isExporting={isExporting}
         hasEncryptedInput={hasEncryptedInput}
         theme={theme}
+        onChangeView={setWorkspaceView}
         onAddFiles={() => fileInputRef.current?.click()}
         onUndo={() => dispatch({ type: "UNDO" })}
         onRedo={() => dispatch({ type: "REDO" })}
@@ -428,6 +589,13 @@ export default function App() {
         <EmptyDropZone
           isDragging={isDraggingOver}
           onBrowse={() => fileInputRef.current?.click()}
+        />
+      ) : workspaceView === "compare" ? (
+        <CompareView
+          groups={state.groups}
+          sources={state.sources}
+          onAddFiles={() => fileInputRef.current?.click()}
+          onDropFiles={(files) => void handleFiles(files)}
         />
       ) : (
         <>
@@ -467,6 +635,11 @@ export default function App() {
               const g = state.groups.find((x) => x.id === groupId);
               if (g) void handleExportGroups([g], `${g.name}.pdf`);
             }}
+            onOpenFlipbook={(groupId) => setFlipbookGroupId(groupId)}
+            onOpenCleanScan={(pageId) => {
+              setStudioMode("clean-scan");
+              setPeekPageId(pageId);
+            }}
             onMovePages={(pageIds, targetGroupId, targetIndex) =>
               dispatch({ type: "MOVE_PAGES", pageIds, targetGroupId, targetIndex })
             }
@@ -488,26 +661,34 @@ export default function App() {
         </div>
       )}
 
-      <SelectionBar
-        count={state.selectedIds.length}
-        onRotateLeft={() =>
-          dispatch({ type: "ROTATE_PAGES", pageIds: state.selectedIds, delta: -90 })
-        }
-        onRotateRight={() =>
-          dispatch({ type: "ROTATE_PAGES", pageIds: state.selectedIds, delta: 90 })
-        }
-        onCrop={() => {
-          setStudioMode("crop");
-          setPeekPageId(state.selectedIds[0]);
-        }}
-        onExtract={() => dispatch({ type: "EXTRACT_SELECTED_TO_GROUP" })}
-        onDelete={() => dispatch({ type: "DELETE_PAGES", pageIds: state.selectedIds })}
-        onClear={() => dispatch({ type: "CLEAR_SELECTION" })}
-      />
+      {workspaceView === "organize" && (
+        <SelectionBar
+          count={state.selectedIds.length}
+          hasScans={selectedScanIds.length > 0}
+          onRotateLeft={() =>
+            dispatch({ type: "ROTATE_PAGES", pageIds: state.selectedIds, delta: -90 })
+          }
+          onRotateRight={() =>
+            dispatch({ type: "ROTATE_PAGES", pageIds: state.selectedIds, delta: 90 })
+          }
+          onCrop={() => {
+            setStudioMode("crop");
+            setPeekPageId(state.selectedIds[0]);
+          }}
+          onCleanScan={() => {
+            setStudioMode("clean-scan");
+            setPeekPageId(selectedScanIds[0] ?? state.selectedIds[0]);
+          }}
+          onExtract={() => dispatch({ type: "EXTRACT_SELECTED_TO_GROUP" })}
+          onDelete={() => dispatch({ type: "DELETE_PAGES", pageIds: state.selectedIds })}
+          onClear={() => dispatch({ type: "CLEAR_SELECTION" })}
+        />
+      )}
 
       {peekIndex >= 0 && (
         <QuickPeekModal
           pages={flatPages}
+          groups={state.groups}
           activeIndex={peekIndex}
           mode={studioMode}
           sources={state.sources}
@@ -522,6 +703,24 @@ export default function App() {
           onApplyCrop={(pageIds, visualInsets) =>
             dispatch({ type: "SET_CROP", pageIds, visualInsets, sources: state.sources })
           }
+          onAddRedaction={(pageId, rect) => dispatch({ type: "ADD_REDACTION", pageId, rect })}
+          onAddRedactionsBatch={(items) => dispatch({ type: "ADD_REDACTIONS_BATCH", items })}
+          onUpdateRedaction={(pageId, index, rect) =>
+            dispatch({ type: "UPDATE_REDACTION", pageId, index, rect })
+          }
+          onDeleteRedaction={(pageId, index) =>
+            dispatch({ type: "DELETE_REDACTION", pageId, index })
+          }
+          onApplyCleanScan={(pageIds, opts) =>
+            dispatch({
+              type: "SET_CLEAN_SCAN",
+              pageIds,
+              preset: opts.preset,
+              deskew: opts.deskew,
+              angleByPageId: opts.angleByPageId,
+              clear: opts.clear,
+            })
+          }
           onDelete={(pageId) => {
             dispatch({ type: "DELETE_PAGES", pageIds: [pageId] });
             const remaining = flatPages.filter((p) => p.page.id !== pageId);
@@ -534,6 +733,15 @@ export default function App() {
           }}
           onToast={pushToast}
           onClose={() => setPeekPageId(null)}
+        />
+      )}
+
+      {flipbookGroup && (
+        <FlipbookModal
+          group={flipbookGroup}
+          sources={state.sources}
+          onClose={() => setFlipbookGroupId(null)}
+          onToast={pushToast}
         />
       )}
 

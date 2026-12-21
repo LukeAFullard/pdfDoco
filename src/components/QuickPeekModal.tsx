@@ -9,19 +9,32 @@ import {
   RotateCcw,
   RotateCw,
   ScanText,
+  Square,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
-import { getCachedPdfDoc, startRenderPdfPage } from "../pdf/pdfjs";
+import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
 import { srcToView, totalRotation, visiblePageSize } from "../pdf/coords";
 import { MagicCopyView } from "./MagicCopyView";
 import { SmartCropView } from "./SmartCropView";
-import type { CropInsetsPt, PageRef, SourceFile, SrcRect, ToastTone } from "../state/types";
+import { RedactView } from "./RedactView";
+import { CleanScanView } from "./CleanScanView";
+import type {
+  CleanScanSpec,
+  CropInsetsPt,
+  DocGroup,
+  PageRef,
+  SourceFile,
+  SrcRect,
+  ToastTone,
+} from "../state/types";
 
-export type StudioMode = "preview" | "magic-copy" | "crop";
+export type StudioMode = "preview" | "magic-copy" | "crop" | "redact" | "clean-scan";
 
 interface QuickPeekModalProps {
   pages: Array<{ page: PageRef; groupId: string; groupName: string; indexInGroup: number }>;
+  groups: DocGroup[];
   activeIndex: number;
   mode: StudioMode;
   sources: Record<string, SourceFile>;
@@ -31,6 +44,14 @@ interface QuickPeekModalProps {
   onChangeIndex: (idx: number) => void;
   onRotate: (pageId: string, delta: 90 | -90) => void;
   onApplyCrop: (pageIds: string[], visualInsets: CropInsetsPt | undefined) => void;
+  onAddRedaction: (pageId: string, rect: SrcRect) => void;
+  onAddRedactionsBatch: (items: Array<{ pageId: string; rect: SrcRect }>) => void;
+  onUpdateRedaction: (pageId: string, index: number, rect: SrcRect) => void;
+  onDeleteRedaction: (pageId: string, index: number) => void;
+  onApplyCleanScan: (
+    pageIds: string[],
+    opts: { preset: CleanScanSpec["preset"]; deskew: boolean; angleByPageId?: Record<string, number>; clear?: boolean }
+  ) => void;
   onDelete: (pageId: string) => void;
   onToast: (msg: string, tone?: ToastTone) => void;
   onClose: () => void;
@@ -38,6 +59,7 @@ interface QuickPeekModalProps {
 
 export function QuickPeekModal({
   pages,
+  groups,
   activeIndex,
   mode,
   sources,
@@ -47,6 +69,11 @@ export function QuickPeekModal({
   onChangeIndex,
   onRotate,
   onApplyCrop,
+  onAddRedaction,
+  onAddRedactionsBatch,
+  onUpdateRedaction,
+  onDeleteRedaction,
+  onApplyCleanScan,
   onDelete,
   onToast,
   onClose,
@@ -57,6 +84,7 @@ export function QuickPeekModal({
 
   const entry = pages[activeIndex];
   const source = entry ? sources[entry.page.sourceId] : undefined;
+  const activeGroup = entry ? groups.find((g) => g.id === entry.groupId) : undefined;
 
   const groupPages = useMemo(() => {
     if (!entry) return [];
@@ -87,7 +115,7 @@ export function QuickPeekModal({
   }, [activeIndex, pages.length, mode, onChangeIndex, onChangeMode]);
 
   useEffect(() => {
-    if (mode !== "preview" || !entry || !source || source.kind !== "image") {
+    if (mode !== "preview" || !entry || !source || source.kind !== "image" || entry.page.cleanScan) {
       setImgUrl(null);
       return;
     }
@@ -100,19 +128,22 @@ export function QuickPeekModal({
   }, [mode, entry, source]);
 
   useEffect(() => {
-    if (mode !== "preview" || !entry || !source || source.kind !== "pdf") return;
-    const doc = getCachedPdfDoc(source.id);
+    if (mode !== "preview" || !entry || !source) return;
+    if (source.kind !== "pdf" && !entry.page.cleanScan) return;
     const canvas = canvasRef.current;
-    if (!doc || !canvas) return;
-    const targetWidth = Math.round(760 * zoom);
-    const render = startRenderPdfPage(doc, entry.page.sourcePageIndex, canvas, {
-      targetWidth,
-      userRotation: entry.page.rotation,
-      crop: entry.page.crop,
+    if (!canvas) return;
+    let cancelled = false;
+    renderWorkspacePageToCanvas(entry.page, source, canvas, {
+      targetWidth: Math.round(760 * zoom),
       background: "#ffffff",
+    }).catch(() => {
+      if (!cancelled) {
+        // ignore transient render error
+      }
     });
-    render.promise.catch(() => {});
-    return () => render.cancel();
+    return () => {
+      cancelled = true;
+    };
   }, [mode, entry, source, zoom]);
 
   if (!entry || !source) return null;
@@ -176,10 +207,30 @@ export function QuickPeekModal({
             <Crop className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Smart Crop</span>
           </button>
+          <button
+            type="button"
+            onClick={() => onChangeMode("redact")}
+            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
+              mode === "redact" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
+            }`}
+          >
+            <Square className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Redact</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeMode("clean-scan")}
+            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
+              mode === "clean-scan" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Clean Scan</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-1">
-          {mode !== "crop" && (
+          {mode !== "crop" && mode !== "clean-scan" && (
             <>
               <button
                 type="button"
@@ -270,7 +321,7 @@ export function QuickPeekModal({
                 aspectRatio: `${visSize.width} / ${visSize.height}`,
               }}
             >
-              {source.kind === "pdf" ? (
+              {source.kind === "pdf" || entry.page.cleanScan ? (
                 <canvas ref={canvasRef} className="block h-full w-full" />
               ) : imgUrl ? (
                 <img
@@ -280,6 +331,23 @@ export function QuickPeekModal({
                   className="block h-full w-full object-contain"
                 />
               ) : null}
+
+              {/* Redaction box preview overlays */}
+              {entry.page.redactions.map((box, i) => {
+                const vr = srcToView(box, geom.box, entry.page.crop, effRot);
+                return (
+                  <div
+                    key={`red-${i}`}
+                    className="pointer-events-none absolute bg-black/95"
+                    style={{
+                      left: `${vr.x * 100}%`,
+                      top: `${vr.y * 100}%`,
+                      width: `${vr.width * 100}%`,
+                      height: `${vr.height * 100}%`,
+                    }}
+                  />
+                );
+              })}
 
               {/* Word-level search highlights projected through srcToView */}
               {highlightRects?.map((r, i) => {
@@ -325,6 +393,36 @@ export function QuickPeekModal({
               );
               onChangeMode("preview");
             }}
+          />
+        )}
+
+        {mode === "redact" && activeGroup && (
+          <RedactView
+            page={entry.page}
+            group={activeGroup}
+            sources={sources}
+            zoom={zoom}
+            onAddRedaction={onAddRedaction}
+            onAddRedactionsBatch={onAddRedactionsBatch}
+            onUpdateRedaction={onUpdateRedaction}
+            onDeleteRedaction={onDeleteRedaction}
+            onJumpToPage={(pageId) => {
+              const idx = pages.findIndex((p) => p.page.id === pageId);
+              if (idx !== -1) onChangeIndex(idx);
+            }}
+            onToast={onToast}
+          />
+        )}
+
+        {mode === "clean-scan" && (
+          <CleanScanView
+            activePage={entry.page}
+            groupPages={groupPages}
+            selectedIds={selectedIds}
+            sources={sources}
+            zoom={zoom}
+            onApplyCleanScan={onApplyCleanScan}
+            onToast={onToast}
           />
         )}
 

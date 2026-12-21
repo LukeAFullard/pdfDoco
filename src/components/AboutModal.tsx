@@ -47,9 +47,10 @@ export function AboutModal({ onClose }: AboutModalProps) {
             <ul className="mt-1.5 space-y-1 font-mono text-[11px]">
               <li>pdfjs-dist — Apache-2.0</li>
               <li>@llamaindex/liteparse-wasm — Apache-2.0 (PDFium: Apache-2.0/BSD-3)</li>
-              <li>@cantoo/pdf-lib — MIT</li>
+              <li>diff-match-patch — Apache-2.0 · pixelmatch — ISC</li>
+              <li>@cantoo/pdf-lib, @cantoo/fontkit, page-flip — MIT</li>
               <li>fflate, minisearch, @dnd-kit, lucide-react, React — MIT</li>
-              <li>IBM Plex Sans &amp; Mono — SIL OFL 1.1</li>
+              <li>IBM Plex Sans &amp; Mono, Liberation Sans — SIL OFL 1.1</li>
             </ul>
           </div>
         </div>

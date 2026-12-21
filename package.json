@@ -15,6 +15,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@cantoo/fontkit": "^2.0.12",
     "@cantoo/pdf-lib": "^2.11.1",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
@@ -22,16 +23,20 @@
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/ibm-plex-sans": "^5.3.0",
     "@llamaindex/liteparse-wasm": "^2.26.0",
+    "diff-match-patch": "^1.0.5",
     "fflate": "^0.8.4",
     "lucide-react": "^1.0.0",
     "minisearch": "^7.2.0",
+    "page-flip": "2.0.7",
     "pdfjs-dist": "^6.5.0",
+    "pixelmatch": "^8.0.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.0",
+    "@types/diff-match-patch": "^1.0.36",
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

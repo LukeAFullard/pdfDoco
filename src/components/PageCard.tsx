@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Check, Maximize2, RotateCw, Trash2 } from "lucide-react";
-import { getCachedPdfDoc, startRenderPdfPage } from "../pdf/pdfjs";
-import { totalRotation, visiblePageSize } from "../pdf/coords";
+import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
+import { srcToView, totalRotation, visiblePageSize } from "../pdf/coords";
 import type { PageRef, SourceFile } from "../state/types";
 
 interface PageCardProps {
@@ -69,34 +69,38 @@ export function PageCard({
     return () => observer.disconnect();
   }, []);
 
-  // Image source URL (for dropped PNG/JPG/WebP pages)
+  // Image source URL (for dropped PNG/JPG/WebP pages when not using Clean Scan)
   useEffect(() => {
-    if (source.kind !== "image" || !inView) return;
+    if (source.kind !== "image" || page.cleanScan || !inView) {
+      setImgUrl(null);
+      return;
+    }
     const blob = new Blob([source.bytes.buffer as ArrayBuffer], {
       type: source.imageMime ?? "image/jpeg",
     });
     const url = URL.createObjectURL(blob);
     setImgUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [source, inView]);
+  }, [source, page.cleanScan, inView]);
 
-  // PDF thumbnail rendering
+  // Unified thumbnail rendering (applies Clean Scan, Smart Crop, and Rotation)
   useEffect(() => {
-    if (source.kind !== "pdf" || !inView) return;
-    const doc = getCachedPdfDoc(source.id);
+    if ((source.kind !== "pdf" && !page.cleanScan) || !inView) return;
     const canvas = canvasRef.current;
-    if (!doc || !canvas) return;
-    const render = startRenderPdfPage(doc, page.sourcePageIndex, canvas, {
+    if (!canvas) return;
+    let cancelled = false;
+    renderWorkspacePageToCanvas(page, source, canvas, {
       targetWidth: 220,
-      userRotation: page.rotation,
-      crop: page.crop,
       background: "#ffffff",
+    }).catch(() => {
+      if (!cancelled) {
+        // cancelled or failed silently on thumbnail
+      }
     });
-    render.promise.catch(() => {
-      // cancelled or failed silently on thumbnail
-    });
-    return () => render.cancel();
-  }, [source.id, source.kind, page.sourcePageIndex, page.rotation, page.crop, inView]);
+    return () => {
+      cancelled = true;
+    };
+  }, [source, page, inView]);
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -132,7 +136,7 @@ export function PageCard({
         className="relative flex w-full items-center justify-center overflow-hidden rounded-[4px] border border-line/70 bg-white"
         style={{ aspectRatio, maxHeight: "230px" }}
       >
-        {source.kind === "pdf" ? (
+        {source.kind === "pdf" || page.cleanScan ? (
           <canvas ref={canvasRef} className="h-full w-full object-contain" />
         ) : imgUrl ? (
           <img
@@ -145,6 +149,23 @@ export function PageCard({
         ) : (
           <div className="h-full w-full bg-page" />
         )}
+
+        {/* Redaction box preview overlays */}
+        {page.redactions.map((box, idx) => {
+          const vr = srcToView(box, geom.box, page.crop, effectiveRot);
+          return (
+            <div
+              key={idx}
+              className="pointer-events-none absolute bg-black/90"
+              style={{
+                left: `${vr.x * 100}%`,
+                top: `${vr.y * 100}%`,
+                width: `${vr.width * 100}%`,
+                height: `${vr.height * 100}%`,
+              }}
+            />
+          );
+        })}
 
         {/* Selection indicator */}
         <span
@@ -214,6 +235,8 @@ export function PageCard({
           </span>
         </div>
         <span className="tabular truncate font-mono text-[10px] text-ink-soft" title={source.name}>
+          {page.redactions.length > 0 ? "redact " : ""}
+          {page.cleanScan ? "clean " : ""}
           {page.crop ? "cropped " : ""}
           {effectiveRot !== 0 ? `${effectiveRot}°` : ""}
         </span>

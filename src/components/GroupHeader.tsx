@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Download, GripVertical, Trash2 } from "lucide-react";
+import { BookOpen, Download, GripVertical, Sparkles, Trash2 } from "lucide-react";
 import type { DocGroup } from "../state/types";
 
 interface GroupHeaderProps {
@@ -7,9 +7,12 @@ interface GroupHeaderProps {
   isSigned: boolean;
   hasForm: boolean;
   isEncrypted: boolean;
+  scanCount: number;
   dragHandleProps?: Record<string, unknown>;
   onRename: (name: string) => void;
   onDownload: () => void;
+  onOpenFlipbook: () => void;
+  onOpenCleanScan: () => void;
   onRemove: () => void;
 }
 
@@ -18,9 +21,12 @@ export function GroupHeader({
   isSigned,
   hasForm,
   isEncrypted,
+  scanCount,
   dragHandleProps,
   onRename,
   onDownload,
+  onOpenFlipbook,
+  onOpenCleanScan,
   onRemove,
 }: GroupHeaderProps) {
   const [editing, setEditing] = useState(false);
@@ -113,9 +119,29 @@ export function GroupHeader({
             Unlocked
           </span>
         )}
+        {scanCount > 0 && (
+          <button
+            type="button"
+            onClick={onOpenCleanScan}
+            title="Deskew and whiten scanned pages"
+            className="inline-flex items-center gap-1 rounded-control bg-cobalt-subtle px-1.5 py-0.5 text-[11px] font-medium text-cobalt hover:bg-cobalt/20"
+          >
+            <Sparkles className="h-3 w-3" />
+            Clean scans ({scanCount})
+          </button>
+        )}
       </div>
 
       <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={onOpenFlipbook}
+          title={`Build self-hosted flipbook from ${group.name}`}
+          className="inline-flex h-7 items-center gap-1 rounded-control px-2 text-xs font-medium text-ink-soft transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        >
+          <BookOpen className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Flipbook</span>
+        </button>
         <button
           type="button"
           onClick={onDownload}

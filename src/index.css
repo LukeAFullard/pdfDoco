@@ -108,3 +108,20 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Native modal dialog scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(15, 20, 26, 0.58);
+  backdrop-filter: blur(2px);
+}
+
+input[type="range"] {
+  accent-color: var(--cobalt);
+}
+

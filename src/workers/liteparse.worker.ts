@@ -33,6 +33,11 @@ export type LiteParseWorkerRequest =
       password?: string;
       pageIndex: number;
       intrinsicRotation: Rotation;
+    }
+  | {
+      id: number;
+      type: "verifyRedaction";
+      bytes: ArrayBuffer;
     };
 
 export type LiteParseWorkerResponse =
@@ -45,6 +50,7 @@ export type LiteParseWorkerResponse =
       pages: ParsedLitePage[];
     }
   | { id: number; ok: true; type: "extractPageImages"; images: ExtractedPageImage[] }
+  | { id: number; ok: true; type: "verifyRedaction"; pageTexts: string[]; metaText: string }
   | { id: number; ok: false; error: string };
 
 let initPromise: Promise<void> | null = null;
@@ -178,6 +184,39 @@ self.onmessage = async (event: MessageEvent<LiteParseWorkerRequest>) => {
         images,
       };
       self.postMessage(reply, { transfer: transferables });
+      return;
+    }
+
+    if (msg.type === "verifyRedaction") {
+      const parser = new LiteParse({
+        ocrEnabled: false,
+        outputFormat: "json",
+        extractAnnotations: true,
+        extractFormFields: true,
+        extractDocumentMetadata: true,
+      });
+      const parsed = await parser.parse(new Uint8Array(msg.bytes));
+      const pageTexts = parsed.pages.map((pg) => pg.text ?? "");
+      const metaText = [
+        parsed.creator ?? "",
+        parsed.producer ?? "",
+        JSON.stringify(parsed.docMeta ?? {}),
+        ...parsed.pages.flatMap((pg) => [
+          ...(pg.annotations ?? []).map(
+            (a) => `${a.contents ?? ""} ${a.uri ?? ""} ${a.title ?? ""}`
+          ),
+          ...(pg.formFields ?? []).map((f) => `${f.name ?? ""} ${f.value ?? ""}`),
+        ]),
+      ].join("\n");
+      const reply: LiteParseWorkerResponse = {
+        id: msg.id,
+        ok: true,
+        type: "verifyRedaction",
+        pageTexts,
+        metaText,
+      };
+      self.postMessage(reply);
+      return;
     }
   } catch (err: unknown) {
     const reply: LiteParseWorkerResponse = {

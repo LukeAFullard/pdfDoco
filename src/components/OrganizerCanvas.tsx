@@ -31,6 +31,8 @@ interface OrganizerCanvasProps {
   onRenameGroup: (groupId: string, name: string) => void;
   onRemoveGroup: (groupId: string) => void;
   onDownloadGroup: (groupId: string) => void;
+  onOpenFlipbook: (groupId: string) => void;
+  onOpenCleanScan: (pageId: string) => void;
   onMovePages: (pageIds: string[], targetGroupId: string, targetIndex: number) => void;
   onReorderGroups: (activeGroupId: string, overGroupId: string) => void;
   onClearSelection: () => void;
@@ -50,6 +52,8 @@ function SortableGroup({
   onRenameGroup,
   onRemoveGroup,
   onDownloadGroup,
+  onOpenFlipbook,
+  onOpenCleanScan,
 }: {
   group: DocGroup;
   sources: Record<string, SourceFile>;
@@ -64,6 +68,8 @@ function SortableGroup({
   onRenameGroup: (groupId: string, name: string) => void;
   onRemoveGroup: (groupId: string) => void;
   onDownloadGroup: (groupId: string) => void;
+  onOpenFlipbook: (groupId: string) => void;
+  onOpenCleanScan: (pageId: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: group.id,
@@ -74,6 +80,11 @@ function SortableGroup({
   const isSigned = [...groupSourceIds].some((id) => (sources[id]?.signatureCount ?? 0) > 0);
   const hasForm = [...groupSourceIds].some((id) => sources[id]?.hasForm);
   const isEncrypted = [...groupSourceIds].some((id) => sources[id]?.wasEncrypted);
+  // Feature 9: strictly surface Clean Scan on fullPageImage scans (or image sources), NOT needsOcr
+  const scanPages = group.pages.filter((p) => {
+    const src = sources[p.sourceId];
+    return src?.kind === "image" || Boolean(src?.signals?.[p.sourcePageIndex]?.fullPageImage);
+  });
 
   return (
     <section
@@ -90,9 +101,14 @@ function SortableGroup({
         isSigned={isSigned}
         hasForm={hasForm}
         isEncrypted={isEncrypted}
+        scanCount={scanPages.length}
         dragHandleProps={{ ...attributes, ...listeners }}
         onRename={(name) => onRenameGroup(group.id, name)}
         onDownload={() => onDownloadGroup(group.id)}
+        onOpenFlipbook={() => onOpenFlipbook(group.id)}
+        onOpenCleanScan={() => {
+          if (scanPages[0]) onOpenCleanScan(scanPages[0].id);
+        }}
         onRemove={() => onRemoveGroup(group.id)}
       />
 
@@ -159,6 +175,8 @@ export function OrganizerCanvas({
   onRenameGroup,
   onRemoveGroup,
   onDownloadGroup,
+  onOpenFlipbook,
+  onOpenCleanScan,
   onMovePages,
   onReorderGroups,
   onClearSelection,
@@ -258,6 +276,8 @@ export function OrganizerCanvas({
               onRenameGroup={onRenameGroup}
               onRemoveGroup={onRemoveGroup}
               onDownloadGroup={onDownloadGroup}
+              onOpenFlipbook={onOpenFlipbook}
+              onOpenCleanScan={onOpenCleanScan}
             />
           ))}
         </SortableContext>

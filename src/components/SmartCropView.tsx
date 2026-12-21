@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Lock, RotateCcw, Scissors, ShieldAlert } from "lucide-react";
-import { getCachedPdfDoc, startRenderPdfPage } from "../pdf/pdfjs";
 import { sourceToVisualInsets, totalRotation, visiblePageSize } from "../pdf/coords";
 import {
   computeAutoTrimVisualInsets,
@@ -80,24 +79,30 @@ export function SmartCropView({
     return groupPages.filter((gp) => gp.page.id === activePage.id);
   }, [scope, groupPages, selectedInGroup, activePage.id]);
 
-  // Render the UNCROPPED rotated page so users can drag handles freely in and out
+  // Render the UNCROPPED rotated page (with Clean Scan if applied) so users can drag handles freely
   useEffect(() => {
-    if (source.kind !== "pdf") return;
-    const doc = getCachedPdfDoc(source.id);
+    if (source.kind !== "pdf" && !activePage.cleanScan) return;
     const canvas = canvasRef.current;
-    if (!doc || !canvas) return;
-    const render = startRenderPdfPage(doc, activePage.sourcePageIndex, canvas, {
-      targetWidth: 680,
-      userRotation: activePage.rotation,
-      crop: undefined,
-      background: "#ffffff",
-    });
-    render.promise.catch(() => {});
-    return () => render.cancel();
-  }, [source.id, source.kind, activePage.sourcePageIndex, activePage.rotation]);
+    if (!canvas) return;
+    let cancelled = false;
+    import("../pdf/renderPage")
+      .then(({ renderWorkspacePageToCanvas }) => {
+        if (cancelled) return;
+        return renderWorkspacePageToCanvas(
+          { ...activePage, crop: undefined },
+          source,
+          canvas,
+          { targetWidth: 680, background: "#ffffff" }
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [source, activePage]);
 
   useEffect(() => {
-    if (source.kind !== "image") {
+    if (source.kind !== "image" || activePage.cleanScan) {
       setImgUrl(null);
       return;
     }
@@ -107,7 +112,7 @@ export function SmartCropView({
     const url = URL.createObjectURL(blob);
     setImgUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [source]);
+  }, [source, activePage.cleanScan]);
 
   const collisions = useMemo(
     () => evaluateCropCollisions(insets, targetEntries, activePage.id, sources),
@@ -260,7 +265,7 @@ export function SmartCropView({
           className="relative select-none overflow-hidden rounded-panel border border-line bg-white shadow-lg"
           style={{ width: "min(680px, 85vw)", aspectRatio: `${visSize.width} / ${visSize.height}` }}
         >
-          {source.kind === "pdf" ? (
+          {source.kind === "pdf" || activePage.cleanScan ? (
             <canvas ref={canvasRef} className="block h-full w-full" />
           ) : imgUrl ? (
             <img

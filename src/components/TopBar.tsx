@@ -12,11 +12,13 @@ import {
 interface TopBarProps {
   hasPages: boolean;
   groupCount: number;
+  workspaceView: "organize" | "compare";
   canUndo: boolean;
   canRedo: boolean;
   isExporting: boolean;
   hasEncryptedInput: boolean;
   theme: "light" | "dark";
+  onChangeView: (view: "organize" | "compare") => void;
   onAddFiles: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -29,11 +31,13 @@ interface TopBarProps {
 export function TopBar({
   hasPages,
   groupCount,
+  workspaceView,
   canUndo,
   canRedo,
   isExporting,
   hasEncryptedInput,
   theme,
+  onChangeView,
   onAddFiles,
   onUndo,
   onRedo,
@@ -60,13 +64,41 @@ export function TopBar({
           {hasPages && (
             <>
               <span className="h-4 w-px bg-line" aria-hidden="true" />
+              <nav
+                aria-label="Workspace view"
+                className="flex items-center gap-0.5 rounded-control border border-line bg-page p-0.5 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeView("organize")}
+                  className={`h-7 rounded-[3px] px-2.5 font-medium transition-colors ${
+                    workspaceView === "organize"
+                      ? "bg-sheet text-ink shadow-sm"
+                      : "text-ink-soft hover:text-ink"
+                  }`}
+                >
+                  Organize
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeView("compare")}
+                  className={`h-7 rounded-[3px] px-2.5 font-medium transition-colors ${
+                    workspaceView === "compare"
+                      ? "bg-sheet text-ink shadow-sm"
+                      : "text-ink-soft hover:text-ink"
+                  }`}
+                >
+                  Compare
+                </button>
+              </nav>
+
               <button
                 type="button"
                 onClick={onAddFiles}
                 className="inline-flex h-8 items-center gap-1.5 rounded-control border border-line bg-sheet px-2.5 text-xs font-medium text-ink transition-colors hover:border-cobalt hover:text-cobalt"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add files
+                <span className="hidden sm:inline">Add files</span>
               </button>
 
               <div className="flex items-center gap-0.5">

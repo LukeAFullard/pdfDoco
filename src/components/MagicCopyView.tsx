@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, Eye, EyeOff, Image as ImageIcon, Type, X } from "lucide-react";
-import { getCachedPdfDoc, startRenderPdfPage } from "../pdf/pdfjs";
+import { getCachedPdfDoc } from "../pdf/pdfjs";
 import { srcToView, totalRotation, viewToSrc, visiblePageSize } from "../pdf/coords";
 import { extractPageImagesInWorker } from "../pdf/liteparseClient";
 import {
@@ -66,24 +66,28 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
   const [dlFormat, setDlFormat] = useState<"png" | "webp">("png");
   const [isBusy, setIsBusy] = useState(false);
 
-  // Render high-res base page
+  // Render high-res base page (with Clean Scan, Crop, and Rotation)
   useEffect(() => {
-    if (source.kind !== "pdf") return;
-    const doc = getCachedPdfDoc(source.id);
+    if (source.kind !== "pdf" && !page.cleanScan) return;
     const canvas = canvasRef.current;
-    if (!doc || !canvas) return;
-    const render = startRenderPdfPage(doc, page.sourcePageIndex, canvas, {
-      targetWidth: Math.round(760 * zoom),
-      userRotation: page.rotation,
-      crop: page.crop,
-      background: "#ffffff",
-    });
-    render.promise.catch(() => {});
-    return () => render.cancel();
-  }, [source.id, source.kind, page.sourcePageIndex, page.rotation, page.crop, zoom]);
+    if (!canvas) return;
+    let cancelled = false;
+    import("../pdf/renderPage")
+      .then(({ renderWorkspacePageToCanvas }) => {
+        if (cancelled) return;
+        return renderWorkspacePageToCanvas(page, source, canvas, {
+          targetWidth: Math.round(760 * zoom),
+          background: "#ffffff",
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [source, page, zoom]);
 
   useEffect(() => {
-    if (source.kind !== "image") {
+    if (source.kind !== "image" || page.cleanScan) {
       setImgUrl(null);
       return;
     }
@@ -93,7 +97,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
     const url = URL.createObjectURL(blob);
     setImgUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [source]);
+  }, [source, page.cleanScan]);
 
   // Lazily extract embedded images for THIS page only
   useEffect(() => {
@@ -347,7 +351,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
         className="relative cursor-crosshair select-none rounded-panel border border-line bg-white shadow-lg"
         style={{ width: `${Math.round(760 * zoom)}px`, aspectRatio: `${visSize.width} / ${visSize.height}` }}
       >
-        {source.kind === "pdf" ? (
+        {source.kind === "pdf" || page.cleanScan ? (
           <canvas ref={canvasRef} className="pointer-events-none block h-full w-full" />
         ) : imgUrl ? (
           <img

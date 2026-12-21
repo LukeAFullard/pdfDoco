@@ -164,4 +164,96 @@ describe("workspaceReducer", () => {
     const s2 = workspaceReducer(s1, { type: "SELECT_IDS", pageIds: [...ids, "nonexistent"] });
     expect(s2.selectedIds).toEqual(ids);
   });
+
+  it("manages redaction boxes with single-step batch undo/redo", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "r.pdf", 2) }],
+    });
+    const [p1, p2] = s1.groups[0].pages;
+    const box1 = { x: 0.1, y: 0.2, width: 0.3, height: 0.05 };
+    const box2 = { x: 0.2, y: 0.4, width: 0.25, height: 0.04 };
+
+    const s2 = workspaceReducer(s1, { type: "ADD_REDACTION", pageId: p1.id, rect: box1 });
+    expect(s2.groups[0].pages[0].redactions).toEqual([box1]);
+
+    const s3 = workspaceReducer(s2, {
+      type: "UPDATE_REDACTION",
+      pageId: p1.id,
+      index: 0,
+      rect: box2,
+    });
+    expect(s3.groups[0].pages[0].redactions).toEqual([box2]);
+
+    const s4 = workspaceReducer(s3, {
+      type: "ADD_REDACTIONS_BATCH",
+      items: [
+        { pageId: p1.id, rect: box1 },
+        { pageId: p2.id, rect: box1 },
+      ],
+    });
+    expect(s4.groups[0].pages[0].redactions).toHaveLength(2);
+    expect(s4.groups[0].pages[1].redactions).toHaveLength(1);
+
+    // Undo reverts the entire batch in one step
+    const undoneBatch = workspaceReducer(s4, { type: "UNDO" });
+    expect(undoneBatch.groups[0].pages[0].redactions).toHaveLength(1);
+    expect(undoneBatch.groups[0].pages[1].redactions).toHaveLength(0);
+
+    const deleted = workspaceReducer(undoneBatch, {
+      type: "DELETE_REDACTION",
+      pageId: p1.id,
+      index: 0,
+    });
+    expect(deleted.groups[0].pages[0].redactions).toHaveLength(0);
+  });
+
+  it("applies SET_CLEAN_SCAN, increments revision, flags ocrStale, clears, and supports Undo/Redo", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "scan.pdf", 1) }],
+    });
+    const pgId = s1.groups[0].pages[0].id;
+    // Simulate existing OCR overlay on the page
+    const withOcr = {
+      ...s1,
+      groups: s1.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => ({
+          ...p,
+          ocrOverlay: [{ text: "hello", bbox: { x: 0.1, y: 0.1, width: 0.2, height: 0.04 }, confidence: 0.9 }],
+        })),
+      })),
+    };
+
+    const s2 = workspaceReducer(withOcr, {
+      type: "SET_CLEAN_SCAN",
+      pageIds: [pgId],
+      preset: "auto",
+      deskew: true,
+      angleByPageId: { [pgId]: 2.4 },
+    });
+    expect(s2.groups[0].pages[0].cleanScan).toEqual({
+      preset: "auto",
+      deskew: true,
+      angleDeg: 2.4,
+      revision: 1,
+    });
+    expect(s2.groups[0].pages[0].ocrStale).toBe(true);
+
+    const s3 = workspaceReducer(s2, {
+      type: "SET_CLEAN_SCAN",
+      pageIds: [pgId],
+      preset: "bw",
+    });
+    expect(s3.groups[0].pages[0].cleanScan?.revision).toBe(2);
+    expect(s3.groups[0].pages[0].cleanScan?.preset).toBe("bw");
+
+    const undone = workspaceReducer(s3, { type: "UNDO" });
+    expect(undone.groups[0].pages[0].cleanScan?.revision).toBe(1);
+    expect(undone.groups[0].pages[0].cleanScan?.preset).toBe("auto");
+
+    const cleared = workspaceReducer(s3, { type: "SET_CLEAN_SCAN", pageIds: [pgId], clear: true });
+    expect(cleared.groups[0].pages[0].cleanScan).toBeUndefined();
+  });
 });
