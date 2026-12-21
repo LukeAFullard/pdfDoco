@@ -263,7 +263,11 @@ export function SmartCropView({
         <div
           ref={stageRef}
           className="relative select-none overflow-hidden rounded-panel border border-line bg-white shadow-lg"
-          style={{ width: "min(680px, 85vw)", aspectRatio: `${visSize.width} / ${visSize.height}` }}
+          style={{
+            // Fit the whole page (and every handle) on screen: limited by width and height.
+            width: `min(680px, 85vw, calc((100vh - 9rem) * ${(visSize.width / Math.max(1, visSize.height)).toFixed(4)}))`,
+            aspectRatio: `${visSize.width} / ${visSize.height}`,
+          }}
         >
           {source.kind === "pdf" || activePage.cleanScan ? (
             <canvas ref={canvasRef} className="block h-full w-full" />
@@ -370,7 +374,7 @@ export function SmartCropView({
               Analyzing text layout for crop warnings…
             </span>
           ) : collisions.affectedBodyPages.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-control border border-over/40 bg-over-bg px-3 py-1 text-over">
+            <div className="flex flex-wrap items-center gap-1.5 rounded-control border border-over/40 bg-sheet px-3 py-1 text-over font-medium shadow-sm">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
               <span>
                 Clips {collisions.totalTextClips > 0 ? "text" : ""}
@@ -391,7 +395,7 @@ export function SmartCropView({
               ))}
             </div>
           ) : collisions.affectedHeaderPages.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-control border border-near/40 bg-near-bg px-3 py-1 text-near">
+            <div className="flex flex-wrap items-center gap-1.5 rounded-control border border-near/40 bg-sheet px-3 py-1 text-near font-medium shadow-sm">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span>
                 Clips header/footer ({collisions.affectedHeaderPages.length}{" "}
@@ -399,7 +403,7 @@ export function SmartCropView({
               </span>
             </div>
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-control border border-fits/40 bg-fits-bg px-3 py-1 text-fits">
+            <span className="inline-flex items-center gap-1.5 rounded-control border border-fits/40 bg-sheet px-3 py-1 text-fits font-medium shadow-sm">
               <CheckCircle2 className="h-3.5 w-3.5" />
               Safe — nothing clipped
             </span>

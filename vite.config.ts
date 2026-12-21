@@ -43,8 +43,9 @@ export default defineConfig({
       workbox: {
         navigateFallback: `${base}app/index.html`,
         navigateFallbackAllowlist: [new RegExp(`^${base}app/`)],
-        // Precache app shell, .mjs workers (pdf.worker/ort), and bundled UI .woff2 fonts offline; keep large WASM and PDF embedding fonts lazy.
-        globPatterns: ["**/*.{js,mjs,css,html,woff2,svg}"],
+        // Precache app shell, .mjs workers (pdf.worker/ort), bundled UI .woff2 fonts and the small
+        // sample PDFs offline; keep large WASM and PDF embedding fonts lazy.
+        globPatterns: ["**/*.{js,mjs,css,html,woff2,svg}", "samples/*.pdf"],
         globIgnores: ["**/*.wasm", "fonts/**", "index.html", "landing/**", "assets/landing-*"],
         runtimeCaching: [
           {

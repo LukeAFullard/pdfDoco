@@ -1,0 +1,126 @@
+import { expect, test, type Page } from "@playwright/test";
+
+function trackErrors(page: Page) {
+  const errors: string[] = [];
+  const external: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("request", (req) => {
+    const url = req.url();
+    if (!url.startsWith("http://localhost:4175") && !url.startsWith("blob:") && !url.startsWith("data:")) {
+      external.push(url);
+    }
+  });
+  return { errors, external };
+}
+
+async function loadSamples(page: Page) {
+  await page.goto("/app/");
+  await page.getByRole("button", { name: /Try it with sample files/ }).click();
+  await expect(page.locator("[data-page-id]")).toHaveCount(14, { timeout: 20_000 });
+}
+
+test.describe("pdfDoco organizer", () => {
+  test("sample files load, documents collapse, and thumbnail size persists", async ({ page }) => {
+    const tracked = trackErrors(page);
+    await loadSamples(page);
+    await expect(page.getByText("3 documents")).toBeVisible();
+
+    // Collapse every document, then open just one
+    await page.getByRole("button", { name: "Collapse all" }).click();
+    await expect(page.locator("[data-page-id]")).toHaveCount(0);
+    await page.getByRole("button", { name: "Expand Sample report" }).click();
+    await expect(page.locator("[data-page-id]")).toHaveCount(6);
+    await page.getByRole("button", { name: "Collapse all" }).click();
+    await expect(page.locator("[data-page-id]")).toHaveCount(0);
+    await page.getByRole("button", { name: "Expand all" }).click();
+    await expect(page.locator("[data-page-id]")).toHaveCount(14);
+
+    // Bigger thumbnails make wider cards, and the size is remembered
+    const card = page.locator("[data-page-id]").first();
+    const before = (await card.boundingBox())!.width;
+    await page.getByLabel("Thumbnail size").fill("300");
+    await expect.poll(async () => (await card.boundingBox())!.width).toBeGreaterThan(before + 80);
+    expect(await page.evaluate(() => localStorage.getItem("pdfdoco-thumb-size"))).toBe("300");
+
+    expect(tracked.external).toEqual([]);
+    expect(tracked.errors).toEqual([]);
+  });
+
+  test("page tools are reachable without opening the page first", async ({ page }) => {
+    const tracked = trackErrors(page);
+    await loadSamples(page);
+    const studio = page.getByRole("dialog", { name: "Page Studio" });
+
+    // From the Tools menu, aimed at the selected page
+    await page.locator("[data-page-id]").nth(1).click();
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await expect(page.getByText(/Page tools · p\. 2 of Sample lease/)).toBeVisible();
+    await page.getByRole("menuitem", { name: /Magic Copy/ }).click();
+    await expect(studio).toBeVisible();
+    await expect(studio.getByRole("button", { name: "Magic Copy", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await page.keyboard.press("Escape");
+    await expect(studio).toHaveCount(0);
+
+    // From the page's right-click menu
+    await page.locator("[data-page-id]").nth(4).click({ button: "right" });
+    await page.getByRole("menuitem", { name: /Smart Crop/ }).click();
+    await expect(studio.getByRole("button", { name: "Smart Crop", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await page.keyboard.press("Escape");
+
+    // From the selection bar
+    await page.locator("[data-page-id]").nth(9).click();
+    await page.getByRole("toolbar", { name: "Selected pages actions" }).getByRole("button", { name: "Redact" }).click();
+    await expect(studio.getByRole("button", { name: "Redact", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+
+    // The C shortcut opens Smart Crop for the selected page
+    await page.locator("[data-page-id]").nth(0).click();
+    await page.keyboard.press("c");
+    await expect(studio.getByRole("button", { name: "Smart Crop", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await page.keyboard.press("Escape");
+
+    expect(tracked.errors).toEqual([]);
+  });
+
+  test("blank pages sheet selects results without a render loop", async ({ page }) => {
+    const tracked = trackErrors(page);
+    await loadSamples(page);
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("menuitem", { name: /Remove blank pages/ }).click();
+    const sheet = page.getByRole("dialog", { name: "Remove blank pages" });
+    await expect(sheet.getByText("No blank pages found.")).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(500);
+    await sheet.getByRole("button", { name: "Close", exact: true }).click();
+    expect(tracked.errors.filter((e) => /Maximum update depth/.test(e))).toEqual([]);
+    expect(tracked.errors).toEqual([]);
+  });
+
+  test("Compare opens at the first change", async ({ page }) => {
+    await loadSamples(page);
+    const viewNav = page.getByRole("navigation", { name: "Workspace view" });
+    await viewNav.getByRole("button", { name: /Compare/i }).click();
+    await expect(page.getByText(/1 of 1 changes/)).toBeVisible({ timeout: 20_000 });
+    // The only change is on page 2 of the revised lease, so the panes scroll down to it
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          Math.max(
+            ...Array.from(document.querySelectorAll<HTMLElement>(".overflow-auto")).map((el) => el.scrollTop)
+          )
+        )
+      )
+      .toBeGreaterThan(300);
+  });
+});

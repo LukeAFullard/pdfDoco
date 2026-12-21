@@ -16,6 +16,7 @@ import { exportGroupsToPdfBytes, triggerDownload } from "../pdf/exportPdf";
 import { exportGroupWithRedactions } from "../pdf/exportRedacted";
 import { loadUnicodeFontBytes } from "../pdf/unicodeFont";
 import type { CleanOptions, DocGroup, SourceFile, StampSpec, ToastTone } from "../state/types";
+import { useNativeDialog } from "./useNativeDialog";
 
 interface FlipbookModalProps {
   group: DocGroup;
@@ -78,16 +79,12 @@ export function FlipbookModal({
   const copyTimerRef = useRef<number | null>(null);
 
   // Open as native modal dialog (handles focus trap, top layer, Esc, and focus return)
+  useNativeDialog(dialogRef, onClose);
+
+  // Light-dismiss click-outside fallback where closedby="any" is unsupported
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (!dialog.open && typeof dialog.showModal === "function") {
-      dialog.showModal();
-    }
-    const onCloseEvent = () => onClose();
-    dialog.addEventListener("close", onCloseEvent);
-
-    // Light-dismiss click-outside fallback where closedby="any" is unsupported
     let pressedOutside = false;
     const isOutside = (e: PointerEvent) => {
       const r = dialog.getBoundingClientRect();
@@ -101,14 +98,11 @@ export function FlipbookModal({
     };
     dialog.addEventListener("pointerdown", onDown);
     dialog.addEventListener("pointerup", onUp);
-
     return () => {
-      dialog.removeEventListener("close", onCloseEvent);
       dialog.removeEventListener("pointerdown", onDown);
       dialog.removeEventListener("pointerup", onUp);
-      if (dialog.open) dialog.close();
     };
-  }, [onClose]);
+  }, []);
 
   // Render lightweight preview pages (first 12 pages max for snappy live preview)
   useEffect(() => {
@@ -318,6 +312,13 @@ export function FlipbookModal({
                 srcDoc={previewHtml}
                 sandbox="allow-scripts allow-same-origin"
                 className="block h-full w-full border-0"
+                onLoad={(e) => {
+                  // After a click in the preview, key presses go to the iframe; pass Esc
+                  // back up so it still closes the builder.
+                  e.currentTarget.contentWindow?.addEventListener("keydown", (ev) => {
+                    if (ev.key === "Escape") dialogRef.current?.close();
+                  });
+                }}
               />
             ) : (
               <div className="flex h-full items-center justify-center text-xs text-ink-soft">

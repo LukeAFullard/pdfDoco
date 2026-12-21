@@ -332,9 +332,9 @@ export function RedactView({
       )}
 
       {/* Interactive Redaction Canvas */}
-      <div className="flex flex-1 items-center justify-center overflow-auto p-6">
+      <div className="flex flex-1 overflow-auto p-6">
         <div
-          className="relative rounded-panel border border-line bg-white p-1 shadow-lg"
+          className="relative m-auto shrink-0 rounded-panel border border-line bg-white p-1 shadow-lg"
           style={{
             width: `${displayWidth}px`,
             aspectRatio: `${vis.width} / ${vis.height}`,

@@ -133,4 +133,27 @@ describe("cleanScan", () => {
     expect(capped).toBeLessThanOrEqual(430);
     expect(capped).toBeGreaterThanOrEqual(400);
   });
+
+  it("keeps large dark areas (photos, banners) dark instead of bleaching them", () => {
+    const w = 360;
+    const h = 480;
+    const rgba = makeSyntheticPage(w, h, 0, true);
+    // A mid-grey photo-like block far larger than one background block
+    for (let y = 40; y < 140; y++) {
+      for (let x = 30; x < 330; x++) {
+        const i = (y * w + x) * 4;
+        rgba[i] = 80;
+        rgba[i + 1] = 80;
+        rgba[i + 2] = 84;
+      }
+    }
+    for (const preset of ["auto", "bw", "color"] as const) {
+      const out = cleanScanImageData(rgba, w, h, { preset, deskew: false });
+      const centre = (90 * w + 180) * 4;
+      expect(out.data[centre], preset).toBeLessThan(150);
+      // Paper beside the banner is still whitened
+      const paper = (300 * w + 10) * 4;
+      expect(out.data[paper], preset).toBeGreaterThan(230);
+    }
+  });
 });

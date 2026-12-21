@@ -2,6 +2,7 @@ import type { ModelPackId } from "./modelRegistry";
 import { loadCachedModelPack } from "./modelStore";
 import type { MlWorkerResponse, SlanetCellOut } from "../workers/ml.worker";
 import type { OcrLine } from "../state/types";
+import { tidyModelLatex } from "../math/tidyLatex";
 
 let worker: Worker | null = null;
 let loadedOcrPack: ModelPackId | null = null;
@@ -120,7 +121,7 @@ export async function recognizeFormulaInWorker(
     throw new Error(res.ok ? "Unexpected ML reply" : res.error);
   }
   loadedFormula = true;
-  return { latex: res.latex, confidence: res.confidence, truncated: res.truncated };
+  return { latex: tidyModelLatex(res.latex), confidence: res.confidence, truncated: res.truncated };
 }
 
 export function terminateMlWorker(): void {

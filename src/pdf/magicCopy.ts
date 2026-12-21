@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
 import { insetsToCropBox, totalRotation } from "./coords";
+import { getRegionViewport } from "./pdfjs";
 import type {
   LinkAnnotationInfo,
   PageRef,
@@ -219,18 +220,11 @@ export async function renderRegionSnapshotCanvas(
       scale = MAX_SNAPSHOT_DIM / Math.max(1, rotW, rotH);
     }
 
-    const viewBox: [number, number, number, number] = [
-      finalBox.x,
-      finalBox.y,
-      finalBox.x + finalBox.width,
-      finalBox.y + finalBox.height,
-    ];
-    const viewport = page.getViewport({ scale, rotation: effRot, viewBox } as Parameters<
-      typeof page.getViewport
-    >[0]);
+    const region = getRegionViewport(page, finalBox, scale, effRot);
+    const viewport = region.viewport;
 
-    canvas.width = Math.max(1, Math.floor(viewport.width));
-    canvas.height = Math.max(1, Math.floor(viewport.height));
+    canvas.width = Math.max(1, Math.floor(region.width));
+    canvas.height = Math.max(1, Math.floor(region.height));
     const ctx = canvas.getContext("2d")!;
     if (background === "white") {
       ctx.fillStyle = "#ffffff";

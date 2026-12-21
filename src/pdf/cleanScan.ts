@@ -239,6 +239,62 @@ function rotateRgbaBilinear(
 }
 
 /**
+ * A block that lies wholly inside a dark object (a photo, a black banner, a filled box)
+ * holds no paper, so its brightest pixel is the object itself. Dividing by that would
+ * bleach the object to white. Shadows dim paper gradually and rarely below about half
+ * of the brightest paper, so any block well below that is treated as content: its
+ * background is filled in from the surrounding paper blocks instead.
+ */
+function fillContentBlocks(grid: Float32Array, gw: number, gh: number): void {
+  const sorted = Array.from(grid).sort((a, b) => a - b);
+  const paper = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))];
+  const minPaper = paper * 0.5;
+  const valid = new Uint8Array(grid.length);
+  let invalid = 0;
+  for (let i = 0; i < grid.length; i++) {
+    if (grid[i] >= minPaper) valid[i] = 1;
+    else invalid++;
+  }
+  if (invalid === 0) return;
+  if (invalid === grid.length) {
+    grid.fill(paper);
+    return;
+  }
+  // Grow the paper estimate inwards, one ring of blocks per pass.
+  while (invalid > 0) {
+    const next: Array<[number, number]> = [];
+    for (let by = 0; by < gh; by++) {
+      for (let bx = 0; bx < gw; bx++) {
+        const i = by * gw + bx;
+        if (valid[i]) continue;
+        let sum = 0;
+        let count = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = by + dy;
+          if (ny < 0 || ny >= gh) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = bx + dx;
+            if (nx < 0 || nx >= gw) continue;
+            const j = ny * gw + nx;
+            if (valid[j]) {
+              sum += grid[j];
+              count++;
+            }
+          }
+        }
+        if (count > 0) next.push([i, sum / count]);
+      }
+    }
+    if (next.length === 0) break;
+    for (const [i, v] of next) {
+      grid[i] = v;
+      valid[i] = 1;
+    }
+    invalid -= next.length;
+  }
+}
+
+/**
  * Estimates local background illumination via a fast downsampled max-filter
  * followed by bilinear upsampling — cancels shadows & uneven lighting cleanly.
  */
@@ -266,6 +322,8 @@ function estimateBackgroundLuminance(gray: Uint8Array, w: number, h: number): Fl
       grid[by * gw + bx] = Math.max(48, maxVal);
     }
   }
+
+  fillContentBlocks(grid, gw, gh);
 
   // Smooth the coarse background grid with a 3x3 box pass
   const smooth = new Float32Array(gw * gh);

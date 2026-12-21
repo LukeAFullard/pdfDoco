@@ -1,5 +1,7 @@
 import * as pdfjsLib from "pdfjs-dist";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist/types/src/display/api";
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist/types/src/display/api";
+import { parsePdfDateString } from "./pdfDate";
+import type { PageViewport } from "pdfjs-dist/types/src/display/page_viewport";
 import { normalizeRotation, pdfToSrc, totalRotation, insetsToCropBox } from "./coords";
 import type {
   CropInsetsPt,
@@ -196,24 +198,8 @@ export async function loadPdfMetadata(
     try {
       const meta = await doc.getMetadata();
       const raw = (meta?.info ?? {}) as Record<string, unknown>;
-      const parsePdfDate = (val: unknown): Date | undefined => {
-        if (typeof val !== "string" || !val.trim()) return undefined;
-        const m = val.match(/^D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?/);
-        if (!m) {
-          const parsed = new Date(val);
-          return Number.isNaN(parsed.getTime()) ? undefined : parsed;
-        }
-        return new Date(
-          Date.UTC(
-            Number(m[1]),
-            Math.max(0, Number(m[2] ?? "1") - 1),
-            Number(m[3] ?? "1"),
-            Number(m[4] ?? "0"),
-            Number(m[5] ?? "0"),
-            Number(m[6] ?? "0")
-          )
-        );
-      };
+      const parsePdfDate = (val: unknown): Date | undefined =>
+        typeof val === "string" ? parsePdfDateString(val)?.date : undefined;
       const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
       docInfo = {
         title: str(raw.Title),
@@ -262,6 +248,34 @@ export async function loadPdfMetadata(
   }
 }
 
+/**
+ * A viewport that draws only `box` (PDF user space) of the page, at `scale`, after
+ * `rotation`. Size the canvas to the returned width and height.
+ *
+ * pdf.js `getViewport()` has no viewBox option (it always uses the whole page), so
+ * the region is moved to the canvas origin with offsetX/offsetY instead.
+ */
+export function getRegionViewport(
+  page: PDFPageProxy,
+  box: PdfBox,
+  scale: number,
+  rotation: number
+): { viewport: PageViewport; width: number; height: number } {
+  const full = page.getViewport({ scale, rotation });
+  const [ax, ay] = full.convertToViewportPoint(box.x, box.y) as [number, number];
+  const [bx, by] = full.convertToViewportPoint(box.x + box.width, box.y + box.height) as [
+    number,
+    number,
+  ];
+  const viewport = page.getViewport({
+    scale,
+    rotation,
+    offsetX: -Math.min(ax, bx),
+    offsetY: -Math.min(ay, by),
+  });
+  return { viewport, width: Math.abs(bx - ax), height: Math.abs(by - ay) };
+}
+
 export interface RenderOptions {
   targetWidth: number;
   userRotation: Rotation;
@@ -296,18 +310,11 @@ export function startRenderPdfPage(
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const scale = Math.max(0.1, (options.targetWidth / rotatedW) * dpr);
 
-    const viewBox: [number, number, number, number] = [
-      cropBox.x,
-      cropBox.y,
-      cropBox.x + cropBox.width,
-      cropBox.y + cropBox.height,
-    ];
-    const viewport = page.getViewport({ scale, rotation: effectiveRot, viewBox } as Parameters<
-      typeof page.getViewport
-    >[0]);
+    const region = getRegionViewport(page, cropBox, scale, effectiveRot);
+    const viewport = region.viewport;
 
-    canvas.width = Math.max(1, Math.floor(viewport.width));
-    canvas.height = Math.max(1, Math.floor(viewport.height));
+    canvas.width = Math.max(1, Math.floor(region.width));
+    canvas.height = Math.max(1, Math.floor(region.height));
 
     const ctx = canvas.getContext("2d");
     if (!ctx) {

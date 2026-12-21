@@ -10,6 +10,7 @@ import {
 } from "@cantoo/pdf-lib";
 import { parseJpegMetadata } from "./jpegSegments";
 import { parseXmpPacket } from "./xmpParser";
+import { formatPdfDate } from "../pdf/pdfDate";
 import { MARKUP_META_KEYS, hasBadActionInChain } from "./cleanPdf";
 import type { RevisionInfo, SignatureInfo, XRayFinding, XRayImageStats } from "./types";
 
@@ -153,8 +154,8 @@ export function runDetectors(params: {
 
   // 3. Dates & timezone
   const dateEvidence: string[] = [];
-  if (info.CreationDate) dateEvidence.push(`Created: ${trunc(info.CreationDate)}`);
-  if (info.ModDate) dateEvidence.push(`Modified: ${trunc(info.ModDate)}`);
+  if (info.CreationDate) dateEvidence.push(`Created: ${trunc(formatPdfDate(info.CreationDate))}`);
+  if (info.ModDate) dateEvidence.push(`Modified: ${trunc(formatPdfDate(info.ModDate))}`);
   if (parsedXmp?.createDate) dateEvidence.push(`XMP Created: ${parsedXmp.createDate}`);
   if (parsedXmp?.modifyDate) dateEvidence.push(`XMP Modified: ${parsedXmp.modifyDate}`);
   if (dateEvidence.length > 0) {

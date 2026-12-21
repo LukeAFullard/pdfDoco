@@ -20,6 +20,7 @@ import { MagicCopyView } from "./MagicCopyView";
 import { SmartCropView } from "./SmartCropView";
 import { RedactView } from "./RedactView";
 import { CleanScanView } from "./CleanScanView";
+import { isNativeDialogOpen } from "./useNativeDialog";
 import type {
   CleanOptions,
   CleanScanSpec,
@@ -131,6 +132,7 @@ export function QuickPeekModal({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isNativeDialogOpen()) return;
       const target = e.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
 
@@ -213,6 +215,7 @@ export function QuickPeekModal({
           <button
             type="button"
             onClick={() => onChangeMode("preview")}
+            aria-pressed={mode === "preview"}
             className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
               mode === "preview" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
             }`}
@@ -223,6 +226,7 @@ export function QuickPeekModal({
           <button
             type="button"
             onClick={() => onChangeMode("magic-copy")}
+            aria-pressed={mode === "magic-copy"}
             title="Magic Copy (M)"
             className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
               mode === "magic-copy"
@@ -236,6 +240,7 @@ export function QuickPeekModal({
           <button
             type="button"
             onClick={() => onChangeMode("crop")}
+            aria-pressed={mode === "crop"}
             className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
               mode === "crop" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
             }`}
@@ -246,6 +251,7 @@ export function QuickPeekModal({
           <button
             type="button"
             onClick={() => onChangeMode("redact")}
+            aria-pressed={mode === "redact"}
             className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
               mode === "redact" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
             }`}
@@ -256,6 +262,7 @@ export function QuickPeekModal({
           <button
             type="button"
             onClick={() => onChangeMode("clean-scan")}
+            aria-pressed={mode === "clean-scan"}
             className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
               mode === "clean-scan" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
             }`}
@@ -349,9 +356,9 @@ export function QuickPeekModal({
         </button>
 
         {mode === "preview" && (
-          <div className="flex flex-1 items-center justify-center overflow-auto p-6">
+          <div className="flex flex-1 overflow-auto p-6">
             <div
-              className="relative rounded-panel border border-line bg-white p-1 shadow-lg"
+              className="relative m-auto shrink-0 rounded-panel border border-line bg-white p-1 shadow-lg"
               style={{
                 width: `${Math.round(760 * zoom)}px`,
                 aspectRatio: `${visSize.width} / ${visSize.height}`,
@@ -531,7 +538,10 @@ export function QuickPeekModal({
           onClick={() => onChangeIndex(Math.min(pages.length - 1, activeIndex + 1))}
           disabled={activeIndex >= pages.length - 1}
           aria-label="Next page"
-          className="fixed right-4 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-panel border border-line bg-sheet/95 text-ink shadow-sm hover:border-cobalt hover:text-cobalt disabled:opacity-30"
+          className={`fixed top-1/2 z-10 ${
+            // Clean Scan docks its settings panel on the right; sit just left of it.
+            mode === "clean-scan" ? "right-4 lg:right-[19rem]" : "right-4"
+          } flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-panel border border-line bg-sheet/95 text-ink shadow-sm hover:border-cobalt hover:text-cobalt disabled:opacity-30`}
         >
           <ChevronRight className="h-5 w-5" />
         </button>

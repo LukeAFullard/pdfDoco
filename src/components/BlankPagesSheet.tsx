@@ -64,15 +64,21 @@ export function BlankPagesSheet({
     [blanks, nearlyBlanks, includeNearlyBlank]
   );
 
+  // The parent passes new callback functions on every render. Reading them through a ref
+  // keeps the sync below tied to the results only: selecting pages re-renders the parent,
+  // and depending on the callbacks themselves looped forever (Maximum update depth).
+  const callbacksRef = useRef({ onResultsChange, onSelectIds });
+  callbacksRef.current = { onResultsChange, onSelectIds };
+
   // Sync badges & canvas selection whenever scan results or checkbox change
   useEffect(() => {
     if (scanning) return;
     const badgeMap: Record<string, "blank" | "nearly-blank"> = {};
     for (const r of blanks) badgeMap[r.pageId] = "blank";
     for (const r of nearlyBlanks) badgeMap[r.pageId] = "nearly-blank";
-    onResultsChange(badgeMap);
-    onSelectIds(targetPages.map((p) => p.pageId));
-  }, [scanning, blanks, nearlyBlanks, targetPages, onResultsChange, onSelectIds]);
+    callbacksRef.current.onResultsChange(badgeMap);
+    callbacksRef.current.onSelectIds(targetPages.map((p) => p.pageId));
+  }, [scanning, blanks, nearlyBlanks, targetPages]);
 
   const handleClose = () => {
     abortRef.current?.abort();

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, ShieldCheck, X } from "lucide-react";
 import { MODEL_REGISTRY, type ModelPackId } from "../ml/modelRegistry";
 import { downloadAndCacheModelPack } from "../ml/modelStore";
+import { useNativeDialog } from "./useNativeDialog";
 
 interface ModelConsentModalProps {
   packId: ModelPackId;
@@ -20,23 +21,13 @@ export function ModelConsentModal({ packId, onReady, onCancel }: ModelConsentMod
   });
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (!dialog.open && typeof dialog.showModal === "function") {
-      dialog.showModal();
-    }
-    const handleClose = () => {
-      abortRef.current?.abort();
-      onCancel();
-    };
-    dialog.addEventListener("close", handleClose);
-    return () => {
-      dialog.removeEventListener("close", handleClose);
-      abortRef.current?.abort();
-      if (dialog.open) dialog.close();
-    };
-  }, [onCancel]);
+  useNativeDialog(dialogRef, () => {
+    abortRef.current?.abort();
+    onCancel();
+  });
+
+  // Stop a download that is still running if the dialog goes away.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const handleDownload = async () => {
     setError(null);

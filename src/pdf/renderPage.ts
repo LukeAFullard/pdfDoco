@@ -203,11 +203,67 @@ export async function ensureCleanedSourceCanvas(
  * Smart Crop, then total rotation (intrinsic + user), and optionally burns #000000
  * redaction boxes directly into the pixels.
  */
+/** Thrown to a render call that a newer render of the same canvas replaced before it began. */
+export class RenderSupersededError extends Error {
+  constructor() {
+    super("Render superseded by a newer render of the same canvas");
+    this.name = "RenderSupersededError";
+  }
+}
+
+interface CanvasSlot {
+  seq: number;
+  busy: Promise<void>;
+  cancel: (() => void) | null;
+}
+const canvasSlots = new WeakMap<HTMLCanvasElement, CanvasSlot>();
+
+/**
+ * Renders a workspace page (crop, rotation, Clean Scan, optional burned redactions) into
+ * `canvas`. Renders of one canvas take turns: pdf.js refuses two at once ("Cannot use the
+ * same canvas during multiple render() operations"), which left previews blank whenever a
+ * view re-rendered mid-way (React's development double effects, zooming, a preset change,
+ * page data arriving). The newest call wins: it cancels the render in progress, waits for
+ * it to release the canvas, then draws. Calls overtaken while waiting reject with
+ * RenderSupersededError.
+ */
 export async function renderWorkspacePageToCanvas(
   page: PageRef,
   source: SourceFile,
   canvas: HTMLCanvasElement,
   options: WorkspaceRenderOptions = {}
+): Promise<{ angleDeg: number }> {
+  let slot = canvasSlots.get(canvas);
+  if (!slot) {
+    slot = { seq: 0, busy: Promise.resolve(), cancel: null };
+    canvasSlots.set(canvas, slot);
+  }
+  const mySeq = ++slot.seq;
+  slot.cancel?.();
+  await slot.busy.catch(() => undefined);
+  if (slot.seq !== mySeq) throw new RenderSupersededError();
+
+  let release!: () => void;
+  slot.busy = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const activeSlot = slot;
+  try {
+    return await renderUnqueued(page, source, canvas, options, (cancel) => {
+      activeSlot.cancel = cancel;
+    });
+  } finally {
+    activeSlot.cancel = null;
+    release();
+  }
+}
+
+async function renderUnqueued(
+  page: PageRef,
+  source: SourceFile,
+  canvas: HTMLCanvasElement,
+  options: WorkspaceRenderOptions,
+  setCancel: (cancel: () => void) => void
 ): Promise<{ angleDeg: number }> {
   const geom = source.pages[page.sourcePageIndex];
   const effRot = totalRotation(geom.intrinsicRotation, page.rotation);
@@ -239,6 +295,7 @@ export async function renderWorkspacePageToCanvas(
       crop: page.crop,
       background: bg,
     });
+    setCancel(render.cancel);
     await render.promise;
   } else {
     // Source canvas (unrotated, uncropped)

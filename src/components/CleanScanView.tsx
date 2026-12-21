@@ -118,7 +118,7 @@ export function CleanScanView({
         );
         setDetectedAngle(cleaned.angleDeg);
       } catch {
-        // Ignore transient cancellation
+        // Superseded by a newer render, or the page changed; the newer run draws.
       } finally {
         if (!cancelled) setIsProcessing(false);
       }
@@ -158,12 +158,12 @@ export function CleanScanView({
   return (
     <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
       {/* Main interactive before/after split preview */}
-      <div className="flex flex-1 flex-col items-center justify-center overflow-auto p-6">
+      <div className="flex flex-1 flex-col items-center overflow-auto p-6">
         <div
-          className="relative overflow-hidden rounded-panel border border-line bg-white shadow-lg"
+          className="relative mt-auto shrink-0 overflow-hidden rounded-panel border border-line bg-white shadow-lg"
           style={{
-            width: `${displayWidth}px`,
-            maxWidth: "100%",
+            // Fit the whole page on screen, leaving room for the split slider below it.
+            width: `min(${displayWidth}px, 100%, calc((100vh - 11rem) * ${(vis.width / Math.max(1, vis.height)).toFixed(4)}))`,
             aspectRatio: `${vis.width} / ${vis.height}`,
           }}
         >
@@ -193,7 +193,7 @@ export function CleanScanView({
         </div>
 
         {/* Accessible native range slider for split comparison */}
-        <div className="mt-4 flex w-full max-w-md items-center gap-3">
+        <div className="mb-auto mt-4 flex w-full max-w-md items-center gap-3 rounded-full border border-line bg-sheet px-4 py-1.5 shadow-sm">
           <label htmlFor="clean-scan-split" className="shrink-0 text-xs font-medium text-ink-soft">
             Compare
           </label>

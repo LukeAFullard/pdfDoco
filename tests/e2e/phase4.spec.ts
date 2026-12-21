@@ -61,7 +61,7 @@ test.describe("pdfDoco Phase 4 E2E", () => {
     await page.getByRole("button", { name: "Keep workspace" }).click();
     await expect(page.getByText("Workspace autosave is on.")).toBeVisible();
 
-    // Rotate page 1 and wait for debounced autosave (2 s + idle margin)
+    // Rotate page 1 and wait for debounced autosave (1 s + idle margin)
     await page.getByRole("button", { name: "Rotate page 1", exact: true }).click();
     await expect(page.getByText("90°").first()).toBeVisible();
     await page.waitForTimeout(3200);

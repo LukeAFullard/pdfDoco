@@ -447,6 +447,25 @@ describe("Expanded PDF edge fixtures & 500-page stress tests", () => {
 
     // Clean born-digital text-only page (>= 40 chars, zero images, zero uncovered vectors) -> needsOcr: false
     expect(convertComplexity({ ...base, textLength: 120 }).needsOcr).toBe(false);
+
+    // A full page of real text with a big filled shape or figures is born-digital, not a scan
+    expect(
+      convertComplexity({ ...base, textLength: 1015, reasons: ["vector-text"] }).needsOcr
+    ).toBe(false);
+    expect(
+      convertComplexity({
+        ...base,
+        textLength: 366,
+        hasSubstantialImages: true,
+        imageBlockCount: 4,
+        imageCoverage: 0.08,
+        reasons: ["sparse-text", "embedded-images"],
+      }).needsOcr
+    ).toBe(false);
+    // ...but garbled text still asks for OCR
+    expect(
+      convertComplexity({ ...base, textLength: 1015, isGarbled: true, reasons: ["garbled"] }).needsOcr
+    ).toBe(true);
   });
 
   it("rewrites only field-accessor arguments in rewriteCalcJsFieldNames without altering labels or operators", async () => {

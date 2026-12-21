@@ -1,4 +1,5 @@
-import { FileUp, History } from "lucide-react";
+import { useState } from "react";
+import { FileUp, History, Loader2, Sparkles } from "lucide-react";
 
 interface RestoreBannerProps {
   fileCount: number;
@@ -12,9 +13,17 @@ interface EmptyDropZoneProps {
   isDragging: boolean;
   restoreBanner?: RestoreBannerProps;
   onBrowse: () => void;
+  /** Loads the bundled sample PDFs so people can try every tool without a file of their own. */
+  onTrySamples?: () => Promise<void>;
 }
 
-export function EmptyDropZone({ isDragging, restoreBanner, onBrowse }: EmptyDropZoneProps) {
+export function EmptyDropZone({
+  isDragging,
+  restoreBanner,
+  onBrowse,
+  onTrySamples,
+}: EmptyDropZoneProps) {
+  const [loadingSamples, setLoadingSamples] = useState(false);
   return (
     <main className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-2xl flex-col items-center justify-center px-4 py-16">
       {restoreBanner && (
@@ -85,7 +94,26 @@ export function EmptyDropZone({ isDragging, restoreBanner, onBrowse }: EmptyDrop
         </span>
       </button>
 
-      <p className="mt-5 text-xs text-ink-soft">
+      {onTrySamples && (
+        <button
+          type="button"
+          disabled={loadingSamples}
+          onClick={() => {
+            setLoadingSamples(true);
+            void onTrySamples().finally(() => setLoadingSamples(false));
+          }}
+          className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-control px-3 text-xs font-medium text-cobalt hover:bg-cobalt-subtle disabled:opacity-60"
+        >
+          {loadingSamples ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5" />
+          )}
+          No PDF handy? Try it with sample files
+        </button>
+      )}
+
+      <p className="mt-4 text-xs text-ink-soft">
         Everything stays in your browser. No uploads, no accounts, works offline.
       </p>
       <p className="mt-1.5 font-mono text-[11px] text-ink-soft/80">
