@@ -6,7 +6,7 @@ import {
   PDFRawStream,
   PDFString,
 } from "@cantoo/pdf-lib";
-import { findRevisions, findSignatures } from "./revisions";
+import { findRevisions, findSignatures, recoverMissingTrailerRefs } from "./revisions";
 import { runDetectors } from "./detectors";
 import type { XRayReport } from "./types";
 
@@ -27,11 +27,32 @@ export async function scanPdf(
   bytes: Uint8Array,
   opts?: { password?: string }
 ): Promise<XRayReport> {
-  const doc = await PDFDocument.load(bytes, {
-    ignoreEncryption: true,
-    password: opts?.password,
-    updateMetadata: false,
-  });
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(bytes, {
+      ignoreEncryption: false,
+      password: opts?.password ?? "",
+      updateMetadata: false,
+    });
+  } catch {
+    return {
+      sourceId,
+      pageCount: 0,
+      info: {},
+      isTagged: false,
+      revisions: [],
+      signatures: [],
+      findings: [],
+      imageStats: { gpsImages: 0, cameraImages: 0, metaImages: 0 },
+      commentsCount: 0,
+      markAuthorsCount: 0,
+      attachmentsCount: 0,
+      hasJavascript: false,
+      unreadable: true,
+      unreadableReason: "Can't inspect this file: it's encrypted.",
+    };
+  }
+  recoverMissingTrailerRefs(doc, bytes);
 
   const info: Record<string, string> = {};
   const infoDict = doc.context.lookupMaybe(doc.context.trailerInfo.Info, PDFDict);
@@ -64,8 +85,8 @@ export async function scanPdf(
   const markInfo = doc.catalog.lookupMaybe(PDFName.of("MarkInfo"), PDFDict);
   const isTagged = markInfo?.get(PDFName.of("Marked"))?.toString() === "true";
 
-  const revisions = await findRevisions(bytes);
-  const signatures = findSignatures(doc, bytes);
+  const revisions = await findRevisions(bytes, opts?.password);
+  const signatures = await findSignatures(doc, bytes, revisions, opts?.password);
   const detected = runDetectors({
     sourceId,
     doc,
@@ -96,6 +117,7 @@ export async function scanPdf(
     findings: sorted,
     imageStats: detected.imageStats,
     commentsCount: detected.commentsCount,
+    markAuthorsCount: detected.markAuthorsCount,
     attachmentsCount: detected.attachmentsCount,
     hasJavascript: detected.hasJavascript,
   };

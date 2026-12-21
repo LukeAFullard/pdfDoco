@@ -580,6 +580,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return {
         ...state,
         groups: nextGroups,
+        editRevision: state.editRevision + 1,
         history: {
           past: state.history.past.map((snap) => ({ groups: patchGroups(snap.groups, false) })),
           future: state.history.future.map((snap) => ({ groups: patchGroups(snap.groups, false) })),

@@ -224,18 +224,24 @@ export async function applyStamps(
 
   let stamped = 0;
   const batesLabels: string[] = [];
+  const stampedTextsByPage: string[][] = [];
 
   for (let i = 0; i < pages.length; i++) {
+    const pageTexts: string[] = [];
     const label = labels[i];
     if (label) {
       drawStamp(pages[i], label, font, spec, spec.position);
+      pageTexts.push(label);
       stamped++;
       if (spec.mode === "bates") batesLabels.push(label);
     }
     if (legendText) {
       drawStamp(pages[i], legendText, font, spec, legendPos);
+      pageTexts.push(legendText);
     }
+    stampedTextsByPage.push(pageTexts);
   }
+  report.stampedTextsByPage = stampedTextsByPage;
 
   if (spec.mode === "bates" && batesLabels.length > 0) {
     report.batesRange = {

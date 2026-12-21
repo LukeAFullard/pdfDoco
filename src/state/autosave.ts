@@ -193,8 +193,16 @@ export async function saveWorkspaceSnapshot(
   let db: IDBDatabase | null = null;
   try {
     db = await openAutosaveDb();
-    const tx = db.transaction("workspace", "readwrite");
+    const tx = db.transaction(["workspace", "sources"], "readwrite");
     tx.objectStore("workspace").put(record, "current");
+    const sourcesStore = tx.objectStore("sources");
+    const keepSet = new Set(sourceIds);
+    const existingKeys = await reqPromise(sourcesStore.getAllKeys());
+    for (const key of existingKeys) {
+      if (typeof key !== "string" || !keepSet.has(key)) {
+        sourcesStore.delete(key);
+      }
+    }
     await txDone(tx);
     return true;
   } catch (err) {

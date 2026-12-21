@@ -233,6 +233,9 @@ export default function App() {
   const xrayReportsRef = useRef<Record<string, XRayReport>>(xrayReports);
   xrayReportsRef.current = xrayReports;
   const savedSourceIdsRef = useRef<Set<string>>(new Set());
+  const hadPagesRef = useRef(false);
+  const xrayQueueRef = useRef<Array<{ id: string; bytes: Uint8Array; password?: string }>>([]);
+  const xrayRunningRef = useRef(false);
 
   const pushToast = useCallback(
     (message: string, tone: ToastTone = "info", action?: ToastAction) => {
@@ -322,10 +325,20 @@ export default function App() {
     pushToast("Not enough browser storage to keep this workspace. Autosave is off.", "warning");
   }, [pushToast]);
 
-  // 4.4b: Save each active source once when autosave is enabled
+  // 4.4b: Save each active source once when autosave is enabled, and prune removed ids
   useEffect(() => {
-    if (!autosaveEnabled || autosaveLockedByOtherTab || state.groups.length === 0) return;
+    if (state.groups.length > 0) {
+      hadPagesRef.current = true;
+    }
     const activeIds = [...new Set(state.groups.flatMap((g) => g.pages.map((p) => p.sourceId)))];
+    const activeSet = new Set(activeIds);
+    for (const id of [...savedSourceIdsRef.current]) {
+      if (!activeSet.has(id)) {
+        savedSourceIdsRef.current.delete(id);
+      }
+    }
+
+    if (!autosaveEnabled || autosaveLockedByOtherTab || state.groups.length === 0) return;
     const unsaved = activeIds.filter((id) => !savedSourceIdsRef.current.has(id) && state.sources[id]);
     if (unsaved.length === 0) return;
     void import("./state/autosave").then(async (m) => {
@@ -342,9 +355,17 @@ export default function App() {
     });
   }, [autosaveEnabled, autosaveLockedByOtherTab, state.groups, state.sources, handleQuotaExceeded]);
 
-  // 4.4b: Debounced workspace snapshot save (2 s + requestIdleCallback)
+  // 4.4b: Debounced workspace snapshot save (2 s + requestIdleCallback), or clear when emptied
   useEffect(() => {
-    if (!autosaveEnabled || autosaveLockedByOtherTab || state.groups.length === 0) return;
+    if (!autosaveEnabled || autosaveLockedByOtherTab) return;
+    if (state.groups.length === 0) {
+      if (hadPagesRef.current || state.editRevision > 0) {
+        savedSourceIdsRef.current.clear();
+        setSavedWorkspaceBanner(null);
+        void import("./state/autosave").then((m) => m.clearSavedWorkspace());
+      }
+      return;
+    }
     const timer = window.setTimeout(() => {
       const saveNow = () => {
         void import("./state/autosave").then((m) =>
@@ -532,8 +553,9 @@ export default function App() {
               rep.imageStats.metaImages > 0)
           ) {
             leftovers.push("photo metadata");
-          } else if (k === "comments" && rep.commentsCount > 0) {
-            leftovers.push(`${rep.commentsCount} ${rep.commentsCount === 1 ? "comment" : "comments"}`);
+          } else if (k === "comments" && (rep.commentsCount > 0 || rep.markAuthorsCount > 0)) {
+            const totalNotes = rep.commentsCount + rep.markAuthorsCount;
+            leftovers.push(`${totalNotes} ${totalNotes === 1 ? "comment or mark note" : "comments or mark notes"}`);
           } else if (k === "attachments" && rep.attachmentsCount > 0) {
             leftovers.push(`${rep.attachmentsCount} ${rep.attachmentsCount === 1 ? "attachment" : "attachments"}`);
           } else if (k === "javascript" && rep.hasJavascript) leftovers.push("JavaScript");
@@ -558,7 +580,7 @@ export default function App() {
           );
         }
       } catch {
-        // Non-fatal verification error
+        pushToast(`Couldn't verify hidden-data removal for ${filename}`, "info");
       }
     },
     [pushToast]
@@ -684,16 +706,42 @@ export default function App() {
                 // ignore preliminary signal errors; LiteParse will run lazily on demand
               });
           }
-          // Lazily scan with Privacy X-Ray worker so quiet GroupHeader badges populate
-          void import("./xray/xrayClient")
-            .then((m) => m.scanPdfInWorker(e.source.id, e.source.bytes, e.source.password))
-            .then((rep) => {
-              setXrayReports((prev) => ({ ...prev, [e.source.id]: rep }));
-            })
-            .catch(() => {
-              // ignore background X-Ray error
+          // Skip automatic background X-Ray for files over 50 MB (scanned on demand when sheet opens)
+          if (e.source.bytes.byteLength <= 50 * 1024 * 1024) {
+            xrayQueueRef.current.push({
+              id: e.source.id,
+              bytes: e.source.bytes,
+              password: e.source.password,
             });
+          }
         }
+
+        const drainXRayQueue = () => {
+          if (xrayRunningRef.current) return;
+          const next = xrayQueueRef.current.shift();
+          if (!next) return;
+          xrayRunningRef.current = true;
+          const runOne = () => {
+            void import("./xray/xrayClient")
+              .then((m) => m.scanPdfInWorker(next.id, next.bytes, next.password))
+              .then((rep) => {
+                setXrayReports((prev) => ({ ...prev, [next.id]: rep }));
+              })
+              .catch(() => {
+                // ignore background X-Ray error
+              })
+              .finally(() => {
+                xrayRunningRef.current = false;
+                drainXRayQueue();
+              });
+          };
+          if (typeof requestIdleCallback === "function") {
+            requestIdleCallback(runOne, { timeout: 2000 });
+          } else {
+            window.setTimeout(runOne, 100);
+          }
+        };
+        drainXRayQueue();
       }
     },
     [ingestPdfFile, pushToast]

@@ -52,6 +52,50 @@ export function StampsSheet({
     [groups, sources, draft]
   );
 
+  const legendMatchesRedaction = useMemo(() => {
+    if (draft.mode !== "bates") return false;
+    const legend = draft.legend.trim().replace(/\s+/g, " ").toLowerCase();
+    if (!legend) return false;
+    const touches = (
+      a: { x: number; y: number; width: number; height: number },
+      b: { x: number; y: number; width: number; height: number }
+    ) =>
+      a.x < b.x + b.width &&
+      a.x + a.width > b.x &&
+      a.y < b.y + b.height &&
+      a.y + a.height > b.y;
+
+    for (const g of groups) {
+      for (const p of g.pages) {
+        if (p.redactions.length === 0) continue;
+        if (p.ocrOverlay && !p.ocrStale) {
+          for (const line of p.ocrOverlay) {
+            if (
+              p.redactions.some((r) => touches(line.bbox, r)) &&
+              line.text.replace(/\s+/g, " ").toLowerCase().includes(legend)
+            ) {
+              return true;
+            }
+          }
+        }
+        const src = sources[p.sourceId];
+        const parsed = src?.liteParsePages.get(p.sourcePageIndex);
+        if (parsed && parsed.words.length > 0) {
+          for (const r of p.redactions) {
+            const phrase = parsed.words
+              .filter((w) => touches(w.rect, r))
+              .map((w) => w.text)
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .toLowerCase();
+            if (phrase.includes(legend)) return true;
+          }
+        }
+      }
+    }
+    return false;
+  }, [draft.mode, draft.legend, groups, sources]);
+
   const switchMode = (mode: StampSpec["mode"]) => {
     setDraft((prev) => ({
       ...prev,
@@ -293,6 +337,12 @@ export function StampsSheet({
                 placeholder="CONFIDENTIAL"
                 className="h-8 w-full rounded-control border border-line bg-sheet px-2 text-xs text-ink"
               />
+              {legendMatchesRedaction && (
+                <span className="mt-1 flex items-center gap-1 text-[11px] text-near">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  <span>This legend matches redacted text; the redaction check will allow the stamp itself.</span>
+                </span>
+              )}
             </label>
           </div>
         )}

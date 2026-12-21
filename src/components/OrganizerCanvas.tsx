@@ -129,11 +129,15 @@ function SortableGroup({
 
   // Quiet X-Ray badge on GroupHeader only when a report already exists with notable notes
   let xrayBadgeLabel: string | undefined;
+  let xrayBadgeTone: "amber" | "neutral" = "amber";
   if (xrayReports) {
     const firstPdfId = [...groupSourceIds].find((id) => sources[id]?.kind === "pdf");
     const rep = firstPdfId ? xrayReports[firstPdfId] : undefined;
     if (rep) {
-      if (rep.revisions.length > 1) {
+      if (rep.unreadable) {
+        xrayBadgeLabel = "Encrypted — can't inspect";
+        xrayBadgeTone = "neutral";
+      } else if (rep.revisions.length > 1) {
         xrayBadgeLabel = `Saved ${rep.revisions.length} times`;
       } else {
         const count = rep.findings.filter(
@@ -164,6 +168,7 @@ function SortableGroup({
         scanCount={scanPages.length}
         ocrPendingCount={ocrPendingCount}
         xrayBadgeLabel={xrayBadgeLabel}
+        xrayBadgeTone={xrayBadgeTone}
         dragHandleProps={{ ...attributes, ...listeners }}
         onRename={(name) => onRenameGroup(group.id, name)}
         onDownload={() => onDownloadGroup(group.id)}

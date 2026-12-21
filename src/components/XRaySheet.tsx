@@ -7,6 +7,7 @@ import {
   GitCompare,
   History,
   Loader2,
+  Lock,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -379,7 +380,14 @@ export function XRaySheet({
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-ink-soft">
                   Findings
                 </h3>
-                {personalFindings.length === 0 ? (
+                {activeReport.unreadable ? (
+                  <div className="flex items-center gap-2 rounded-panel border border-line bg-page px-3 py-3 text-xs text-ink-soft">
+                    <Lock className="h-4 w-4 shrink-0" />
+                    <span>
+                      {activeReport.unreadableReason ?? "Can't inspect this file: it's encrypted."}
+                    </span>
+                  </div>
+                ) : personalFindings.length === 0 ? (
                   <div className="flex items-center gap-2 rounded-panel border border-fits/35 bg-fits/5 px-3 py-3 text-xs text-fits">
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
                     <span>Nothing personal found in this file.</span>
@@ -527,6 +535,7 @@ export function XRaySheet({
                 </label>
                 <p className="text-[11px] text-ink-soft">
                   Ordinary exports keep Title/Author and set Producer to <span className="font-mono">pdfDoco</span>.
+                  Redacted downloads always remove document info.
                 </p>
               </section>
             )}
@@ -540,6 +549,10 @@ export function XRaySheet({
                 <div className="space-y-1.5">
                   {ALL_CLEAN_KEYS.map((key) => {
                     const count = countsByKey[key];
+                    const hasSplitCommentCounts =
+                      key === "comments" &&
+                      activeReport &&
+                      (activeReport.commentsCount > 0 || activeReport.markAuthorsCount > 0);
                     return (
                       <label
                         key={key}
@@ -553,7 +566,13 @@ export function XRaySheet({
                         />
                         <span>
                           {CLEAN_LABELS[key]}
-                          {count ? <span className="ml-1 text-ink-soft">({count})</span> : null}
+                          {hasSplitCommentCounts ? (
+                            <span className="ml-1 text-ink-soft">
+                              — Comments &amp; notes ({activeReport.commentsCount}), Author names on marks ({activeReport.markAuthorsCount})
+                            </span>
+                          ) : count ? (
+                            <span className="ml-1 text-ink-soft">({count})</span>
+                          ) : null}
                         </span>
                       </label>
                     );
@@ -655,6 +674,23 @@ export function XRaySheet({
                       {sig.signedAt ? ` on ${sig.signedAt}` : ""}.{" "}
                       pdfDoco shows what changed; it does not check whether the signature is trusted.
                     </p>
+                    {sig.postSignEvents &&
+                      sig.postSignEvents.some((ev) => ev.kind !== "content-changed") && (
+                        <ul className="mt-1 space-y-0.5 text-[11px] text-ink-soft">
+                          {sig.postSignEvents
+                            .filter((ev) => ev.kind !== "content-changed")
+                            .map((ev, evIdx) => (
+                              <li key={evIdx}>
+                                •{" "}
+                                {ev.kind === "countersigned"
+                                  ? ev.signerName
+                                    ? `Signed again by ${ev.signerName}`
+                                    : "Signed again by another signer"
+                                  : "Validation data added"}
+                              </li>
+                            ))}
+                        </ul>
+                      )}
                     {sig.changedAfterSigning && !readOnlyReport && primaryPdfSource && (
                       <button
                         type="button"

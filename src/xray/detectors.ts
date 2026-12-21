@@ -10,6 +10,7 @@ import {
 } from "@cantoo/pdf-lib";
 import { parseJpegMetadata } from "./jpegSegments";
 import { parseXmpPacket } from "./xmpParser";
+import { MARKUP_META_KEYS, hasBadActionInChain } from "./cleanPdf";
 import type { RevisionInfo, SignatureInfo, XRayFinding, XRayImageStats } from "./types";
 
 const MAX_EVIDENCE = 200;
@@ -76,6 +77,7 @@ export interface DetectorResult {
   findings: XRayFinding[];
   imageStats: XRayImageStats;
   commentsCount: number;
+  markAuthorsCount: number;
   attachmentsCount: number;
   hasJavascript: boolean;
 }
@@ -297,6 +299,7 @@ export function runDetectors(params: {
 
   // 8–9. Comments, reviewer names, attachments & tracking links
   let commentsCount = 0;
+  let markAuthorsCount = 0;
   const commentEvidence: string[] = [];
   const commentPages: Array<{ sourceId: string; sourcePageIndex: number }> = [];
   let attachmentsCount = 0;
@@ -342,17 +345,37 @@ export function runDetectors(params: {
         }
         continue;
       }
-      if (subtype !== PDFName.of("Widget")) {
+      if (subtype === PDFName.of("Widget")) continue;
+
+      const isCommentNote =
+        subtype === PDFName.of("Text") ||
+        subtype === PDFName.of("Popup") ||
+        d.has(PDFName.of("IRT"));
+      if (isCommentNote) {
         commentsCount++;
         const author = decodePdfStr(d.get(PDFName.of("T")));
         const content = decodePdfStr(d.get(PDFName.of("Contents")));
         if (author || content) {
           commentEvidence.push(
-            `Page ${pIdx + 1}${author ? ` (${author})` : ""}: ${trunc(content ?? "annotation")}`
+            `Page ${pIdx + 1}${author ? ` (${author})` : ""}: ${trunc(content ?? "note")}`
           );
         }
         if (!commentPages.some((p) => p.sourcePageIndex === pIdx)) {
           commentPages.push({ sourceId, sourcePageIndex: pIdx });
+        }
+      } else {
+        const hasMarkupMeta = MARKUP_META_KEYS.some((k) => d.has(PDFName.of(k)));
+        if (hasMarkupMeta) {
+          markAuthorsCount++;
+          const author = decodePdfStr(d.get(PDFName.of("T")));
+          const content = decodePdfStr(d.get(PDFName.of("Contents")));
+          const stName = subtype instanceof PDFName ? subtype.decodeText() : "Mark";
+          commentEvidence.push(
+            `Page ${pIdx + 1} ${stName}${author ? ` (${author})` : ""}${content ? `: ${trunc(content)}` : " metadata"}`
+          );
+          if (!commentPages.some((p) => p.sourcePageIndex === pIdx)) {
+            commentPages.push({ sourceId, sourcePageIndex: pIdx });
+          }
         }
       }
     }
@@ -375,12 +398,21 @@ export function runDetectors(params: {
     }
   }
 
-  if (commentsCount > 0) {
+  if (commentsCount > 0 || markAuthorsCount > 0) {
+    const parts: string[] = [];
+    if (commentsCount > 0) {
+      parts.push(`${commentsCount} ${commentsCount === 1 ? "comment or note" : "comments & notes"}`);
+    }
+    if (markAuthorsCount > 0) {
+      parts.push(
+        `${markAuthorsCount} ${markAuthorsCount === 1 ? "mark with author/note metadata" : "marks with author/note metadata"}`
+      );
+    }
     findings.push({
       id: "annots.comments",
       category: "identity",
       severity: "medium",
-      title: `${commentsCount} ${commentsCount === 1 ? "comment or annotation" : "comments or annotations"} found`,
+      title: parts.join(" and "),
       evidence: commentEvidence.slice(0, 6),
       sourcePages: commentPages,
       cleanKey: "comments",
@@ -398,28 +430,25 @@ export function runDetectors(params: {
     });
   }
 
-  // 10. JavaScript / Launch actions
+  // 10. JavaScript / Launch / chained / javascript: URI actions
   const jsEvidence: string[] = [];
   if (namesDict?.has(PDFName.of("JavaScript"))) {
     jsEvidence.push("Document /Names /JavaScript");
   }
-  const openAction = doc.catalog.lookupMaybe(PDFName.of("OpenAction"), PDFDict);
-  if (
-    openAction &&
-    (openAction.get(PDFName.of("S")) === PDFName.of("JavaScript") ||
-      openAction.get(PDFName.of("S")) === PDFName.of("Launch"))
-  ) {
-    jsEvidence.push("Document /OpenAction script");
+  const openActionRaw = doc.catalog.get(PDFName.of("OpenAction"));
+  const openHit = hasBadActionInChain(doc, openActionRaw);
+  if (openHit) {
+    jsEvidence.push(`Document /OpenAction (${openHit})`);
   }
   if (doc.catalog.has(PDFName.of("AA"))) jsEvidence.push("Catalog /AA additional actions");
 
   for (const [, obj] of doc.context.enumerateIndirectObjects()) {
     const dict = obj instanceof PDFDict ? obj : obj instanceof PDFRawStream ? obj.dict : undefined;
     if (!dict) continue;
-    const action = dict.lookupMaybe(PDFName.of("A"), PDFDict);
-    const s = action?.get(PDFName.of("S"));
-    if (s === PDFName.of("JavaScript") || s === PDFName.of("Launch")) {
-      jsEvidence.push(`Action /S /${(s as PDFName).decodeText()}`);
+    const actionRaw = dict.get(PDFName.of("A"));
+    const hit = hasBadActionInChain(doc, actionRaw);
+    if (hit) {
+      jsEvidence.push(hit === "URI" ? "Action javascript: URI" : `Action /S /${hit}`);
     }
     if (dict.has(PDFName.of("AA")) && jsEvidence.length < 8) {
       jsEvidence.push("Object /AA additional action");
@@ -559,7 +588,7 @@ export function runDetectors(params: {
     });
   }
 
-  // 16. Changed after signing
+  // 16. Changed after signing (high) vs benign countersign / validation-data events (info)
   const alteredSigs = signatures.filter((s) => s.changedAfterSigning);
   if (alteredSigs.length > 0) {
     findings.push({
@@ -570,6 +599,27 @@ export function runDetectors(params: {
       evidence: alteredSigs.map((s) =>
         `Signed${s.signerName ? ` by "${s.signerName}"` : ""}${s.signedAt ? ` on ${s.signedAt}` : ""}; content was added or changed afterwards.`
       ),
+    });
+  }
+  const benignSigEvents: string[] = [];
+  for (const s of signatures) {
+    for (const ev of s.postSignEvents ?? []) {
+      if (ev.kind === "countersigned") {
+        benignSigEvents.push(
+          ev.signerName ? `Signed again by ${ev.signerName}` : "Signed again by another signer"
+        );
+      } else if (ev.kind === "validation-data") {
+        benignSigEvents.push("Validation data added");
+      }
+    }
+  }
+  if (benignSigEvents.length > 0) {
+    findings.push({
+      id: "history.signatureEvents",
+      category: "history",
+      severity: "info",
+      title: "Signature updates found",
+      evidence: [...new Set(benignSigEvents)].slice(0, 6),
     });
   }
 
@@ -613,5 +663,12 @@ export function runDetectors(params: {
     });
   }
 
-  return { findings, imageStats, commentsCount, attachmentsCount, hasJavascript };
+  return {
+    findings,
+    imageStats,
+    commentsCount,
+    markAuthorsCount,
+    attachmentsCount,
+    hasJavascript,
+  };
 }

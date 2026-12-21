@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PDFDocument, PDFName, PDFRawStream } from "@cantoo/pdf-lib";
+import { PDFArray, PDFDocument, PDFName, PDFNumber, PDFRawStream } from "@cantoo/pdf-lib";
+import { unzlibSync, zlibSync } from "fflate";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { compressDocument, looksLikeFlatGraphic } from "./compress";
 import { finalizeAndSavePdf } from "./finalizeExport";
@@ -92,21 +93,114 @@ describe("compressDocument (4.1 Smaller File)", () => {
     expect(afterImgs.length).toBe(1);
   });
 
-  it("leaves CMYK and JBIG2 image streams byte-for-byte unchanged", async () => {
-    for (const fixture of ["compress-cmyk.pdf", "compress-jbig2.pdf"]) {
-      const raw = fixtureBytes(fixture);
-      const doc = await PDFDocument.load(raw, { updateMetadata: false });
-      const before = listImageStreams(doc)[0].stream.contents.slice();
+  it("leaves JBIG2 byte-for-byte unchanged and losslessly Flate-compresses unfiltered CMYK with identical pixels", async () => {
+    // JBIG2 remains untouched
+    const jbigRaw = fixtureBytes("compress-jbig2.pdf");
+    const jbigDoc = await PDFDocument.load(jbigRaw, { updateMetadata: false });
+    const jbigBefore = listImageStreams(jbigDoc)[0].stream.contents.slice();
+    const jbigRes = await compressDocument(jbigDoc, {
+      encodeImageOverride: async () => {
+        throw new Error("Should never attempt to re-encode JBIG2!");
+      },
+    });
+    expect(jbigRes.imagesReencoded).toBe(0);
+    expect(Array.from(listImageStreams(jbigDoc)[0].stream.contents)).toEqual(Array.from(jbigBefore));
 
-      const res = await compressDocument(doc, {
-        encodeImageOverride: async () => {
-          throw new Error("Should never attempt to re-encode CMYK or JBIG2!");
-        },
-      });
-      expect(res.imagesReencoded).toBe(0);
-      const after = listImageStreams(doc)[0].stream.contents;
-      expect(Array.from(after)).toEqual(Array.from(before));
-    }
+    // Unfiltered CMYK shrinks losslessly with /ColorSpace /DeviceCMYK and identical inflated pixels
+    const cmykRaw = fixtureBytes("compress-cmyk.pdf");
+    const cmykDoc = await PDFDocument.load(cmykRaw, { updateMetadata: false });
+    const cmykBefore = listImageStreams(cmykDoc)[0].stream.contents.slice();
+    const cmykRes = await compressDocument(cmykDoc, {
+      encodeImageOverride: async () => {
+        throw new Error("Should never attempt to lossy re-encode CMYK!");
+      },
+    });
+    expect(cmykRes.imagesReencoded).toBe(0);
+    const cmykAfter = listImageStreams(cmykDoc)[0].stream;
+    expect(cmykAfter.dict.get(PDFName.of("ColorSpace"))).toBe(PDFName.of("DeviceCMYK"));
+    expect(cmykAfter.dict.get(PDFName.of("Filter"))).toBe(PDFName.of("FlateDecode"));
+    expect(cmykAfter.contents.byteLength).toBeLessThan(cmykBefore.byteLength);
+    expect(Array.from(unzlibSync(cmykAfter.contents))).toEqual(Array.from(cmykBefore));
+  });
+
+  it("leaves already-Flate CMYK image streams untouched", async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    const rawPixels = new Uint8Array(64 * 64 * 4).fill(120);
+    const deflated = zlibSync(rawPixels, { level: 6 });
+    const imgRef = doc.context.register(
+      PDFRawStream.of(
+        doc.context.obj({
+          Type: PDFName.of("XObject"),
+          Subtype: PDFName.of("Image"),
+          Width: PDFNumber.of(64),
+          Height: PDFNumber.of(64),
+          BitsPerComponent: PDFNumber.of(8),
+          ColorSpace: PDFName.of("DeviceCMYK"),
+          Filter: PDFName.of("FlateDecode"),
+        }),
+        deflated
+      )
+    );
+    page.node.set(
+      PDFName.of("Resources"),
+      doc.context.obj({ XObject: doc.context.obj({ Im1: imgRef }) })
+    );
+
+    const res = await compressDocument(doc, {
+      encodeImageOverride: async () => {
+        throw new Error("Should never re-encode already-Flate CMYK!");
+      },
+    });
+    expect(res.imagesReencoded).toBe(0);
+    const after = listImageStreams(doc)[0].stream;
+    expect(Array.from(after.contents)).toEqual(Array.from(deflated));
+  });
+
+  it("preserves original /ICCBased ColorSpace when re-encoding an N=3 image", async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    const iccRef = doc.context.register(
+      PDFRawStream.of(
+        doc.context.obj({ N: PDFNumber.of(3) }),
+        new Uint8Array([0, 1, 2, 3])
+      )
+    );
+    const csArr = doc.context.obj([PDFName.of("ICCBased"), iccRef]);
+    const bigRaw = new Uint8Array(400 * 400 * 3).fill(128);
+    const imgRef = doc.context.register(
+      PDFRawStream.of(
+        doc.context.obj({
+          Type: PDFName.of("XObject"),
+          Subtype: PDFName.of("Image"),
+          Width: PDFNumber.of(400),
+          Height: PDFNumber.of(400),
+          BitsPerComponent: PDFNumber.of(8),
+          ColorSpace: csArr,
+        }),
+        bigRaw
+      )
+    );
+    page.node.set(
+      PDFName.of("Resources"),
+      doc.context.obj({ XObject: doc.context.obj({ Im1: imgRef }) })
+    );
+
+    const res = await compressDocument(doc, {
+      encodeImageOverride: async () => ({
+        bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9, ...new Uint8Array(100)]),
+        w: 200,
+        h: 200,
+        mime: "jpeg",
+        isGray: false,
+      }),
+    });
+    expect(res.imagesReencoded).toBe(1);
+    const after = listImageStreams(doc)[0].stream;
+    const afterCs = doc.context.lookup(after.dict.get(PDFName.of("ColorSpace")));
+    expect(afterCs).toBeInstanceOf(PDFArray);
+    expect((afterCs as PDFArray).get(0)).toBe(PDFName.of("ICCBased"));
+    expect((afterCs as PDFArray).get(1)).toBe(iccRef);
   });
 
   it("keeps original bytes when an already-compact PDF saves less than 5%", async () => {

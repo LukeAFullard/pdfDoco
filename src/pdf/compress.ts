@@ -384,14 +384,13 @@ function recompressUnfilteredStreams(doc: PDFDocument): number {
     if (!(obj instanceof PDFRawStream)) continue;
     const filters = getFilterNames(obj.dict);
     if (filters.length > 0) continue;
-    // Skip XMP metadata streams, Image XObjects (handled strictly by the image pass), or tiny streams
+    // Skip XMP metadata streams or tiny streams
     if (obj.dict.get(PDFName.of("Type")) === PDFName.of("Metadata")) continue;
-    if (obj.dict.get(PDFName.of("Subtype")) === PDFName.of("Image")) continue;
     if (obj.contents.length < 128) continue;
 
     try {
       const deflated = zlibSync(obj.contents, { level: 9 });
-      if (deflated.length < obj.contents.length * 0.95) {
+      if (deflated.length < obj.contents.length) {
         const nextDict = obj.dict.clone(doc.context);
         nextDict.set(PDFName.of("Filter"), PDFName.of("FlateDecode"));
         nextDict.delete(PDFName.of("Length"));
@@ -592,10 +591,7 @@ export async function compressDocument(
     if (page.node.has(PDFName.of("PieceInfo"))) page.node.delete(PDFName.of("PieceInfo"));
   }
 
-  // 2. Lossless Flate level-9 recompression on unfiltered streams
-  bytesSavedEstimate += recompressUnfilteredStreams(doc);
-
-  // 3. Image pass (downsample > 150 DPI / re-encode photos as JPEG)
+  // 2. Image pass (downsample > 150 DPI / re-encode photos as JPEG)
   const jobs = [...collectImageJobs(doc).values()];
   let imagesReencoded = 0;
   let skippedHuge = 0;
@@ -629,15 +625,32 @@ export async function compressDocument(
       if (encoded.bytes.byteLength < job.stream.contents.byteLength * 0.9) {
         const nextDict = job.stream.dict.clone(doc.context);
         const outGray = encoded.isGray ?? false;
+        let outColorSpace = PDFName.of(outGray ? "DeviceGray" : "DeviceRGB") as
+          | PDFName
+          | PDFArray
+          | PDFRef;
+        const rawCs = job.stream.dict.get(PDFName.of("ColorSpace"));
+        const resolvedCs = doc.context.lookup(rawCs);
+        if (
+          rawCs &&
+          resolvedCs instanceof PDFArray &&
+          resolvedCs.size() >= 2 &&
+          resolvedCs.get(0) === PDFName.of("ICCBased")
+        ) {
+          const iccStream = doc.context.lookup(resolvedCs.get(1));
+          if (iccStream instanceof PDFRawStream) {
+            const n = getNumeric(iccStream.dict, "N");
+            if ((outGray && n === 1) || (!outGray && n === 3)) {
+              outColorSpace = rawCs as PDFArray | PDFRef;
+            }
+          }
+        }
         nextDict.set(PDFName.of("Type"), PDFName.of("XObject"));
         nextDict.set(PDFName.of("Subtype"), PDFName.of("Image"));
         nextDict.set(PDFName.of("Width"), PDFNumber.of(encoded.w));
         nextDict.set(PDFName.of("Height"), PDFNumber.of(encoded.h));
         nextDict.set(PDFName.of("BitsPerComponent"), PDFNumber.of(8));
-        nextDict.set(
-          PDFName.of("ColorSpace"),
-          PDFName.of(outGray ? "DeviceGray" : "DeviceRGB")
-        );
+        nextDict.set(PDFName.of("ColorSpace"), outColorSpace);
         nextDict.set(
           PDFName.of("Filter"),
           PDFName.of(encoded.mime === "jpeg" ? "DCTDecode" : "FlateDecode")
@@ -663,6 +676,9 @@ export async function compressDocument(
         : `${skippedHuge} very large images were left as is.`
     );
   }
+
+  // 3. Lossless Flate level-9 recompression on remaining unfiltered streams (including skipped uncompressed images)
+  bytesSavedEstimate += recompressUnfilteredStreams(doc);
 
   // 4. SHA-256 deduplicate identical streams (runs after image pass so identical re-encoded images also dedupe!)
   const dedupe = await deduplicateStreams(doc);

@@ -285,6 +285,7 @@ describe("workspaceReducer", () => {
     });
     expect(updated.groups[0].pages[0].ocrOverlay).toEqual(newLines);
     expect(updated.groups[0].pages[0].ocrStale).toBe(false);
+    expect(updated.editRevision).toBe(withStale.editRevision + 1);
     expect(updated.history.past.length).toBe(pastLenBefore);
   });
 

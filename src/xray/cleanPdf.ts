@@ -164,15 +164,80 @@ export function hasAnyClean(clean?: CleanOptions): boolean {
   return ALL_CLEAN_KEYS.some((k) => Boolean(clean[k]));
 }
 
-function isBadAction(dict: PDFDict | undefined): boolean {
+export const MARKUP_META_KEYS = [
+  "T",
+  "Contents",
+  "RC",
+  "Popup",
+  "CreationDate",
+  "M",
+  "NM",
+] as const;
+
+export function isBadActionDict(dict: PDFDict | undefined): boolean {
   if (!dict) return false;
   const s = dict.get(PDFName.of("S"));
-  return (
+  if (
     s === PDFName.of("JavaScript") ||
     s === PDFName.of("Launch") ||
     s === PDFName.of("SubmitForm") ||
     s === PDFName.of("ImportData")
-  );
+  ) {
+    return true;
+  }
+  if (s === PDFName.of("URI")) {
+    const uriObj = dict.get(PDFName.of("URI"));
+    if (uriObj instanceof PDFString || uriObj instanceof PDFHexString) {
+      const normalized = uriObj
+        .decodeText()
+        .replace(/[\s\u0000-\u001f]+/g, "")
+        .toLowerCase();
+      if (normalized.startsWith("javascript:")) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Walks an action dict and any `/Next` action chain (dict or array), returning the
+ * first dangerous action label found (JavaScript, Launch, SubmitForm, ImportData,
+ * or `javascript:` URI), or `null` if clean.
+ */
+export function hasBadActionInChain(
+  doc: PDFDocument,
+  raw: unknown,
+  seen = new Set<string>()
+): string | null {
+  if (!raw) return null;
+  if (raw instanceof PDFRef) {
+    const key = raw.toString();
+    if (seen.has(key)) return null;
+    seen.add(key);
+  }
+  const dict =
+    raw instanceof PDFDict
+      ? raw
+      : raw instanceof PDFRef
+        ? doc.context.lookupMaybe(raw, PDFDict)
+        : undefined;
+  if (!dict) return null;
+
+  if (isBadActionDict(dict)) {
+    const s = dict.get(PDFName.of("S"));
+    return s instanceof PDFName ? s.decodeText() : "JavaScript";
+  }
+
+  const next = dict.get(PDFName.of("Next"));
+  if (!next) return null;
+  const resolvedNext = next instanceof PDFRef ? doc.context.lookup(next) : next;
+  if (resolvedNext instanceof PDFArray) {
+    for (let i = 0; i < resolvedNext.size(); i++) {
+      const hit = hasBadActionInChain(doc, resolvedNext.get(i), seen);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  return hasBadActionInChain(doc, next, seen);
 }
 
 function clearInfoDict(outDoc: PDFDocument): boolean {
@@ -253,9 +318,28 @@ function removeComments(outDoc: PDFDocument): boolean {
       const dict = outDoc.context.lookupMaybe(annots.get(i), PDFDict);
       if (!dict) continue;
       const subtype = dict.get(PDFName.of("Subtype"));
-      if (subtype !== PDFName.of("Link") && subtype !== PDFName.of("Widget")) {
+      if (
+        subtype === PDFName.of("Link") ||
+        subtype === PDFName.of("Widget") ||
+        subtype === PDFName.of("FileAttachment")
+      ) {
+        continue;
+      }
+      if (
+        subtype === PDFName.of("Text") ||
+        subtype === PDFName.of("Popup") ||
+        dict.has(PDFName.of("IRT"))
+      ) {
         annots.remove(i);
         changed = true;
+      } else {
+        for (const key of MARKUP_META_KEYS) {
+          const pdfKey = PDFName.of(key);
+          if (dict.has(pdfKey)) {
+            dict.delete(pdfKey);
+            changed = true;
+          }
+        }
       }
     }
     if (annots.size() === 0) {
@@ -292,6 +376,59 @@ function removeAttachments(outDoc: PDFDocument): boolean {
   return changed;
 }
 
+function sanitizeActionChain(
+  outDoc: PDFDocument,
+  raw: unknown,
+  seen = new Set<string>()
+): { remove: boolean; changed: boolean } {
+  if (!raw) return { remove: false, changed: false };
+  if (raw instanceof PDFRef) {
+    const key = raw.toString();
+    if (seen.has(key)) return { remove: false, changed: false };
+    seen.add(key);
+  }
+  const dict =
+    raw instanceof PDFDict
+      ? raw
+      : raw instanceof PDFRef
+        ? outDoc.context.lookupMaybe(raw, PDFDict)
+        : undefined;
+  if (!dict) return { remove: false, changed: false };
+
+  if (isBadActionDict(dict)) {
+    return { remove: true, changed: true };
+  }
+
+  let changed = false;
+  const next = dict.get(PDFName.of("Next"));
+  if (next) {
+    const resolvedNext = next instanceof PDFRef ? outDoc.context.lookup(next) : next;
+    if (resolvedNext instanceof PDFArray) {
+      for (let i = resolvedNext.size() - 1; i >= 0; i--) {
+        const res = sanitizeActionChain(outDoc, resolvedNext.get(i), seen);
+        if (res.changed) changed = true;
+        if (res.remove) {
+          resolvedNext.remove(i);
+          changed = true;
+        }
+      }
+      if (resolvedNext.size() === 0) {
+        dict.delete(PDFName.of("Next"));
+        changed = true;
+      }
+    } else {
+      const res = sanitizeActionChain(outDoc, next, seen);
+      if (res.changed) changed = true;
+      if (res.remove) {
+        dict.delete(PDFName.of("Next"));
+        changed = true;
+      }
+    }
+  }
+
+  return { remove: false, changed };
+}
+
 function removeJavaScript(outDoc: PDFDocument): boolean {
   let changed = false;
   const names = outDoc.catalog.lookupMaybe(PDFName.of("Names"), PDFDict);
@@ -303,10 +440,14 @@ function removeJavaScript(outDoc: PDFDocument): boolean {
     }
   }
 
-  const openAction = outDoc.catalog.lookupMaybe(PDFName.of("OpenAction"), PDFDict);
-  if (isBadAction(openAction)) {
-    outDoc.catalog.delete(PDFName.of("OpenAction"));
-    changed = true;
+  const openAction = outDoc.catalog.get(PDFName.of("OpenAction"));
+  if (openAction) {
+    const res = sanitizeActionChain(outDoc, openAction);
+    if (res.changed) changed = true;
+    if (res.remove) {
+      outDoc.catalog.delete(PDFName.of("OpenAction"));
+      changed = true;
+    }
   }
 
   if (outDoc.catalog.has(PDFName.of("AA"))) {
@@ -321,10 +462,14 @@ function removeJavaScript(outDoc: PDFDocument): boolean {
       dict.delete(PDFName.of("AA"));
       changed = true;
     }
-    const action = dict.lookupMaybe(PDFName.of("A"), PDFDict);
-    if (isBadAction(action)) {
-      dict.delete(PDFName.of("A"));
-      changed = true;
+    const action = dict.get(PDFName.of("A"));
+    if (action) {
+      const res = sanitizeActionChain(outDoc, action);
+      if (res.changed) changed = true;
+      if (res.remove) {
+        dict.delete(PDFName.of("A"));
+        changed = true;
+      }
     }
   }
   return changed;

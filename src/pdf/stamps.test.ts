@@ -219,4 +219,67 @@ describe("stamps (4.3 Page Numbers & Bates Stamps)", () => {
     expect(text).toContain("ACME000001");
     await checkDoc.loadingTask?.destroy();
   });
+
+  it("allows Bates legend matching a redacted phrase when clean, but still refuses a genuine leak", async () => {
+    const fontBytes = new Uint8Array(
+      readFileSync(join(process.cwd(), "public/fonts/LiberationSans-Regular.ttf"))
+    );
+    const makeJob = () => [
+      {
+        renderToCanvas: async () =>
+          ({
+            width: 300,
+            height: 400,
+            getContext: () => ({ fillStyle: "", fillRect: () => {} }),
+          }) as unknown as HTMLCanvasElement,
+        encodeCanvas: async () =>
+          new Uint8Array(
+            Buffer.from(
+              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+              "base64"
+            )
+          ),
+        copyUntouchedInto: async () => {},
+        visibleWidthPt: 612,
+        visibleHeightPt: 792,
+        boxes: [{ x: 0.1, y: 0.1, width: 0.3, height: 0.05 }],
+        words: [{ text: "CONFIDENTIAL", rect: { x: 0.12, y: 0.11, width: 0.15, height: 0.02 } }],
+        photographic: false,
+      },
+    ];
+    const stampOpts = {
+      stamps: {
+        ...defaultStampSpec("bates"),
+        enabled: true,
+        batesPrefix: "ACME",
+        batesStart: 1,
+        batesDigits: 6,
+        legend: "CONFIDENTIAL",
+      },
+    };
+
+    // Clean redaction: only the drawn Bates legend "CONFIDENTIAL" appears once
+    const cleanRes = await exportAndVerifyRedactedPdf(
+      makeJob(),
+      [],
+      fontBytes,
+      async () => ({ pageTexts: ["ACME000001 CONFIDENTIAL"], metaText: "" }),
+      undefined,
+      stampOpts
+    );
+    expect(cleanRes.check.status).toBe("verified");
+    expect(cleanRes.finalizeReport.stampedTextsByPage).toEqual([["ACME000001", "CONFIDENTIAL"]]);
+
+    // Genuine leak: "CONFIDENTIAL" appears twice (once from stamp, once leaked underneath)
+    await expect(
+      exportAndVerifyRedactedPdf(
+        makeJob(),
+        [],
+        fontBytes,
+        async () => ({ pageTexts: ["CONFIDENTIAL ACME000001 CONFIDENTIAL"], metaText: "" }),
+        undefined,
+        stampOpts
+      )
+    ).rejects.toThrow(/Redaction leak/);
+  });
 });

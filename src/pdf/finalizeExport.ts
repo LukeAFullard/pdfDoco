@@ -32,6 +32,7 @@ export interface CompressionReport {
 
 export interface FinalizeReport {
   stampedPages: number;
+  stampedTextsByPage?: string[][];
   batesRange?: { first: string; last: string };
   compression?: CompressionReport;
   cleaned: CleanKey[];
@@ -41,54 +42,6 @@ export interface FinalizeReport {
 export interface FinalizeSaveResult {
   bytes: Uint8Array;
   report: FinalizeReport;
-}
-
-/**
- * Fixed finalizer order run on the assembled in-memory PDFDocument before saving once:
- *   1. Stamps (4.3) — drawn on final visible pages (including redacted pages)
- *   2. Document info (4.5)
- *   3. Clean hidden data (4.5)
- *   4. Fresh random trailer /ID (4.0)
- *   5. Smaller file (4.1) — lazy-loaded; keeps original bytes if savings < 5%
- *   6. Sweep unreachable indirect objects (ALWAYS last)
- */
-export async function finalizeDocument(
-  outDoc: PDFDocument,
-  opts: FinalizeOptions
-): Promise<FinalizeReport> {
-  const report: FinalizeReport = { stampedPages: 0, cleaned: [], warnings: [] };
-
-  if (opts.stamps?.enabled) {
-    const { applyStamps } = await import("./stamps");
-    report.stampedPages = await applyStamps(outDoc, opts, report);
-  }
-
-  applyDocInfo(outDoc, opts.docInfo);
-
-  if (hasAnyClean(opts.clean)) {
-    report.cleaned = cleanHiddenData(outDoc, opts.clean);
-  }
-
-  writeFreshTrailerId(outDoc);
-
-  if (opts.smallerFile) {
-    const { compressDocument } = await import("./compress");
-    const cRes = await compressDocument(outDoc, {
-      onProgress: opts.onProgress,
-      signal: opts.signal,
-    });
-    report.warnings.push(...cRes.warnings);
-    report.compression = {
-      imagesReencoded: cRes.imagesReencoded,
-      bytesSavedEstimate: cRes.bytesSavedEstimate,
-      beforeBytes: 0,
-      afterBytes: 0,
-      keptOriginal: false,
-    };
-  }
-
-  sweepUnreachableObjects(outDoc);
-  return report;
 }
 
 /**

@@ -155,4 +155,63 @@ describe("autosave (4.4b Opt-in IndexedDB Persistence)", () => {
 
     vi.stubGlobal("navigator", origNav);
   });
+
+  it("prunes removed sources in the same transaction on saveWorkspaceSnapshot", async () => {
+    const makeSrc = (id: string): SourceFile => ({
+      id,
+      name: `${id}.pdf`,
+      kind: "pdf",
+      bytes: new Uint8Array([1, 2, 3]),
+      pageCount: 1,
+      pages: [{ box: { x: 0, y: 0, width: 612, height: 792 }, intrinsicRotation: 0 }],
+      liteParsePages: new Map(),
+      outline: [],
+      hasForm: false,
+      signatureCount: 0,
+    });
+    await saveSourceToAutosave(makeSrc("s1"));
+    await saveSourceToAutosave(makeSrc("s2"));
+
+    const bothGroups: DocGroup[] = [
+      {
+        id: "g1",
+        name: "Doc1",
+        colorToken: "#2A4BD7",
+        pages: [{ id: "p1", sourceId: "s1", sourcePageIndex: 0, rotation: 0, redactions: [] }],
+      },
+      {
+        id: "g2",
+        name: "Doc2",
+        colorToken: "#2A4BD7",
+        pages: [{ id: "p2", sourceId: "s2", sourcePageIndex: 0, rotation: 0, redactions: [] }],
+      },
+    ];
+    await saveWorkspaceSnapshot(bothGroups, undefined, {});
+    expect((await loadSavedSources(["s1", "s2"])).map((s) => s.id)).toEqual(["s1", "s2"]);
+
+    // Remove Doc2 and save again — s2 must be pruned from IDB
+    await saveWorkspaceSnapshot([bothGroups[0]], undefined, {});
+    const db = await openAutosaveDb();
+    const keys = await new Promise<IDBValidKey[]>((resolve) => {
+      const req = db.transaction("sources", "readonly").objectStore("sources").getAllKeys();
+      req.onsuccess = () => resolve(req.result);
+    });
+    db.close();
+    expect(keys).toEqual(["s1"]);
+  });
+
+  it("returns null after clearSavedWorkspace when all pages are deleted", async () => {
+    const groups: DocGroup[] = [
+      {
+        id: "g1",
+        name: "Only",
+        colorToken: "#2A4BD7",
+        pages: [{ id: "p1", sourceId: "s1", sourcePageIndex: 0, rotation: 0, redactions: [] }],
+      },
+    ];
+    await saveWorkspaceSnapshot(groups, undefined, {});
+    expect(await loadSavedWorkspaceSummary()).not.toBeNull();
+    await clearSavedWorkspace();
+    expect(await loadSavedWorkspaceSummary()).toBeNull();
+  });
 });

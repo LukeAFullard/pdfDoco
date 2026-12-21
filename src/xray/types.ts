@@ -33,14 +33,21 @@ export interface RevisionInfo {
   modDate?: string;
 }
 
+export type PostSignEvent =
+  | { kind: "countersigned"; signerName?: string; byteLength: number }
+  | { kind: "validation-data"; byteLength: number }
+  | { kind: "content-changed"; byteLength: number };
+
 export interface SignatureInfo {
   fieldName?: string;
   signerName?: string;
   signedAt?: string;
   /** End byte of the signed revision (`ByteRange[2] + ByteRange[3]`). */
   signedByteLength: number;
-  /** True when the file continues with meaningful bytes past the signed range. */
+  /** True only when a post-signature update actually modified content or couldn't be classified as benign. */
   changedAfterSigning: boolean;
+  /** Per-revision classification of updates appended after `signedByteLength`. */
+  postSignEvents?: PostSignEvent[];
 }
 
 export interface XRayImageStats {
@@ -63,8 +70,12 @@ export interface XRayReport {
   findings: XRayFinding[];
   imageStats: XRayImageStats;
   commentsCount: number;
+  markAuthorsCount: number;
   attachmentsCount: number;
   hasJavascript: boolean;
+  /** True when the PDF could not be decrypted/inspected (e.g. missing/wrong password). */
+  unreadable?: boolean;
+  unreadableReason?: string;
 }
 
 export interface BulkAuditRow {

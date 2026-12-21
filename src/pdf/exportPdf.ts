@@ -14,7 +14,7 @@ import fontkit from "@cantoo/fontkit";
 import { insetsToCropBox, srcToPdf, totalRotation } from "./coords";
 import { embedInvisibleTextLayer } from "./invisibleTextLayer";
 import { rotateRectAroundCenter } from "./cleanScan";
-import { preserveOcProperties } from "./ocProperties";
+import { preserveOcProperties, tagSourceOcgs } from "./ocProperties";
 import { finalizeAndSavePdf, type FinalizeReport } from "./finalizeExport";
 import { resolveDocInfo } from "../xray/cleanPdf";
 import type {
@@ -509,6 +509,7 @@ export async function exportGroupsToPdfBytes(
       updateMetadata: false,
     });
     loadedPdfs.set(source.id, srcDoc);
+    tagSourceOcgs(srcDoc, source.id);
     copiedQueues.set(source.id, await outDoc.copyPages(srcDoc, indices));
   }
 
@@ -688,7 +689,7 @@ export async function exportGroupsToPdfBytes(
   }
 
   // Preserve off-by-default OCG layers dropped by copyPages() (Checkpoint #4)
-  preserveOcProperties(outDoc, loadedPdfs, usedSourceIds);
+  preserveOcProperties(outDoc);
 
   // Use source /Info & /Lang fallback from first loaded PDF if source.docInfo was not populated
   const firstPdfId = sourceOrder.find((id) => sources[id]?.kind === "pdf");

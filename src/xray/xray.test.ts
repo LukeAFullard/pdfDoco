@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PDFDocument } from "@cantoo/pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString } from "@cantoo/pdf-lib";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { scanPdf } from "./scanPdf";
-import { ALL_CLEAN_KEYS } from "./cleanPdf";
+import { ALL_CLEAN_KEYS, cleanHiddenData } from "./cleanPdf";
 import { exportGroupsToPdfBytes } from "../pdf/exportPdf";
 import type { CleanOptions, DocGroup, SourceFile } from "../state/types";
 
@@ -157,5 +157,385 @@ describe("Privacy X-Ray (4.5)", () => {
     expect(outDoc.getAuthor()).toBe("Alice Example");
     expect(outDoc.getCreator()).toBe("Writer App");
     expect(outDoc.getProducer()).toBe("pdfDoco");
+  });
+
+  // --- Audit #2: Encrypted PDFs ---
+  it("inspects owner-password-only encrypted PDFs and finds pathLeak & identity", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]);
+    doc.setTitle("C:\\Users\\jdoe\\Secret Plan.docx");
+    doc.setAuthor("Jane Doe");
+    await doc.encrypt({
+      ownerPassword: "owner-secret-password",
+      permissions: { printing: "highResolution" },
+    });
+    const encBytes = await doc.save();
+
+    const rep = await scanPdf("owner-enc", encBytes);
+    expect(rep.unreadable).toBeFalsy();
+    const ids = new Set(rep.findings.map((f) => f.id));
+    expect(ids.has("info.pathLeak")).toBe(true);
+    expect(ids.has("info.identity")).toBe(true);
+    expect(rep.info.Author).toBe("Jane Doe");
+
+    // Also verify fixture decrypts cleanly rather than returning empty info
+    const fixtureRep = await scanPdf("fix-owner", fixtureBytes("security-owner-only.pdf"));
+    expect(fixtureRep.unreadable).toBeFalsy();
+    expect(fixtureRep.pageCount).toBeGreaterThan(0);
+    expect(fixtureRep.info.Producer).toBeTruthy();
+    expect(fixtureRep.findings.some((f) => f.id === "info.identity")).toBe(true);
+  });
+
+  it("inspects user-password PDF with password and returns unreadable without it", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]);
+    doc.setTitle("C:\\Users\\jdoe\\Secret Plan.docx");
+    doc.setAuthor("Jane Doe");
+    await doc.encrypt({
+      userPassword: "open-me",
+      ownerPassword: "owner-secret",
+    });
+    const encBytes = await doc.save();
+
+    const readable = await scanPdf("user-enc", encBytes, { password: "open-me" });
+    expect(readable.unreadable).toBeFalsy();
+    expect(readable.findings.some((f) => f.id === "info.pathLeak")).toBe(true);
+    expect(readable.findings.some((f) => f.id === "info.identity")).toBe(true);
+
+    const unreadable = await scanPdf("user-enc-locked", encBytes);
+    expect(unreadable.unreadable).toBe(true);
+    expect(unreadable.unreadableReason).toContain("encrypted");
+    expect(unreadable.findings).toEqual([]);
+  });
+
+  // --- Audit #3: Post-signature revision classification ---
+  function toLatin1Bytes(s: string): Uint8Array {
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
+    return out;
+  }
+
+  function appendIncrementalUpdate(
+    base: Uint8Array,
+    updates: Array<{ objNum: number; gen?: number; body: string }>,
+    prevXrefOffset: number,
+    rootRef: string,
+    size: number
+  ): { bytes: Uint8Array; xrefOffset: number } {
+    const parts: string[] = ["\n"];
+    let cursor = base.byteLength + 1;
+    const entries: Array<{ objNum: number; gen: number; offset: number }> = [];
+
+    for (const u of updates) {
+      const gen = u.gen ?? 0;
+      const chunk = `${u.objNum} ${gen} obj\n${u.body}\nendobj\n`;
+      entries.push({ objNum: u.objNum, gen, offset: cursor });
+      parts.push(chunk);
+      cursor += chunk.length;
+    }
+
+    const xrefOffset = cursor;
+    parts.push("xref\n");
+    for (const e of entries) {
+      parts.push(`${e.objNum} 1\n${String(e.offset).padStart(10, "0")} ${String(e.gen).padStart(5, "0")} n \n`);
+    }
+    parts.push(`trailer\n<< /Size ${size} /Root ${rootRef} /Prev ${prevXrefOffset} >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+
+    const tail = toLatin1Bytes(parts.join(""));
+    const out = new Uint8Array(base.byteLength + tail.length);
+    out.set(base, 0);
+    out.set(tail, base.byteLength);
+    return { bytes: out, xrefOffset };
+  }
+
+  function findLastStartXref(bytes: Uint8Array): number {
+    const tail = new TextDecoder("latin1").decode(bytes.subarray(Math.max(0, bytes.length - 128)));
+    const m = tail.match(/startxref\s+(\d+)\s*%%EOF\s*$/);
+    if (!m) throw new Error("startxref not found");
+    return Number(m[1]);
+  }
+
+  function getCatalogObjNum(doc: PDFDocument): number {
+    const r = doc.context.trailerInfo.Root;
+    if (!r || !("objectNumber" in r)) throw new Error("missing Root ref");
+    return (r as { objectNumber: number }).objectNumber;
+  }
+
+  async function buildBaseSignedPdf(): Promise<{
+    bytes: Uint8Array;
+    rootObjNum: number;
+    sig1FieldObjNum: number;
+    nextObjNum: number;
+    xrefOffset: number;
+  }> {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 300]);
+    const sig1VRef = doc.context.register(
+      doc.context.obj({
+        Type: PDFName.of("Sig"),
+        Name: PDFString.of("Alice"),
+        M: PDFString.of("D:20260101120000Z"),
+        ByteRange: [0, 100, 200, 999999],
+      })
+    );
+    const sig1FieldRef = doc.context.register(
+      doc.context.obj({
+        FT: PDFName.of("Sig"),
+        T: PDFString.of("Sig1"),
+        V: sig1VRef,
+      })
+    );
+    doc.catalog.set(
+      PDFName.of("AcroForm"),
+      doc.context.register(doc.context.obj({ Fields: [sig1FieldRef] }))
+    );
+
+    const raw = await doc.save({ useObjectStreams: false });
+    const text = new TextDecoder("latin1").decode(raw);
+    const sig1TailLen = String(raw.byteLength - 200).padStart(6, "0");
+    const finalBytes = toLatin1Bytes(text.replace("999999", sig1TailLen));
+
+    const xrefOffset = findLastStartXref(finalBytes);
+    const rootObjNum = getCatalogObjNum(doc);
+    const maxObjNum = Math.max(
+      ...[...doc.context.enumerateIndirectObjects()].map(([r]) => r.objectNumber)
+    );
+    return {
+      bytes: finalBytes,
+      rootObjNum,
+      sig1FieldObjNum: sig1FieldRef.objectNumber,
+      nextObjNum: maxObjNum + 1,
+      xrefOffset,
+    };
+  }
+
+  it("does not flag a double-signed PDF (countersignature) as changed after signing", async () => {
+    const base = await buildBaseSignedPdf();
+    const reloaded = await PDFDocument.load(base.bytes, { updateMetadata: false });
+    const pagesRef = reloaded.catalog.get(PDFName.of("Pages"))!.toString();
+    const sig2VNum = base.nextObjNum;
+    const sig2FieldNum = base.nextObjNum + 1;
+    const acroNum = base.nextObjNum + 2;
+
+    const placeholderLen = "000000";
+    const inc1 = appendIncrementalUpdate(
+      base.bytes,
+      [
+        {
+          objNum: sig2VNum,
+          body: `<< /Type /Sig /Name (Bob) /M (D:20260102120000Z) /ByteRange [0 100 200 ${placeholderLen}] >>`,
+        },
+        {
+          objNum: sig2FieldNum,
+          body: `<< /FT /Sig /T (Sig2) /V ${sig2VNum} 0 R >>`,
+        },
+        {
+          objNum: acroNum,
+          body: `<< /Fields [${base.sig1FieldObjNum} 0 R ${sig2FieldNum} 0 R] >>`,
+        },
+        {
+          objNum: base.rootObjNum,
+          body: `<< /Type /Catalog /Pages ${pagesRef} /AcroForm ${acroNum} 0 R >>`,
+        },
+      ],
+      base.xrefOffset,
+      `${base.rootObjNum} 0 R`,
+      acroNum + 1
+    );
+
+    const inc1Text = new TextDecoder("latin1").decode(inc1.bytes);
+    const sig2TailLen = String(inc1.bytes.byteLength - 200).padStart(placeholderLen.length, "0");
+    const finalBytes = toLatin1Bytes(
+      inc1Text.replace(`[0 100 200 ${placeholderLen}]`, `[0 100 200 ${sig2TailLen}]`)
+    );
+
+    const rep = await scanPdf("double-signed", finalBytes);
+    expect(rep.signatures).toHaveLength(2);
+    expect(rep.signatures.every((s) => !s.changedAfterSigning)).toBe(true);
+    expect(rep.findings.some((f) => f.id === "history.changedAfterSigning")).toBe(false);
+    expect(
+      rep.findings.some(
+        (f) => f.id === "history.signatureEvents" && f.evidence.some((e) => e.includes("Signed again"))
+      )
+    ).toBe(true);
+  });
+
+  it("does not flag a signed PDF with a /DSS-only validation-data update", async () => {
+    const base = await buildBaseSignedPdf();
+    const dssNum = base.nextObjNum;
+    const vriNum = base.nextObjNum + 1;
+
+    const reloaded = await PDFDocument.load(base.bytes, { updateMetadata: false });
+    const pagesRef = reloaded.catalog.get(PDFName.of("Pages"))!.toString();
+    const acroRef = reloaded.catalog.get(PDFName.of("AcroForm"))!.toString();
+
+    const inc = appendIncrementalUpdate(
+      base.bytes,
+      [
+        { objNum: vriNum, body: `<< >>` },
+        { objNum: dssNum, body: `<< /Type /DSS /VRI ${vriNum} 0 R >>` },
+        {
+          objNum: base.rootObjNum,
+          body: `<< /Type /Catalog /Pages ${pagesRef} /AcroForm ${acroRef} /DSS ${dssNum} 0 R >>`,
+        },
+      ],
+      base.xrefOffset,
+      `${base.rootObjNum} 0 R`,
+      vriNum + 1
+    );
+
+    const rep = await scanPdf("dss-updated", inc.bytes);
+    expect(rep.signatures).toHaveLength(1);
+    expect(rep.signatures[0].changedAfterSigning).toBe(false);
+    expect(rep.findings.some((f) => f.id === "history.changedAfterSigning")).toBe(false);
+    expect(
+      rep.findings.some(
+        (f) =>
+          f.id === "history.signatureEvents" &&
+          f.evidence.some((e) => e.includes("Validation data added"))
+      )
+    ).toBe(true);
+  });
+
+  // --- Audit #4: Preserve visible markup annotations ---
+  it("removes sticky notes but keeps visible Ink and Stamp annotations without author metadata", async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 300]);
+
+    const stickyRef = doc.context.register(
+      doc.context.obj({
+        Type: PDFName.of("Annot"),
+        Subtype: PDFName.of("Text"),
+        Rect: [10, 10, 30, 30],
+        T: PDFString.of("Reviewer Alice"),
+        Contents: PDFString.of("Confidential sticky note"),
+      })
+    );
+    const apStream = doc.context.register(
+      PDFRawStream.of(
+        doc.context.obj({
+          Type: PDFName.of("XObject"),
+          Subtype: PDFName.of("Form"),
+          BBox: [0, 0, 50, 20],
+        }),
+        new TextEncoder().encode("q 1 0 0 rg 0 0 50 20 re f Q")
+      )
+    );
+    const stampRef = doc.context.register(
+      doc.context.obj({
+        Type: PDFName.of("Annot"),
+        Subtype: PDFName.of("Stamp"),
+        Rect: [50, 50, 150, 90],
+        Name: PDFName.of("Approved"),
+        T: PDFString.of("Approver Bob"),
+        Contents: PDFString.of("Approved internally"),
+        RC: PDFString.of("<p>Rich text</p>"),
+        CreationDate: PDFString.of("D:20260101000000Z"),
+        M: PDFString.of("D:20260102000000Z"),
+        NM: PDFString.of("stamp-1"),
+        AP: doc.context.obj({ N: apStream }),
+      })
+    );
+    const inkRef = doc.context.register(
+      doc.context.obj({
+        Type: PDFName.of("Annot"),
+        Subtype: PDFName.of("Ink"),
+        Rect: [10, 100, 120, 140],
+        InkList: [[10, 100, 60, 120, 120, 140]],
+        T: PDFString.of("Signer Carol"),
+        Contents: PDFString.of("Hand-drawn signature"),
+        AP: doc.context.obj({ N: apStream }),
+      })
+    );
+    page.node.set(PDFName.of("Annots"), doc.context.obj([stickyRef, stampRef, inkRef]));
+
+    const srcBytes = await doc.save();
+    const before = await scanPdf("before-markup", srcBytes);
+    expect(before.commentsCount).toBe(1);
+    expect(before.markAuthorsCount).toBe(2);
+
+    const src = makeSource("s1", "markup.pdf", srcBytes);
+    const group: DocGroup = {
+      id: "g1",
+      name: "markup-clean",
+      colorToken: "#2A4BD7",
+      pages: [{ id: "p1", sourceId: "s1", sourcePageIndex: 0, rotation: 0, redactions: [] }],
+    };
+    const exported = await exportGroupsToPdfBytes([group], { s1: src }, { clean: { comments: true } });
+
+    const outDoc = await PDFDocument.load(exported.bytes, { updateMetadata: false });
+    const outAnnots = outDoc.getPage(0).node.lookupMaybe(PDFName.of("Annots"), PDFArray)!;
+    expect(outAnnots.size()).toBe(2);
+
+    const subtypes: string[] = [];
+    for (let i = 0; i < outAnnots.size(); i++) {
+      const d = outDoc.context.lookupMaybe(outAnnots.get(i), PDFDict)!;
+      const st = d.get(PDFName.of("Subtype"))!.toString();
+      subtypes.push(st);
+      expect(d.has(PDFName.of("AP"))).toBe(true);
+      for (const stripped of ["T", "Contents", "RC", "Popup", "CreationDate", "M", "NM"]) {
+        expect(d.has(PDFName.of(stripped))).toBe(false);
+      }
+      if (st === "/Stamp") expect(d.get(PDFName.of("Name"))).toBe(PDFName.of("Approved"));
+      if (st === "/Ink") expect(d.has(PDFName.of("InkList"))).toBe(true);
+    }
+    expect(subtypes.sort()).toEqual(["/Ink", "/Stamp"]);
+
+    const after = await scanPdf("after-markup", exported.bytes);
+    expect(after.commentsCount).toBe(0);
+    expect(after.markAuthorsCount).toBe(0);
+  });
+
+  // --- Audit #6: Chained /Next actions & javascript: URIs ---
+  it("detects and removes chained /Next JavaScript actions and javascript: URIs", async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 300]);
+
+    const jsNext = doc.context.register(
+      doc.context.obj({
+        S: PDFName.of("JavaScript"),
+        JS: PDFString.of("app.alert('boom')"),
+      })
+    );
+    const goToLink = doc.context.register(
+      doc.context.obj({
+        Type: PDFName.of("Annot"),
+        Subtype: PDFName.of("Link"),
+        Rect: [10, 10, 100, 30],
+        A: doc.context.obj({
+          S: PDFName.of("GoTo"),
+          D: [page.ref, PDFName.of("Fit")],
+          Next: jsNext,
+        }),
+      })
+    );
+    const jsUriLink = doc.context.register(
+      doc.context.obj({
+        Type: PDFName.of("Annot"),
+        Subtype: PDFName.of("Link"),
+        Rect: [10, 50, 100, 70],
+        A: doc.context.obj({
+          S: PDFName.of("URI"),
+          URI: PDFString.of("  JavaScript:alert(1)"),
+        }),
+      })
+    );
+    page.node.set(PDFName.of("Annots"), doc.context.obj([goToLink, jsUriLink]));
+
+    const beforeBytes = await doc.save();
+    const before = await scanPdf("js-chain", beforeBytes);
+    expect(before.hasJavascript).toBe(true);
+
+    cleanHiddenData(doc, { javascript: true });
+    const goToDict = doc.context.lookupMaybe(goToLink, PDFDict)!;
+    const goToAction = goToDict.lookupMaybe(PDFName.of("A"), PDFDict)!;
+    expect(goToAction.get(PDFName.of("S"))).toBe(PDFName.of("GoTo"));
+    expect(goToAction.has(PDFName.of("Next"))).toBe(false);
+
+    const jsUriDict = doc.context.lookupMaybe(jsUriLink, PDFDict)!;
+    expect(jsUriDict.has(PDFName.of("A"))).toBe(false);
+
+    const after = await scanPdf("js-chain-clean", await doc.save());
+    expect(after.hasJavascript).toBe(false);
   });
 });

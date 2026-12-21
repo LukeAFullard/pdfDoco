@@ -24,7 +24,7 @@ import { embedInvisibleTextLayer } from "./invisibleTextLayer";
 import { rotateRectAroundCenter } from "./cleanScan";
 import { safeDpiForSize } from "./renderPage";
 import { verifyRedactionInWorker } from "./liteparseClient";
-import { preserveOcProperties } from "./ocProperties";
+import { preserveOcProperties, tagSourceOcgs } from "./ocProperties";
 import { finalizeAndSavePdf, type FinalizeReport } from "./finalizeExport";
 import {
   collectOutlineItems,
@@ -240,16 +240,25 @@ export async function exportAndVerifyRedactedPdf(
     finalized.bytes,
     phrases,
     survivingBookmarks,
-    verifyBytes
+    verifyBytes,
+    finalized.report.stampedTextsByPage
   );
   return { ...verified, finalizeReport: finalized.report };
+}
+
+function removeOnce(haystack: string, needle: string): string {
+  if (!needle) return haystack;
+  const idx = haystack.indexOf(needle);
+  if (idx === -1) return haystack;
+  return haystack.slice(0, idx) + haystack.slice(idx + needle.length);
 }
 
 async function verifyRedactedBytes(
   bytes: Uint8Array,
   phrases: Array<{ outPage: number; text: string }>,
   survivingBookmarks: string[],
-  verifyBytes: VerifyBytesFn
+  verifyBytes: VerifyBytesFn,
+  stampedTextsByPage?: string[][]
 ): Promise<{ bytes: Uint8Array; check: LeakCheck; phrasesChecked: string[] }> {
   const phrasesChecked = [...new Set(phrases.map((p) => p.text))];
   if (phrases.length === 0) {
@@ -277,9 +286,13 @@ async function verifyRedactedBytes(
   // Proof: re-parse the ACTUAL exported bytes
   const verified = await verifyBytes(bytes);
   const pageCount = Math.max(verified.pageTexts.length, verified.pageExtraTexts?.length ?? 0);
-  const pageCombined = Array.from({ length: pageCount }, (_, i) =>
-    norm([verified.pageTexts[i] ?? "", verified.pageExtraTexts?.[i] ?? ""].join("\n"))
-  );
+  const pageCombined = Array.from({ length: pageCount }, (_, i) => {
+    let combined = norm([verified.pageTexts[i] ?? "", verified.pageExtraTexts?.[i] ?? ""].join("\n"));
+    for (const stamped of stampedTextsByPage?.[i] ?? []) {
+      combined = removeOnce(combined, norm(stamped));
+    }
+    return combined;
+  });
   const docMetaText = norm([verified.metaText, ...infoTexts, ...survivingBookmarks].join("\n"));
 
   const seenElsewhere = new Set<string>();
@@ -621,6 +634,7 @@ export async function exportGroupWithRedactions(
       updateMetadata: false,
     });
     loadedPdfs.set(sourceId, srcDoc);
+    tagSourceOcgs(srcDoc, sourceId);
     copiedQueues.set(sourceId, await out.copyPages(srcDoc, indices));
   }
 
@@ -850,7 +864,7 @@ export async function exportGroupWithRedactions(
   }
 
   // Preserve off-by-default OCG layers on untouched copied pages (Checkpoint #4)
-  preserveOcProperties(out, loadedPdfs, seenSourceIds);
+  preserveOcProperties(out);
 
   const finalized = await finalizeAndSavePdf(out, {
     stamps: finalizeOpts?.stamps,
@@ -868,7 +882,8 @@ export async function exportGroupWithRedactions(
     finalized.bytes,
     phrases,
     survivingBookmarks,
-    verifyBytes
+    verifyBytes,
+    finalized.report.stampedTextsByPage
   );
   return { ...verified, finalizeReport: finalized.report };
 }

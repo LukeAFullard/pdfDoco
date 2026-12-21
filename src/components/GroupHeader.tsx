@@ -10,6 +10,7 @@ interface GroupHeaderProps {
   scanCount: number;
   ocrPendingCount: number;
   xrayBadgeLabel?: string;
+  xrayBadgeTone?: "amber" | "neutral";
   dragHandleProps?: Record<string, unknown>;
   onRename: (name: string) => void;
   onDownload: () => void;
@@ -28,6 +29,7 @@ export function GroupHeader({
   scanCount,
   ocrPendingCount,
   xrayBadgeLabel,
+  xrayBadgeTone = "amber",
   dragHandleProps,
   onRename,
   onDownload,
@@ -154,7 +156,11 @@ export function GroupHeader({
             type="button"
             onClick={onOpenXRay}
             title="Inspect hidden metadata, location, and edit history"
-            className="inline-flex items-center gap-1 rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] font-medium text-near hover:bg-near/20"
+            className={
+              xrayBadgeTone === "neutral"
+                ? "inline-flex items-center gap-1 rounded-control border border-line bg-page px-1.5 py-0.5 text-[11px] font-medium text-ink-soft hover:border-cobalt hover:text-ink"
+                : "inline-flex items-center gap-1 rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] font-medium text-near hover:bg-near/20"
+            }
           >
             <ShieldAlert className="h-3 w-3" />
             {xrayBadgeLabel}
