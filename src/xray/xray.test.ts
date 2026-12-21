@@ -397,6 +397,127 @@ describe("Privacy X-Ray (4.5)", () => {
     ).toBe(true);
   });
 
+  async function buildSignedBaseWithAmount() {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 300]);
+    const sig1VRef = doc.context.register(
+      doc.context.obj({
+        Type: PDFName.of("Sig"),
+        Name: PDFString.of("Alice"),
+        M: PDFString.of("D:20260101120000Z"),
+        ByteRange: [0, 100, 200, 999999],
+      })
+    );
+    const sig1FieldRef = doc.context.register(
+      doc.context.obj({
+        FT: PDFName.of("Sig"),
+        T: PDFString.of("Sig1"),
+        V: sig1VRef,
+      })
+    );
+    const amountFieldRef = doc.context.register(
+      doc.context.obj({
+        FT: PDFName.of("Tx"),
+        T: PDFString.of("Amount"),
+        V: PDFString.of("100"),
+      })
+    );
+    const acroRef = doc.context.register(
+      doc.context.obj({ Fields: [sig1FieldRef, amountFieldRef] })
+    );
+    doc.catalog.set(PDFName.of("AcroForm"), acroRef);
+
+    const raw = await doc.save({ useObjectStreams: false });
+    const text = new TextDecoder("latin1").decode(raw);
+    const sig1TailLen = String(raw.byteLength - 200).padStart(6, "0");
+    const bytes = toLatin1Bytes(text.replace("999999", sig1TailLen));
+
+    const maxObjNum = Math.max(
+      ...[...doc.context.enumerateIndirectObjects()].map(([r]) => r.objectNumber)
+    );
+    return {
+      bytes,
+      rootObjNum: getCatalogObjNum(doc),
+      acroObjNum: acroRef.objectNumber,
+      sig1FieldObjNum: sig1FieldRef.objectNumber,
+      amountFieldObjNum: amountFieldRef.objectNumber,
+      nextObjNum: maxObjNum + 1,
+      xrefOffset: findLastStartXref(bytes),
+    };
+  }
+
+  it("flags edits packed inside an /ObjStm after signing as changed after signing (3a)", async () => {
+    const base = await buildSignedBaseWithAmount();
+    const incDoc = await PDFDocument.load(base.bytes, {
+      forIncrementalUpdate: true,
+      updateMetadata: false,
+    });
+    const acro = incDoc.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict)!;
+    const fields = acro.lookupMaybe(PDFName.of("Fields"), PDFArray)!;
+    const amount = incDoc.context.lookupMaybe(fields.get(1), PDFDict)!;
+    amount.set(PDFName.of("V"), PDFString.of("999999"));
+    const updatedBytes = await incDoc.commit({ useObjectStreams: true });
+
+    const rep = await scanPdf("objstm-edit", updatedBytes);
+    expect(rep.signatures).toHaveLength(1);
+    expect(rep.signatures[0].changedAfterSigning).toBe(true);
+    expect(rep.signatures[0].postSignEvents?.some((e) => e.kind === "content-changed")).toBe(true);
+    expect(rep.findings.some((f) => f.id === "history.changedAfterSigning")).toBe(true);
+  });
+
+  it("flags a countersignature revision that also modifies a form field (3b)", async () => {
+    const base = await buildSignedBaseWithAmount();
+    const reloaded = await PDFDocument.load(base.bytes, { updateMetadata: false });
+    const pagesRef = reloaded.catalog.get(PDFName.of("Pages"))!.toString();
+
+    const sig2VNum = base.nextObjNum;
+    const sig2FieldNum = base.nextObjNum + 1;
+    const placeholderLen = "000000";
+
+    const inc = appendIncrementalUpdate(
+      base.bytes,
+      [
+        {
+          objNum: base.amountFieldObjNum,
+          body: `<< /FT /Tx /T (Amount) /V (999999) >>`,
+        },
+        {
+          objNum: sig2VNum,
+          body: `<< /Type /Sig /Name (Bob) /M (D:20260102120000Z) /ByteRange [0 100 200 ${placeholderLen}] >>`,
+        },
+        {
+          objNum: sig2FieldNum,
+          body: `<< /FT /Sig /T (Sig2) /V ${sig2VNum} 0 R >>`,
+        },
+        {
+          objNum: base.acroObjNum,
+          body: `<< /Fields [${base.sig1FieldObjNum} 0 R ${base.amountFieldObjNum} 0 R ${sig2FieldNum} 0 R] >>`,
+        },
+        {
+          objNum: base.rootObjNum,
+          body: `<< /Type /Catalog /Pages ${pagesRef} /AcroForm ${base.acroObjNum} 0 R >>`,
+        },
+      ],
+      base.xrefOffset,
+      `${base.rootObjNum} 0 R`,
+      sig2FieldNum + 1
+    );
+
+    const incText = new TextDecoder("latin1").decode(inc.bytes);
+    const sig2TailLen = String(inc.bytes.byteLength - 200).padStart(placeholderLen.length, "0");
+    const finalBytes = toLatin1Bytes(
+      incText.replace(`[0 100 200 ${placeholderLen}]`, `[0 100 200 ${sig2TailLen}]`)
+    );
+
+    const rep = await scanPdf("countersig-plus-edit", finalBytes);
+    expect(rep.signatures).toHaveLength(2);
+    const alice = rep.signatures.find((s) => s.signerName === "Alice");
+    expect(alice).toBeDefined();
+    expect(alice!.changedAfterSigning).toBe(true);
+    expect(alice!.postSignEvents?.some((e) => e.kind === "content-changed")).toBe(true);
+    expect(rep.findings.some((f) => f.id === "history.changedAfterSigning")).toBe(true);
+  });
+
   // --- Audit #4: Preserve visible markup annotations ---
   it("removes sticky notes but keeps visible Ink and Stamp annotations without author metadata", async () => {
     const doc = await PDFDocument.create();

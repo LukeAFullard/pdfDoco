@@ -301,43 +301,53 @@ function collectSigRelatedRefs(doc: PDFDocument): Set<string> {
   return allowed;
 }
 
-/**
- * Extracts indirect object refs `(objNum, gen)` defined at top level inside an
- * incremental PDF slice, skipping `stream ... endstream` bodies.
- */
-function extractUpdatedObjectRefs(slice: Uint8Array): PDFRef[] {
-  const text = decodeLatin1(slice);
-  const refs: PDFRef[] = [];
-  const objRe = /(?:^|[\r\n])(\d+)\s+(\d+)\s+obj(?:\s|<<|\[|\(|\/|$)/g;
-  let pos = 0;
-
-  while (pos < text.length) {
-    objRe.lastIndex = pos;
-    const match = objRe.exec(text);
-    if (!match) break;
-
-    const objNum = Number(match[1]);
-    const gen = Number(match[2]);
-    if (Number.isFinite(objNum) && Number.isFinite(gen)) {
-      refs.push(PDFRef.of(objNum, gen));
-    }
-
-    const afterObj = match.index + match[0].length;
-    const endObjIdx = text.indexOf("endobj", afterObj);
-    const streamIdx = text.indexOf("stream", afterObj);
-
-    if (streamIdx !== -1 && (endObjIdx === -1 || streamIdx < endObjIdx)) {
-      const endStreamIdx = text.indexOf("endstream", streamIdx + 6);
-      if (endStreamIdx !== -1) {
-        const nextEndObj = text.indexOf("endobj", endStreamIdx + 9);
-        pos = nextEndObj !== -1 ? nextEndObj + 6 : endStreamIdx + 9;
-        continue;
-      }
-    }
-    pos = endObjIdx !== -1 ? endObjIdx + 6 : afterObj;
+function canonicalPdfString(obj: PDFObject | undefined): string {
+  if (!obj) return "";
+  if (obj instanceof PDFDict) {
+    const entries = [...obj.entries()].sort((a, b) =>
+      a[0].decodeText().localeCompare(b[0].decodeText())
+    );
+    return `<<${entries.map(([k, v]) => `${k.decodeText()}:${canonicalPdfString(v)}`).join(",")}>>`;
   }
+  if (obj instanceof PDFArray) {
+    const items: string[] = [];
+    for (let i = 0; i < obj.size(); i++) {
+      items.push(canonicalPdfString(obj.get(i)));
+    }
+    return `[${items.join(",")}]`;
+  }
+  return obj.toString();
+}
 
-  return refs;
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function pdfObjectsEqual(a: PDFObject | undefined, b: PDFObject | undefined): boolean {
+  if (!a || !b) return a === b;
+  if (a instanceof PDFRawStream && b instanceof PDFRawStream) {
+    return (
+      canonicalPdfString(a.dict) === canonicalPdfString(b.dict) &&
+      bytesEqual(a.contents, b.contents)
+    );
+  }
+  if (a instanceof PDFStream && b instanceof PDFStream) {
+    return (
+      canonicalPdfString(a.dict) === canonicalPdfString(b.dict) &&
+      bytesEqual(a.getContents(), b.getContents())
+    );
+  }
+  return canonicalPdfString(a) === canonicalPdfString(b);
+}
+
+function isContainerStream(obj: PDFObject | undefined): boolean {
+  if (!(obj instanceof PDFRawStream)) return false;
+  const t = obj.dict.get(PDFName.of("Type"));
+  return t === PDFName.of("XRef") || t === PDFName.of("ObjStm");
 }
 
 function serializeInfoMap(doc: PDFDocument): string {
@@ -346,7 +356,7 @@ function serializeInfoMap(doc: PDFDocument): string {
   const pairs: string[] = [];
   for (const [k, v] of info.entries()) {
     const resolved = doc.context.lookup(v);
-    pairs.push(`${k.decodeText()}=${resolved?.toString() ?? ""}`);
+    pairs.push(`${k.decodeText()}=${canonicalPdfString(resolved)}`);
   }
   pairs.sort();
   return pairs.join("\n");
@@ -362,7 +372,7 @@ function compareNonAllowedCatalogKeys(prevDoc: PDFDocument, currDoc: PDFDocument
     if (ALLOWED_CATALOG_KEYS.has(key)) continue;
     const p = prevCat.get(PDFName.of(key));
     const c = currCat.get(PDFName.of(key));
-    if ((p?.toString() ?? "") !== (c?.toString() ?? "")) {
+    if (canonicalPdfString(p) !== canonicalPdfString(c)) {
       return false;
     }
   }
@@ -376,7 +386,11 @@ function isSigAnnot(annot: PDFDict): boolean {
   return parent?.get(PDFName.of("FT")) === PDFName.of("Sig");
 }
 
-function pagesContentUnchanged(prevDoc: PDFDocument, currDoc: PDFDocument): boolean {
+function pagesContentUnchanged(
+  prevDoc: PDFDocument,
+  currDoc: PDFDocument,
+  allowedRefs: Set<string>
+): boolean {
   const prevPages = prevDoc.getPages();
   const currPages = currDoc.getPages();
   if (prevPages.length !== currPages.length) return false;
@@ -384,28 +398,134 @@ function pagesContentUnchanged(prevDoc: PDFDocument, currDoc: PDFDocument): bool
   for (let i = 0; i < prevPages.length; i++) {
     const pNode = prevPages[i].node;
     const cNode = currPages[i].node;
-    for (const k of ["Contents", "MediaBox", "CropBox", "Rotate", "Resources"]) {
-      const pv = pNode.get(PDFName.of(k));
-      const cv = cNode.get(PDFName.of(k));
-      if ((pv?.toString() ?? "") !== (cv?.toString() ?? "")) {
+
+    const keys = new Set<string>();
+    for (const [k] of pNode.entries()) keys.add(k.decodeText());
+    for (const [k] of cNode.entries()) keys.add(k.decodeText());
+    for (const k of keys) {
+      if (k === "Annots") continue;
+      if (
+        canonicalPdfString(pNode.get(PDFName.of(k))) !==
+        canonicalPdfString(cNode.get(PDFName.of(k)))
+      ) {
         return false;
       }
     }
+
+    const pAnnotsRaw = pNode.get(PDFName.of("Annots"));
+    const cAnnotsRaw = cNode.get(PDFName.of("Annots"));
     const pAnnots = pNode.lookupMaybe(PDFName.of("Annots"), PDFArray);
     const cAnnots = cNode.lookupMaybe(PDFName.of("Annots"), PDFArray);
+
     const pSet = new Set<string>();
     if (pAnnots) {
-      for (let j = 0; j < pAnnots.size(); j++) pSet.add(pAnnots.get(j).toString());
+      for (let j = 0; j < pAnnots.size(); j++) {
+        pSet.add(canonicalPdfString(pAnnots.get(j)));
+      }
     }
+    const cSet = new Set<string>();
+    let addedSigAnnot = false;
     if (cAnnots) {
       for (let j = 0; j < cAnnots.size(); j++) {
         const raw = cAnnots.get(j);
-        if (pSet.has(raw.toString())) continue;
+        const key = canonicalPdfString(raw);
+        cSet.add(key);
+        if (pSet.has(key)) continue;
         const d = currDoc.context.lookupMaybe(raw, PDFDict);
         if (!d || !isSigAnnot(d)) return false;
+        addedSigAnnot = true;
+      }
+    }
+    for (const prevKey of pSet) {
+      if (!cSet.has(prevKey)) return false;
+    }
+
+    if (
+      addedSigAnnot ||
+      canonicalPdfString(pAnnotsRaw) !== canonicalPdfString(cAnnotsRaw)
+    ) {
+      if (currPages[i].ref) allowedRefs.add(currPages[i].ref.toString());
+      if (cAnnotsRaw instanceof PDFRef) allowedRefs.add(cAnnotsRaw.toString());
+    }
+  }
+  return true;
+}
+
+function isSigFieldTree(
+  doc: PDFDocument,
+  raw: PDFObject,
+  visited = new Set<string>()
+): boolean {
+  if (raw instanceof PDFRef) {
+    const key = raw.toString();
+    if (visited.has(key)) return true;
+    visited.add(key);
+  }
+  const dict = doc.context.lookupMaybe(raw, PDFDict);
+  if (!dict) return false;
+  if (dict.get(PDFName.of("FT")) === PDFName.of("Sig")) return true;
+  const kids = dict.lookupMaybe(PDFName.of("Kids"), PDFArray);
+  if (!kids || kids.size() === 0) return false;
+  for (let i = 0; i < kids.size(); i++) {
+    if (!isSigFieldTree(doc, kids.get(i), visited)) return false;
+  }
+  return true;
+}
+
+function acroFormOnlyAddsSignatures(
+  prevDoc: PDFDocument,
+  currDoc: PDFDocument,
+  allowedRefs: Set<string>
+): boolean {
+  const prevAcroRaw = prevDoc.catalog.get(PDFName.of("AcroForm"));
+  const currAcroRaw = currDoc.catalog.get(PDFName.of("AcroForm"));
+  const prevAcro = prevDoc.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+  const currAcro = currDoc.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+
+  if (!currAcro) return !prevAcro;
+
+  if (prevAcro) {
+    const keys = new Set<string>();
+    for (const [k] of prevAcro.entries()) keys.add(k.decodeText());
+    for (const [k] of currAcro.entries()) keys.add(k.decodeText());
+    for (const k of keys) {
+      if (k === "Fields" || k === "SigFlags") continue;
+      if (
+        canonicalPdfString(prevAcro.get(PDFName.of(k))) !==
+        canonicalPdfString(currAcro.get(PDFName.of(k)))
+      ) {
+        return false;
       }
     }
   }
+
+  const prevFields = prevAcro?.lookupMaybe(PDFName.of("Fields"), PDFArray);
+  const currFieldsRaw = currAcro.get(PDFName.of("Fields"));
+  const currFields = currAcro.lookupMaybe(PDFName.of("Fields"), PDFArray);
+
+  const prevSet = new Set<string>();
+  if (prevFields) {
+    for (let i = 0; i < prevFields.size(); i++) {
+      prevSet.add(canonicalPdfString(prevFields.get(i)));
+    }
+  }
+  const currSet = new Set<string>();
+  if (currFields) {
+    for (let i = 0; i < currFields.size(); i++) {
+      const raw = currFields.get(i);
+      const key = canonicalPdfString(raw);
+      currSet.add(key);
+      if (prevSet.has(key)) continue;
+      if (!isSigFieldTree(currDoc, raw)) return false;
+    }
+  }
+  for (const prevKey of prevSet) {
+    if (!currSet.has(prevKey)) return false;
+  }
+
+  if (currAcroRaw instanceof PDFRef) allowedRefs.add(currAcroRaw.toString());
+  if (currFieldsRaw instanceof PDFRef) allowedRefs.add(currFieldsRaw.toString());
+  if (prevAcroRaw instanceof PDFRef) allowedRefs.add(prevAcroRaw.toString());
   return true;
 }
 
@@ -413,6 +533,9 @@ function pagesContentUnchanged(prevDoc: PDFDocument, currDoc: PDFDocument): bool
  * Returns true when an incremental save revision between `prevEnd` and `currEnd`
  * only adds/updates validation data (`/DSS`, `/VRI`, `/Perms`), `/Extensions`,
  * or new signature fields/widgets without altering document content or `/Info`.
+ *
+ * Compares every unpacked indirect object in `prevDoc` vs `currDoc` (never relying
+ * on byte-slice regex scanning), so changes stored inside `/ObjStm` streams are caught.
  */
 async function isValidationDataOnlyRevision(
   bytes: Uint8Array,
@@ -421,15 +544,17 @@ async function isValidationDataOnlyRevision(
   password?: string
 ): Promise<boolean> {
   if (prevEnd <= 0 || currEnd <= prevEnd) return false;
+  const prevSlice = bytes.subarray(0, prevEnd);
+  const currSlice = bytes.subarray(0, currEnd);
   let prevDoc: PDFDocument;
   let currDoc: PDFDocument;
   try {
-    prevDoc = await PDFDocument.load(bytes.subarray(0, prevEnd), {
+    prevDoc = await PDFDocument.load(prevSlice, {
       password: password ?? "",
       ignoreEncryption: false,
       updateMetadata: false,
     });
-    currDoc = await PDFDocument.load(bytes.subarray(0, currEnd), {
+    currDoc = await PDFDocument.load(currSlice, {
       password: password ?? "",
       ignoreEncryption: false,
       updateMetadata: false,
@@ -437,13 +562,11 @@ async function isValidationDataOnlyRevision(
   } catch {
     return false;
   }
+  recoverMissingTrailerRefs(prevDoc, prevSlice);
+  recoverMissingTrailerRefs(currDoc, currSlice);
 
   if (!compareNonAllowedCatalogKeys(prevDoc, currDoc)) return false;
   if (serializeInfoMap(prevDoc) !== serializeInfoMap(currDoc)) return false;
-  if (!pagesContentUnchanged(prevDoc, currDoc)) return false;
-
-  const updatedRefs = extractUpdatedObjectRefs(bytes.subarray(prevEnd, currEnd));
-  if (updatedRefs.length === 0) return false;
 
   const allowedRefs = new Set<string>();
   const rootRef = currDoc.context.trailerInfo.Root;
@@ -457,23 +580,33 @@ async function isValidationDataOnlyRevision(
     allowedRefs.add(refKey);
   }
 
-  for (const ref of updatedRefs) {
-    const key = ref.toString();
-    if (allowedRefs.has(key)) continue;
-    const obj = currDoc.context.lookup(ref);
-    if (obj instanceof PDFRawStream) {
-      const t = obj.dict.get(PDFName.of("Type"));
-      if (t === PDFName.of("XRef") || t === PDFName.of("ObjStm")) continue;
-    }
-    if (obj instanceof PDFDict) {
-      const t = obj.get(PDFName.of("Type"));
+  if (!pagesContentUnchanged(prevDoc, currDoc, allowedRefs)) return false;
+  if (!acroFormOnlyAddsSignatures(prevDoc, currDoc, allowedRefs)) return false;
+
+  let changedCount = 0;
+  for (const [ref, currObj] of currDoc.context.enumerateIndirectObjects()) {
+    if (isContainerStream(currObj)) continue;
+    const prevObj = prevDoc.context.lookup(ref);
+    if (prevObj && pdfObjectsEqual(prevObj, currObj)) continue;
+
+    changedCount++;
+    if (allowedRefs.has(ref.toString())) continue;
+    if (currObj instanceof PDFDict) {
+      const t = currObj.get(PDFName.of("Type"));
       if (t === PDFName.of("DSS") || t === PDFName.of("Sig")) continue;
-      if (obj.get(PDFName.of("FT")) === PDFName.of("Sig")) continue;
+      if (currObj.get(PDFName.of("FT")) === PDFName.of("Sig")) continue;
     }
     return false;
   }
 
-  return true;
+  for (const [ref, prevObj] of prevDoc.context.enumerateIndirectObjects()) {
+    if (isContainerStream(prevObj)) continue;
+    if (currDoc.context.lookup(ref) !== undefined) continue;
+    if (allowedRefs.has(ref.toString())) continue;
+    return false;
+  }
+
+  return changedCount > 0;
 }
 
 /**
@@ -567,15 +700,19 @@ export async function findSignatures(
               other.signedByteLength > sig.signedByteLength &&
               Math.abs(other.signedByteLength - rev.byteLength) <= 2
           );
-          if (matchingSig) {
+          const onlyAllowedChanges = await isValidationDataOnlyRevision(
+            bytes,
+            prevEnd,
+            rev.byteLength,
+            password
+          );
+          if (matchingSig && onlyAllowedChanges) {
             postSignEvents.push({
               kind: "countersigned",
               signerName: matchingSig.signerName,
               byteLength: rev.byteLength,
             });
-          } else if (
-            await isValidationDataOnlyRevision(bytes, prevEnd, rev.byteLength, password)
-          ) {
+          } else if (!matchingSig && onlyAllowedChanges) {
             postSignEvents.push({
               kind: "validation-data",
               byteLength: rev.byteLength,
@@ -585,6 +722,13 @@ export async function findSignatures(
               kind: "content-changed",
               byteLength: rev.byteLength,
             });
+            if (matchingSig) {
+              postSignEvents.push({
+                kind: "countersigned",
+                signerName: matchingSig.signerName,
+                byteLength: rev.byteLength,
+              });
+            }
           }
           prevEnd = rev.byteLength;
         }
