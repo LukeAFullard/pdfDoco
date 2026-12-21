@@ -8,6 +8,7 @@ interface SearchBarProps {
   output: SearchOutput;
   ocrProgress: { current: number; total: number } | null;
   onChangeQuery: (q: string) => void;
+  onFocusSearch?: () => void;
   onSelectMatchingPages: () => void;
   onJumpToHit: (pageId: string) => void;
   onMakeSearchable: () => void;
@@ -21,6 +22,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
     output,
     ocrProgress,
     onChangeQuery,
+    onFocusSearch,
     onSelectMatchingPages,
     onJumpToHit,
     onMakeSearchable,
@@ -41,6 +43,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
             ref={inputRef}
             type="text"
             value={query}
+            onFocus={onFocusSearch}
             onChange={(e) => {
               onChangeQuery(e.target.value);
               if (!expanded) setExpanded(true);

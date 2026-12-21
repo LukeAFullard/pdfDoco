@@ -24,6 +24,7 @@ interface CompareViewProps {
   sources: Record<string, SourceFile>;
   onAddFiles: () => void;
   onDropFiles: (files: FileList) => void;
+  onEnsureSourcesParsed?: (sourceIds: string[]) => Promise<unknown>;
 }
 
 function ComparePageCanvas({
@@ -176,7 +177,13 @@ function unOcrdScanRatio(group: DocGroup | undefined, sources: Record<string, So
   return unocrd / group.pages.length;
 }
 
-export function CompareView({ groups, sources, onAddFiles, onDropFiles }: CompareViewProps) {
+export function CompareView({
+  groups,
+  sources,
+  onAddFiles,
+  onDropFiles,
+  onEnsureSourcesParsed,
+}: CompareViewProps) {
   const [groupAId, setGroupAId] = useState<string>(() => groups[0]?.id ?? "");
   const [groupBId, setGroupBId] = useState<string>(() => groups[1]?.id ?? "");
   const [diffMode, setDiffMode] = useState<DiffMode>("text");
@@ -222,6 +229,21 @@ export function CompareView({ groups, sources, onAddFiles, onDropFiles }: Compar
     }
     return { hasPending, failedName };
   }, [groupA, groupB, sources]);
+
+  useEffect(() => {
+    if (diffMode !== "text" || !groupA || !groupB || !onEnsureSourcesParsed) return;
+    const usedIds = new Set<string>([
+      ...groupA.pages.map((p) => p.sourceId),
+      ...groupB.pages.map((p) => p.sourceId),
+    ]);
+    const idleIds = [...usedIds].filter((id) => {
+      const s = sources[id];
+      return s && s.kind === "pdf" && (!s.parseStatus || s.parseStatus === "idle");
+    });
+    if (idleIds.length > 0) {
+      void onEnsureSourcesParsed(idleIds);
+    }
+  }, [diffMode, groupA, groupB, sources, onEnsureSourcesParsed]);
 
   const showScanHint = useMemo(() => {
     return unOcrdScanRatio(groupA, sources) > 0.5 || unOcrdScanRatio(groupB, sources) > 0.5;

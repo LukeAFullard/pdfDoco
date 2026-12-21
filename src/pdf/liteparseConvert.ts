@@ -172,8 +172,20 @@ export function convertLiteParsePage(
 }
 
 export function convertComplexity(s: PageComplexityStats): PageSignals {
+  const hasUsableInvisibleTextLayer =
+    s.fullPageImage &&
+    !s.isGarbled &&
+    s.textLength >= 40 &&
+    s.reasons.includes("invisible-text-layer");
+  const isCleanTextOnlyPage =
+    !s.fullPageImage &&
+    !s.hasSubstantialImages &&
+    s.imageBlockCount === 0 &&
+    s.imageCoverage === 0 &&
+    !s.isGarbled &&
+    s.textLength > 0;
   return {
-    needsOcr: s.needsOcr,
+    needsOcr: hasUsableInvisibleTextLayer || isCleanTextOnlyPage ? false : s.needsOcr,
     fullPageImage: s.fullPageImage,
     textLength: s.textLength,
     reasons: s.reasons,

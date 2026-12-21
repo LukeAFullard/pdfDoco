@@ -277,3 +277,73 @@ export function startRenderPdfPage(
     },
   };
 }
+
+/**
+ * Lightweight pdf.js-only scan detection run on drop so Clean Scan / Make searchable
+ * badges appear immediately without loading LiteParse WASM.
+ * Skips PDFs > 100 pages so large files stay instant on drop (LiteParse populates on first use).
+ */
+export async function detectPdfJsScanSignals(doc: PDFDocumentProxy): Promise<
+  Array<{
+    needsOcr: boolean;
+    fullPageImage: boolean;
+    textLength: number;
+    reasons: string[];
+  }>
+> {
+  if (doc.numPages > 100) return [];
+  const signals: Array<{
+    needsOcr: boolean;
+    fullPageImage: boolean;
+    textLength: number;
+    reasons: string[];
+  }> = [];
+
+  for (let i = 0; i < doc.numPages; i++) {
+    if (i > 0 && i % 10 === 0) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    const page = await doc.getPage(i + 1);
+    try {
+      const textContent = await page.getTextContent();
+      let textLength = 0;
+      for (const item of textContent.items) {
+        if ("str" in item && typeof item.str === "string") {
+          textLength += item.str.trim().length;
+        }
+      }
+
+      const opList = await page.getOperatorList();
+      let hasImage = false;
+      let hasInvisibleText = false;
+      for (let k = 0; k < opList.fnArray.length; k++) {
+        const fn = opList.fnArray[k];
+        if (
+          fn === pdfjsLib.OPS.paintImageXObject ||
+          fn === pdfjsLib.OPS.paintInlineImageXObject ||
+          fn === pdfjsLib.OPS.paintImageXObjectRepeat
+        ) {
+          hasImage = true;
+        } else if (fn === pdfjsLib.OPS.setTextRenderingMode) {
+          const args = opList.argsArray[k];
+          if (Array.isArray(args) && args[0] === 3) {
+            hasInvisibleText = true;
+          }
+        }
+      }
+
+      const fullPageImage = hasImage && (textLength < 20 || hasInvisibleText);
+      const needsOcr = hasImage && textLength < 20;
+      const reasons: string[] = [];
+      if (needsOcr) reasons.push("scanned");
+      else if (hasInvisibleText && hasImage) reasons.push("scan-with-text");
+      signals.push({ needsOcr, fullPageImage, textLength, reasons });
+    } catch {
+      signals.push({ needsOcr: false, fullPageImage: false, textLength: 0, reasons: [] });
+    } finally {
+      page.cleanup();
+    }
+  }
+
+  return signals;
+}

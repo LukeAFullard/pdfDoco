@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildTokens, computeWordDiff, extractDiffInputFromGroup, type SourceWord } from "./textDiffMapper";
+import {
+  buildTokens,
+  computeWindowedWordDiff,
+  computeWordDiff,
+  extractDiffInputFromGroup,
+  type SourceWord,
+} from "./textDiffMapper";
 import type { DocGroup, SourceFile } from "../state/types";
 
 function makeLineWords(line: string, y: number): SourceWord[] {
@@ -135,5 +141,31 @@ describe("textDiffMapper", () => {
     const res = computeWordDiff(buildTokens(pagesA), buildTokens(pagesB));
     expect(res.removed).toHaveLength(0);
     expect(res.added).toHaveLength(0);
+  });
+
+  it("keeps anchor-aligned windows synced after a 50-word insertion at the start of B", () => {
+    const baseWords = Array.from({ length: 200 }, (_, i) => `word${i}`);
+    const inserted = Array.from({ length: 50 }, (_, i) => `added${i}`);
+    const docA = [{ pageIndex: 0, words: makeLineWords(baseWords.join(" "), 0.1) }];
+    const docB = [{ pageIndex: 0, words: makeLineWords([...inserted, ...baseWords].join(" "), 0.1) }];
+
+    const res = computeWindowedWordDiff(buildTokens(docA), buildTokens(docB), 40);
+    expect(res.removed).toHaveLength(0);
+    expect(res.added).toHaveLength(50);
+    expect(res.added.map((t) => t.text)).toEqual(inserted);
+    expect(res.anchors.length).toBeGreaterThan(0);
+  });
+
+  it("keeps anchor-aligned windows synced after a 50-word deletion at the start of A", () => {
+    const baseWords = Array.from({ length: 200 }, (_, i) => `word${i}`);
+    const deleted = Array.from({ length: 50 }, (_, i) => `removed${i}`);
+    const docA = [{ pageIndex: 0, words: makeLineWords([...deleted, ...baseWords].join(" "), 0.1) }];
+    const docB = [{ pageIndex: 0, words: makeLineWords(baseWords.join(" "), 0.1) }];
+
+    const res = computeWindowedWordDiff(buildTokens(docA), buildTokens(docB), 40);
+    expect(res.added).toHaveLength(0);
+    expect(res.removed).toHaveLength(50);
+    expect(res.removed.map((t) => t.text)).toEqual(deleted);
+    expect(res.anchors.length).toBeGreaterThan(0);
   });
 });

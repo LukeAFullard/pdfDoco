@@ -90,6 +90,11 @@ export type WorkspaceAction =
       pages: ParsedLitePage[];
     }
   | {
+      type: "SET_SOURCE_SIGNALS";
+      sourceId: string;
+      signals: PageSignals[];
+    }
+  | {
       type: "SET_SOURCE_PARSE_STATUS";
       sourceId: string;
       status: "idle" | "parsing" | "done" | "error";
@@ -594,6 +599,21 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
             liteParsePages: nextMap,
             parseStatus: "done",
             parseError: undefined,
+          },
+        },
+      };
+    }
+
+    case "SET_SOURCE_SIGNALS": {
+      const src = state.sources[action.sourceId];
+      if (!src || src.parseStatus === "done") return state;
+      return {
+        ...state,
+        sources: {
+          ...state.sources,
+          [action.sourceId]: {
+            ...src,
+            signals: action.signals,
           },
         },
       };

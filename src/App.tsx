@@ -22,7 +22,13 @@ const QuickPeekModal = lazy(() =>
   import("./components/QuickPeekModal").then((m) => ({ default: m.QuickPeekModal }))
 );
 import { initialWorkspaceState, makeId, workspaceReducer } from "./state/workspaceReducer";
-import { cachePdfDoc, evictUnusedPdfDocs, loadPdfMetadata } from "./pdf/pdfjs";
+import {
+  cachePdfDoc,
+  detectPdfJsScanSignals,
+  evictUnusedPdfDocs,
+  getCachedPdfDoc,
+  loadPdfMetadata,
+} from "./pdf/pdfjs";
 import { parseDocumentInWorker } from "./pdf/liteparseClient";
 import { ingestImageFile } from "./pdf/imageInput";
 import {
@@ -335,12 +341,37 @@ export default function App() {
       if (entries.length > 0) {
         dispatch({ type: "ADD_FILES", entries, groupImagesTogether: true });
         for (const e of entries) {
-          kickOffBackgroundParse(e.source);
+          if (e.source.kind !== "pdf") continue;
+          const doc = getCachedPdfDoc(e.source.id);
+          if (!doc) continue;
+          void detectPdfJsScanSignals(doc)
+            .then((signals) => {
+              if (signals.length === 0) return;
+              if (sourcesRef.current[e.source.id]?.parseStatus === "done") return;
+              dispatch({ type: "SET_SOURCE_SIGNALS", sourceId: e.source.id, signals });
+            })
+            .catch(() => {
+              // ignore preliminary signal errors; LiteParse will run lazily on demand
+            });
         }
       }
     },
-    [ingestPdfFile, kickOffBackgroundParse, pushToast]
+    [ingestPdfFile, pushToast]
   );
+
+  // Lazily parse active PDF sources when the user starts typing a search query
+  useEffect(() => {
+    if (!searchQuery.trim()) return;
+    const idleIds = [
+      ...new Set(state.groups.flatMap((g) => g.pages.map((p) => p.sourceId))),
+    ].filter((id) => {
+      const s = state.sources[id];
+      return s && s.kind === "pdf" && (!s.parseStatus || s.parseStatus === "idle");
+    });
+    if (idleIds.length > 0) {
+      void ensureSourcesParsed(idleIds);
+    }
+  }, [searchQuery, state.groups, state.sources, ensureSourcesParsed]);
 
   // Global drag-and-drop listeners
   useEffect(() => {
@@ -531,7 +562,16 @@ export default function App() {
     async (pageIds: string[], packId: ModelPackId = "pp-ocrv6-tiny") => {
       const idSet = new Set(pageIds);
       const selected = flatPages.filter((fp) => idSet.has(fp.page.id)).map((fp) => fp.page);
-      const targets = selectPagesNeedingOcr(selected, state.sources);
+      const missingSignalIds = [...new Set(selected.map((p) => p.sourceId))].filter((id) => {
+        const s = sourcesRef.current[id];
+        return s && s.kind === "pdf" && !s.signals && s.parseStatus !== "done" && s.parseStatus !== "error";
+      });
+      let latestSources = state.sources;
+      if (missingSignalIds.length > 0) {
+        const parsed = await ensureSourcesParsed(missingSignalIds);
+        latestSources = parsed.sources;
+      }
+      const targets = selectPagesNeedingOcr(selected, latestSources);
       if (targets.length === 0) {
         pushToast("All selected pages already have searchable text", "info");
         return;
@@ -543,7 +583,7 @@ export default function App() {
       }
       await runOcrNow(pageIds, packId);
     },
-    [flatPages, state.sources, pushToast, runOcrNow]
+    [flatPages, state.sources, ensureSourcesParsed, pushToast, runOcrNow]
   );
 
   const handleCancelOcr = useCallback(() => {
@@ -564,14 +604,16 @@ export default function App() {
         const hasOcrOverlays = allExportPages.some((p) => Boolean(p.ocrOverlay?.length));
 
         let latestSources = state.sources;
-        if (hasRedactions) {
+        if (hasRedactions || hasCleanScans) {
           const parsed = await ensureSourcesParsed(allExportPages.map((p) => p.sourceId));
           latestSources = parsed.sources;
-          for (const f of parsed.failed) {
-            pushToast(
-              `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
-              "warning"
-            );
+          if (hasRedactions) {
+            for (const f of parsed.failed) {
+              pushToast(
+                `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
+                "warning"
+              );
+            }
           }
         }
 
@@ -666,15 +708,17 @@ export default function App() {
       const hasAnyOcr = state.groups.some((g) => g.pages.some((p) => Boolean(p.ocrOverlay?.length)));
 
       let latestSources = state.sources;
-      if (hasAnyRedact) {
+      if (hasAnyRedact || hasAnyClean) {
         const allIds = state.groups.flatMap((g) => g.pages.map((p) => p.sourceId));
         const parsed = await ensureSourcesParsed(allIds);
         latestSources = parsed.sources;
-        for (const f of parsed.failed) {
-          pushToast(
-            `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
-            "warning"
-          );
+        if (hasAnyRedact) {
+          for (const f of parsed.failed) {
+            pushToast(
+              `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
+              "warning"
+            );
+          }
         }
       }
 
@@ -826,6 +870,7 @@ export default function App() {
               sources={state.sources}
               onAddFiles={() => fileInputRef.current?.click()}
               onDropFiles={(files) => void handleFiles(files)}
+              onEnsureSourcesParsed={ensureSourcesParsed}
             />
           </Suspense>
         </ViewErrorBoundary>
@@ -838,6 +883,15 @@ export default function App() {
             output={searchOutput}
             ocrProgress={ocrProgress}
             onChangeQuery={setSearchQuery}
+            onFocusSearch={() => {
+              const idleIds = [
+                ...new Set(state.groups.flatMap((g) => g.pages.map((p) => p.sourceId))),
+              ].filter((id) => {
+                const s = state.sources[id];
+                return s && s.kind === "pdf" && (!s.parseStatus || s.parseStatus === "idle");
+              });
+              if (idleIds.length > 0) void ensureSourcesParsed(idleIds);
+            }}
             onSelectMatchingPages={() => {
               const ids = searchOutput.orderedHits.map((h) => h.pageId);
               dispatch({ type: "SELECT_IDS", pageIds: ids });

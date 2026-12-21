@@ -100,6 +100,26 @@ export function QuickPeekModal({
   }, [pages, entry]);
 
   useEffect(() => {
+    if (!onEnsureSourcesParsed || !entry) return;
+    const needsParse =
+      mode === "magic-copy" ||
+      mode === "crop" ||
+      mode === "redact" ||
+      (mode === "clean-scan" && source?.kind === "pdf" && !source.signals);
+    if (!needsParse) return;
+    const candidateIds = activeGroup
+      ? activeGroup.pages.map((p) => p.sourceId)
+      : [entry.page.sourceId];
+    const idleIds = [...new Set(candidateIds)].filter((id) => {
+      const s = sources[id];
+      return s && s.kind === "pdf" && (!s.parseStatus || s.parseStatus === "idle");
+    });
+    if (idleIds.length > 0) {
+      void onEnsureSourcesParsed(idleIds);
+    }
+  }, [mode, activeGroup, entry, source, sources, onEnsureSourcesParsed]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;

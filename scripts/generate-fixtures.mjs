@@ -336,10 +336,335 @@ async function generateFormFixture(fileName, label, defaultName) {
   save(fileName, await doc.save());
 }
 
+async function generateExpandedFixtures() {
+  // 10. content-table.pdf (5-row x 4-column table with rules)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+    const page = doc.addPage([612, 792]);
+
+    const xCols = [72, 232, 332, 432, 532];
+    const yRows = [680, 650, 620, 590, 560, 530];
+    const data = [
+      ["Item", "Q1", "Q2", "Total"],
+      ["Widgets", "120", "140", "260"],
+      ["Gadgets", "85", "95", "180"],
+      ["Services", "210", "240", "450"],
+      ["Totals", "415", "475", "890"],
+    ];
+
+    page.drawText("Quarterly Sales Summary", { x: 72, y: 715, size: 16, font: bold });
+    for (const y of yRows) {
+      page.drawLine({
+        start: { x: xCols[0], y },
+        end: { x: xCols[xCols.length - 1], y },
+        thickness: 1,
+        color: rgb(0.2, 0.2, 0.2),
+      });
+    }
+    for (const x of xCols) {
+      page.drawLine({
+        start: { x, y: yRows[0] },
+        end: { x, y: yRows[yRows.length - 1] },
+        thickness: 1,
+        color: rgb(0.2, 0.2, 0.2),
+      });
+    }
+    for (let r = 0; r < data.length; r++) {
+      const f = r === 0 || r === data.length - 1 ? bold : font;
+      for (let c = 0; c < data[r].length; c++) {
+        page.drawText(data[r][c], {
+          x: xCols[c] + 10,
+          y: yRows[r + 1] + 10,
+          size: 11,
+          font: f,
+        });
+      }
+    }
+    save("content-table.pdf", await doc.save());
+  }
+
+  // 11. content-math.pdf
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const mono = await doc.embedFont(StandardFonts.Courier);
+    const page = doc.addPage([612, 792]);
+    page.drawText("Physics and Calculus Notes", { x: 72, y: 720, size: 16, font });
+    page.drawText("E = mc^2", { x: 72, y: 660, size: 14, font: mono });
+    page.drawText("f(x) = (a + b) / c", { x: 72, y: 620, size: 14, font: mono });
+    page.drawText("sum_{i=1}^n x_i = 1", { x: 72, y: 580, size: 14, font: mono });
+    save("content-math.pdf", await doc.save());
+  }
+
+  // 12. content-cjk.pdf (minimal glyphless Type0 Identity-H font + /ToUnicode CMap)
+  {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([612, 792]);
+    const text = "東京都の報告書 2026年 売上合計";
+    const uniqueCps = [...new Set([...text].map((ch) => ch.codePointAt(0)))];
+    const cidByCp = new Map();
+    const mappings = [];
+    let cid = 1;
+    for (const cp of uniqueCps) {
+      cidByCp.set(cp, cid);
+      const cidHex = cid.toString(16).toUpperCase().padStart(4, "0");
+      const uniHex = cp.toString(16).toUpperCase().padStart(4, "0");
+      mappings.push(`<${cidHex}> <${uniHex}>`);
+      cid++;
+    }
+    const cmap = [
+      "/CIDInit /ProcSet findresource begin",
+      "12 dict begin",
+      "begincmap",
+      "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
+      "/CMapName /Adobe-Identity-UCS def",
+      "/CMapType 2 def",
+      "1 begincodespacerange",
+      "<0000> <FFFF>",
+      "endcodespacerange",
+      `${mappings.length} beginbfchar`,
+      ...mappings,
+      "endbfchar",
+      "endcmap",
+      "CMapName currentdict /CMap defineresource pop",
+      "end",
+      "end",
+    ].join("\n");
+
+    const toUnicodeRef = doc.context.register(doc.context.flateStream(cmap));
+    const fontDescRef = doc.context.register(
+      doc.context.obj({
+        Type: "FontDescriptor",
+        FontName: "FixtureCJK",
+        Flags: 4,
+        FontBBox: [0, 0, 1000, 1000],
+        ItalicAngle: 0,
+        Ascent: 800,
+        Descent: -200,
+        CapHeight: 700,
+        StemV: 80,
+      })
+    );
+    const descendantRef = doc.context.register(
+      doc.context.obj({
+        Type: "Font",
+        Subtype: "CIDFontType2",
+        BaseFont: "FixtureCJK",
+        CIDSystemInfo: doc.context.obj({
+          Registry: "Adobe",
+          Ordering: "Identity",
+          Supplement: 0,
+        }),
+        FontDescriptor: fontDescRef,
+        DW: 1000,
+        CIDToGIDMap: "Identity",
+      })
+    );
+    const type0Ref = doc.context.register(
+      doc.context.obj({
+        Type: "Font",
+        Subtype: "Type0",
+        BaseFont: "FixtureCJK",
+        Encoding: "Identity-H",
+        DescendantFonts: doc.context.obj([descendantRef]),
+        ToUnicode: toUnicodeRef,
+      })
+    );
+    const fontKey = page.node.newFontDictionary("FixtureCJK", type0Ref);
+    const hex = [...text]
+      .map((ch) => cidByCp.get(ch.codePointAt(0)).toString(16).toUpperCase().padStart(4, "0"))
+      .join("");
+    const contentStream = doc.context.flateStream(
+      `BT /${fontKey.decodeText()} 16 Tf 1 0 0 1 72 700 Tm <${hex}> Tj ET`
+    );
+    page.node.set(PDFName.of("Contents"), doc.context.register(contentStream));
+    save("content-cjk.pdf", await doc.save());
+  }
+
+  // 13. content-scan-with-text.pdf (full-page image + invisible 3 Tr scanner text layer)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const img = await doc.embedPng(makeSolidPng(300, 400, 246, 246, 242));
+    const page = doc.addPage([600, 800]);
+    page.drawImage(img, { x: 0, y: 0, width: 600, height: 800 });
+    const fontKey = page.node.newFontDictionary("FScan", font.ref);
+    const invStream = doc.context.flateStream(
+      [
+        "q BT 3 Tr",
+        `/${fontKey.decodeText()} 12 Tf`,
+        "1 0 0 1 72 700 Tm (Scanned Invoice 90210 billed to Acme Corporation for quarterly services.) Tj",
+        "1 0 0 1 72 678 Tm (Total amount due is 1450.00 dollars payable within thirty days.) Tj",
+        "ET Q",
+      ].join(" ")
+    );
+    page.node.addContentStream(doc.context.register(invStream));
+    save("content-scan-with-text.pdf", await doc.save());
+  }
+
+  // 14. security-signed.pdf (/FT /Sig signature widget + /SigFlags 3)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText("Digitally Signed Agreement", { x: 72, y: 700, size: 18, font });
+    page.drawText("Signed by: Example Authority", { x: 72, y: 660, size: 12, font });
+
+    const sigDict = doc.context.obj({
+      Type: "Sig",
+      Filter: "Adobe.PPKLite",
+      SubFilter: "adbe.pkcs7.detached",
+      Name: PDFString.of("Example Authority"),
+      M: PDFString.of("D:20260101000000Z"),
+      ByteRange: [0, 100, 200, 100],
+      Contents: PDFString.of("000000"),
+    });
+    const sigRef = doc.context.register(sigDict);
+    const widgetDict = doc.context.obj({
+      Type: "Annot",
+      Subtype: "Widget",
+      FT: "Sig",
+      T: PDFString.of("Signature1"),
+      Rect: [72, 580, 260, 625],
+      F: 132,
+      P: page.ref,
+      V: sigRef,
+    });
+    const widgetRef = doc.context.register(widgetDict);
+    page.node.set(PDFName.of("Annots"), doc.context.obj([widgetRef]));
+    const acroForm = doc.context.obj({
+      Fields: doc.context.obj([widgetRef]),
+      SigFlags: 3,
+    });
+    doc.catalog.set(PDFName.of("AcroForm"), doc.context.register(acroForm));
+    save("security-signed.pdf", await doc.save());
+  }
+
+  // 15. edge-incremental.pdf (two-revision incremental PDF with %%EOF twice)
+  {
+    const rev1Body = "BT /Helvetica 18 Tf 72 700 Td (OLD_SECRET_REV1) Tj ET\n";
+    const rev2Body = "BT /Helvetica 18 Tf 72 700 Td (PUBLIC_REV2_TEXT) Tj ET\n";
+    const objs = [
+      `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
+      `2 0 obj\n<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>\nendobj\n`,
+      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] /Resources << /Font << /Helvetica 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`,
+      `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
+      `5 0 obj\n<< /Length ${rev1Body.length} >>\nstream\n${rev1Body}endstream\nendobj\n`,
+    ];
+    let rev1 = "%PDF-1.6\n";
+    const offsets = [0];
+    for (const o of objs) {
+      offsets.push(Buffer.byteLength(rev1, "latin1"));
+      rev1 += o;
+    }
+    const xref1 = Buffer.byteLength(rev1, "latin1");
+    rev1 += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+    for (let i = 1; i < offsets.length; i++) {
+      rev1 += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+    }
+    rev1 += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref1}\n%%EOF\n`;
+
+    const offsetPage2 = Buffer.byteLength(rev1, "latin1");
+    const page2Obj = `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] /Resources << /Font << /Helvetica 4 0 R >> >> /Contents 6 0 R >>\nendobj\n`;
+    const offsetContents2 = offsetPage2 + Buffer.byteLength(page2Obj, "latin1");
+    const contents2Obj = `6 0 obj\n<< /Length ${rev2Body.length} >>\nstream\n${rev2Body}endstream\nendobj\n`;
+    const xref2 = offsetContents2 + Buffer.byteLength(contents2Obj, "latin1");
+    const pad10 = (n) => String(n).padStart(10, "0");
+
+    const rev2 =
+      page2Obj +
+      contents2Obj +
+      `xref\n3 1\n${pad10(offsetPage2)} 00000 n \n6 1\n${pad10(offsetContents2)} 00000 n \n` +
+      `trailer\n<< /Size 7 /Root 1 0 R /Prev ${xref1} >>\nstartxref\n${xref2}\n%%EOF\n`;
+
+    save("edge-incremental.pdf", Buffer.from(rev1 + rev2, "latin1"));
+  }
+
+  // 16. edge-broken-xref.pdf (startxref offset shifted by +17 bytes)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText("Recovered after broken xref", { x: 72, y: 700, size: 16, font });
+    const clean = await doc.save({ useObjectStreams: false });
+    const text = Buffer.from(clean).toString("latin1");
+    const broken = text.replace(
+      /startxref\s+(\d+)(\s+%%EOF\s*)$/,
+      (_, offset, tail) => `startxref\n${Number(offset) + 17}${tail}`
+    );
+    save("edge-broken-xref.pdf", Buffer.from(broken, "latin1"));
+  }
+
+  // 17. edge-linearized.pdf (valid minimal PDF with /Linearized 1 header object)
+  {
+    const objs = [
+      `1 0 obj\n<< /Linearized 1 /L 0 /H [ 0 0 ] /O 4 /E 0 /N 1 /T 0 >>\nendobj\n`,
+      `2 0 obj\n<< /Type /Catalog /Pages 3 0 R >>\nendobj\n`,
+      `3 0 obj\n<< /Type /Pages /Kids [ 4 0 R ] /Count 1 >>\nendobj\n`,
+      `4 0 obj\n<< /Type /Page /Parent 3 0 R /MediaBox [ 0 0 612 792 ] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>\nendobj\n`,
+      `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
+      (() => {
+        const s = "BT /F1 16 Tf 72 700 Td (Linearized Document Sample) Tj ET\n";
+        return `6 0 obj\n<< /Length ${s.length} >>\nstream\n${s}endstream\nendobj\n`;
+      })(),
+    ];
+    let pdf = "%PDF-1.6\n";
+    const offsets = [0];
+    for (const o of objs) {
+      offsets.push(Buffer.byteLength(pdf, "latin1"));
+      pdf += o;
+    }
+    const xrefPos = Buffer.byteLength(pdf, "latin1");
+    pdf += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+    for (let i = 1; i < offsets.length; i++) {
+      pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+    }
+    pdf += `trailer\n<< /Size ${offsets.length} /Root 2 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+    save("edge-linearized.pdf", Buffer.from(pdf, "latin1"));
+  }
+
+  // 18. forms-calculated.pdf (AcroForm with /CO calculation order + /AA /C JS action)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    const form = doc.getForm();
+
+    page.drawText("Calculated Invoice Form", { x: 72, y: 730, size: 18, font });
+    const qty = form.createTextField("qty");
+    qty.setText("6");
+    qty.addToPage(page, { x: 160, y: 660, width: 100, height: 24 });
+    page.drawText("Qty:", { x: 72, y: 668, size: 12, font });
+
+    const price = form.createTextField("price");
+    price.setText("7");
+    price.addToPage(page, { x: 160, y: 620, width: 100, height: 24 });
+    page.drawText("Price:", { x: 72, y: 628, size: 12, font });
+
+    const total = form.createTextField("total");
+    total.setText("42");
+    total.addToPage(page, { x: 160, y: 580, width: 100, height: 24 });
+    page.drawText("Total:", { x: 72, y: 588, size: 12, font });
+
+    total.acroField.dict.set(
+      PDFName.of("AA"),
+      doc.context.obj({
+        C: { S: "JavaScript", JS: PDFString.of("event.value = 42;") },
+      })
+    );
+    form.acroForm.dict.set(PDFName.of("CO"), doc.context.obj([total.acroField.ref]));
+    form.acroForm.dict.set(PDFName.of("NeedAppearances"), doc.context.obj(true));
+    save("forms-calculated.pdf", await doc.save());
+  }
+}
+
 console.log("Generating pdfDoco test fixtures...");
 await generateGeomFixtures();
 await generateContentFixtures();
 await generateSecurityFixtures();
 await generateFormFixture("forms-a.pdf", "Form A — Applicant Details", "Alice Smith");
 await generateFormFixture("forms-b.pdf", "Form B — Co-Applicant Details", "Bob Jones");
+await generateExpandedFixtures();
 console.log("Done.");

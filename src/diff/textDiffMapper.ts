@@ -190,8 +190,148 @@ function diffEncodedPair(a: WordToken[], b: WordToken[], encoded: [string, strin
   return { removed, added, anchors, hunks };
 }
 
+function trigramKey(tokens: WordToken[], idx: number): string {
+  return `${tokens[idx].text}\0${tokens[idx + 1].text}\0${tokens[idx + 2].text}`;
+}
+
+function buildUniqueTrigramIndex(
+  tokens: WordToken[],
+  start: number,
+  end: number
+): Map<string, number> {
+  const index = new Map<string, number>();
+  const limit = Math.min(end, tokens.length) - 2;
+  for (let i = start; i < limit; i++) {
+    const key = trigramKey(tokens, i);
+    const prev = index.get(key);
+    if (prev === undefined) {
+      index.set(key, i);
+    } else if (prev !== -1) {
+      index.set(key, -1); // non-unique
+    }
+  }
+  return index;
+}
+
 /**
- * Computes a reflow-safe word-level diff. Falls back to page-window chunking
+ * Anchor-synchronized windowed diff for very large vocabularies (> ~63k distinct words).
+ * Aligns window endpoints using unique 3-gram matches so insertions/deletions earlier in
+ * one document do not desynchronize subsequent windows.
+ */
+export function computeWindowedWordDiff(
+  a: WordToken[],
+  b: WordToken[],
+  windowSize = 12000
+): Omit<WordDiffResult, "usedWindowFallback"> {
+  const removed: WordToken[] = [];
+  const added: WordToken[] = [];
+  const anchors: DiffAnchor[] = [];
+  const hunks: DiffChangeHunk[] = [];
+
+  let posA = 0;
+  let posB = 0;
+  const minScanOffset = Math.floor(windowSize * 0.4);
+
+  while (posA < a.length || posB < b.length) {
+    if (posA >= a.length) {
+      const sliceB = b.slice(posB);
+      added.push(...sliceB);
+      hunks.push({
+        id: hunks.length,
+        bPageIndex: sliceB[0]?.boxes[0]?.pageIndex,
+        aBoxes: [],
+        bBoxes: sliceB.flatMap((t) => t.boxes),
+      });
+      break;
+    }
+    if (posB >= b.length) {
+      const sliceA = a.slice(posA);
+      removed.push(...sliceA);
+      hunks.push({
+        id: hunks.length,
+        aPageIndex: sliceA[0]?.boxes[0]?.pageIndex,
+        aBoxes: sliceA.flatMap((t) => t.boxes),
+        bBoxes: [],
+      });
+      break;
+    }
+
+    let endA = Math.min(a.length, posA + windowSize);
+    let endB = Math.min(b.length, posB + windowSize);
+    const finishesBoth = endA >= a.length && b.length - posB <= windowSize * 1.5;
+
+    if (!finishesBoth) {
+      let synced = false;
+      const bSearchEnd = Math.min(b.length, posB + windowSize * 3);
+      const bIndex = buildUniqueTrigramIndex(b, posB, bSearchEnd);
+      const aScanMin = Math.max(posA, Math.min(endA - 3, posA + minScanOffset));
+      for (let i = endA - 3; i >= aScanMin; i--) {
+        if (i + 2 >= a.length) continue;
+        const j = bIndex.get(trigramKey(a, i));
+        if (j !== undefined && j !== -1) {
+          endA = i + 3;
+          endB = j + 3;
+          synced = true;
+          break;
+        }
+      }
+
+      if (!synced) {
+        const aSearchEnd = Math.min(a.length, posA + windowSize * 3);
+        const aIndex = buildUniqueTrigramIndex(a, posA, aSearchEnd);
+        const bScanMin = Math.max(posB, Math.min(endB - 3, posB + minScanOffset));
+        for (let j = endB - 3; j >= bScanMin; j--) {
+          if (j + 2 >= b.length) continue;
+          const i = aIndex.get(trigramKey(b, j));
+          if (i !== undefined && i !== -1) {
+            endA = i + 3;
+            endB = j + 3;
+            break;
+          }
+        }
+      }
+    }
+
+    // Guarantee forward progress
+    if (endA <= posA && endB <= posB) {
+      endA = Math.min(a.length, posA + windowSize);
+      endB = Math.min(b.length, posB + windowSize);
+    }
+
+    const sliceA = a.slice(posA, endA);
+    const sliceB = b.slice(posB, endB);
+    const winEnc = encodeWords(sliceA, sliceB);
+    if (!winEnc) {
+      if (sliceA.length || sliceB.length) {
+        removed.push(...sliceA);
+        added.push(...sliceB);
+        hunks.push({
+          id: hunks.length,
+          aPageIndex: sliceA[0]?.boxes[0]?.pageIndex,
+          bPageIndex: sliceB[0]?.boxes[0]?.pageIndex,
+          aBoxes: sliceA.flatMap((t) => t.boxes),
+          bBoxes: sliceB.flatMap((t) => t.boxes),
+        });
+      }
+    } else {
+      const res = diffEncodedPair(sliceA, sliceB, winEnc);
+      removed.push(...res.removed);
+      added.push(...res.added);
+      anchors.push(...res.anchors);
+      for (const h of res.hunks) {
+        hunks.push({ ...h, id: hunks.length });
+      }
+    }
+
+    posA = endA;
+    posB = endB;
+  }
+
+  return { removed, added, anchors, hunks };
+}
+
+/**
+ * Computes a reflow-safe word-level diff. Falls back to anchor-aligned windowing
  * only when the combined vocabulary exceeds ~63k distinct words.
  */
 export function computeWordDiff(a: WordToken[], b: WordToken[]): WordDiffResult {
@@ -201,43 +341,7 @@ export function computeWordDiff(a: WordToken[], b: WordToken[]): WordDiffResult 
     return { ...res, usedWindowFallback: false };
   }
 
-  // Windowed fallback for extremely large vocabularies
-  const WINDOW = 12000;
-  const maxLen = Math.max(a.length, b.length);
-  const removed: WordToken[] = [];
-  const added: WordToken[] = [];
-  const anchors: DiffAnchor[] = [];
-  const hunks: DiffChangeHunk[] = [];
-
-  for (let start = 0; start < maxLen; start += WINDOW) {
-    const sliceA = a.slice(start, start + WINDOW);
-    const sliceB = b.slice(start, start + WINDOW);
-    const winEnc = encodeWords(sliceA, sliceB);
-    if (!winEnc) {
-      if (sliceA.length || sliceB.length) {
-        const hunk: DiffChangeHunk = {
-          id: hunks.length,
-          aPageIndex: sliceA[0]?.boxes[0]?.pageIndex,
-          bPageIndex: sliceB[0]?.boxes[0]?.pageIndex,
-          aBoxes: sliceA.flatMap((t) => t.boxes),
-          bBoxes: sliceB.flatMap((t) => t.boxes),
-        };
-        removed.push(...sliceA);
-        added.push(...sliceB);
-        hunks.push(hunk);
-      }
-      continue;
-    }
-    const res = diffEncodedPair(sliceA, sliceB, winEnc);
-    removed.push(...res.removed);
-    added.push(...res.added);
-    anchors.push(...res.anchors);
-    for (const h of res.hunks) {
-      hunks.push({ ...h, id: hunks.length });
-    }
-  }
-
-  return { removed, added, anchors, hunks, usedWindowFallback: true };
+  return { ...computeWindowedWordDiff(a, b, 12000), usedWindowFallback: true };
 }
 
 /**

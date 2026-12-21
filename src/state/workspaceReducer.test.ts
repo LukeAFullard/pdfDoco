@@ -307,4 +307,42 @@ describe("workspaceReducer", () => {
     expect(redone.groups[0].pages[0].rotation).toBe(90);
     expect(redone.groups[0].pages[0].ocrOverlay).toEqual(lines);
   });
+
+  it("handles SET_SOURCE_SIGNALS without changing parseStatus or overwriting completed LiteParse signals", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "scan.pdf", 1) }],
+    });
+    const previewSignals = [
+      { needsOcr: true, fullPageImage: true, textLength: 0, reasons: ["scanned"] },
+    ];
+    const withSignals = workspaceReducer(s1, {
+      type: "SET_SOURCE_SIGNALS",
+      sourceId: "a",
+      signals: previewSignals,
+    });
+    expect(withSignals.sources.a.signals).toEqual(previewSignals);
+    expect(withSignals.sources.a.parseStatus ?? "idle").toBe("idle");
+
+    const fullSignals = [
+      { needsOcr: false, fullPageImage: true, textLength: 42, reasons: [] },
+    ];
+    const parsed = workspaceReducer(withSignals, {
+      type: "UPDATE_SOURCE_PARSE",
+      sourceId: "a",
+      signals: fullSignals,
+      pages: [],
+    });
+    expect(parsed.sources.a.parseStatus).toBe("done");
+    expect(parsed.sources.a.signals).toEqual(fullSignals);
+
+    // Late pdf.js signal update must not clobber full LiteParse signals
+    const afterLateSignal = workspaceReducer(parsed, {
+      type: "SET_SOURCE_SIGNALS",
+      sourceId: "a",
+      signals: previewSignals,
+    });
+    expect(afterLateSignal.sources.a.signals).toEqual(fullSignals);
+    expect(afterLateSignal.sources.a.parseStatus).toBe("done");
+  });
 });
