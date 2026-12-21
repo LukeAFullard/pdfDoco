@@ -15,11 +15,15 @@ import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
 import { exportGroupsToPdfBytes, triggerDownload } from "../pdf/exportPdf";
 import { exportGroupWithRedactions } from "../pdf/exportRedacted";
 import { loadUnicodeFontBytes } from "../pdf/unicodeFont";
-import type { DocGroup, SourceFile, ToastTone } from "../state/types";
+import type { CleanOptions, DocGroup, SourceFile, StampSpec, ToastTone } from "../state/types";
 
 interface FlipbookModalProps {
   group: DocGroup;
   sources: Record<string, SourceFile>;
+  smallerFile?: boolean;
+  stamps?: StampSpec;
+  cleanOnExport?: CleanOptions;
+  onExported?: () => void;
   onEnsureSourcesParsed?: (
     sourceIds: string[]
   ) => Promise<{ sources: Record<string, SourceFile>; failed: Array<{ name: string; error: string }> }>;
@@ -50,6 +54,10 @@ async function canvasToWebpOrJpeg(
 export function FlipbookModal({
   group,
   sources,
+  smallerFile,
+  stamps,
+  cleanOnExport,
+  onExported,
   onEnsureSourcesParsed,
   onClose,
   onToast,
@@ -238,6 +246,15 @@ export function FlipbookModal({
                       burnRedactions: false,
                     });
                     return c;
+                  },
+                  undefined,
+                  undefined,
+                  undefined,
+                  {
+                    stamps,
+                    clean: cleanOnExport,
+                    smallerFile,
+                    onProgress: (label) => setProgress(label),
                   }
                 );
                 if (res.check.status === "elsewhere") {
@@ -248,12 +265,18 @@ export function FlipbookModal({
                 }
                 return res.bytes;
               }
-              const res = await exportGroupsToPdfBytes([group], latestSources);
+              const res = await exportGroupsToPdfBytes([group], latestSources, {
+                stamps,
+                clean: cleanOnExport,
+                smallerFile,
+                onProgress: (label) => setProgress(label),
+              });
               return res.bytes;
             }
           : undefined,
       });
       triggerDownload(bundle.bytes, bundle.filename, bundle.mime);
+      onExported?.();
       onToast(`Exported ${bundle.filename}`, "success");
     } catch (err: unknown) {
       onToast(`Flipbook export failed: ${(err as Error)?.message ?? "Unknown error"}`, "error");

@@ -14,13 +14,25 @@ import fontkit from "@cantoo/fontkit";
 import { insetsToCropBox, srcToPdf, totalRotation } from "./coords";
 import { embedInvisibleTextLayer } from "./invisibleTextLayer";
 import { rotateRectAroundCenter } from "./cleanScan";
-import type { DocGroup, OutlineNode, PageRef, SourceFile } from "../state/types";
+import { preserveOcProperties } from "./ocProperties";
+import { finalizeAndSavePdf, type FinalizeReport } from "./finalizeExport";
+import { resolveDocInfo } from "../xray/cleanPdf";
+import type {
+  CleanOptions,
+  DocGroup,
+  OutlineNode,
+  PageRef,
+  SourceDocInfo,
+  SourceFile,
+  StampSpec,
+} from "../state/types";
 
 export interface ExportResult {
   bytes: Uint8Array;
   warnings: string[];
   formsFlattened: boolean;
   hasEncryptedInput: boolean;
+  finalizeReport?: FinalizeReport;
 }
 
 export interface CleanScanExportRaster {
@@ -36,8 +48,20 @@ export interface ExportOptions {
   blockedBookmarkPhrases?: string[];
   /** Optional callback to render a Clean Scan page's unrotated source raster at export time. */
   renderCleanScan?: (page: PageRef, source: SourceFile) => Promise<CleanScanExportRaster>;
-  /** Optional Unicode TTF font bytes for keeping scanner-made text layers on cleaned scans. */
+  /** Optional Unicode TTF font bytes for keeping scanner-made text layers on cleaned scans / stamps. */
   unicodeFontBytes?: Uint8Array;
+  /** 4.3: optional page numbers / Bates stamps. */
+  stamps?: StampSpec;
+  /** 0-based count of pages already stamped in this export run (for ZIP Bates continuity). */
+  stampStartIndex?: number;
+  /** Total page count across this export run. */
+  stampTotalPages?: number;
+  /** 4.5: hidden-data removal options. */
+  clean?: CleanOptions;
+  /** 4.1: enable Smaller file compression. */
+  smallerFile?: boolean;
+  onProgress?: (label: string, done: number, total: number) => void;
+  signal?: AbortSignal;
 }
 
 function sanitizeFilename(name: string): string {
@@ -482,6 +506,7 @@ export async function exportGroupsToPdfBytes(
     const srcDoc = await PDFDocument.load(source.bytes.slice(), {
       password: source.password ?? (source.wasEncrypted ? "" : undefined),
       ignoreEncryption: false,
+      updateMetadata: false,
     });
     loadedPdfs.set(source.id, srcDoc);
     copiedQueues.set(source.id, await outDoc.copyPages(srcDoc, indices));
@@ -662,8 +687,66 @@ export async function exportGroupsToPdfBytes(
     }
   }
 
-  const bytes = await outDoc.save({ useObjectStreams: true });
-  return { bytes, warnings, formsFlattened, hasEncryptedInput };
+  // Preserve off-by-default OCG layers dropped by copyPages() (Checkpoint #4)
+  preserveOcProperties(outDoc, loadedPdfs, usedSourceIds);
+
+  // Use source /Info & /Lang fallback from first loaded PDF if source.docInfo was not populated
+  const firstPdfId = sourceOrder.find((id) => sources[id]?.kind === "pdf");
+  const patchedSources: Record<string, SourceFile> = { ...sources };
+  if (firstPdfId && !sources[firstPdfId].docInfo) {
+    const srcDoc = loadedPdfs.get(firstPdfId);
+    if (srcDoc) {
+      const langObj = srcDoc.catalog.get(PDFName.of("Lang"));
+      const vp = srcDoc.catalog.lookupMaybe(PDFName.of("ViewerPreferences"), PDFDict);
+      const displayDocTitle = vp?.get(PDFName.of("DisplayDocTitle"))?.toString() === "true";
+      const fallbackInfo: SourceDocInfo = {
+        title: srcDoc.getTitle(),
+        author: srcDoc.getAuthor(),
+        subject: srcDoc.getSubject(),
+        keywords: srcDoc.getKeywords(),
+        creator: srcDoc.getCreator(),
+        producer: srcDoc.getProducer(),
+        creationDate: srcDoc.getCreationDate(),
+        modDate: srcDoc.getModificationDate(),
+        language:
+          langObj instanceof PDFString || langObj instanceof PDFHexString
+            ? langObj.decodeText()
+            : undefined,
+        displayDocTitle,
+      };
+      patchedSources[firstPdfId] = { ...sources[firstPdfId], docInfo: fallbackInfo };
+    }
+  }
+
+  const primaryGroup: DocGroup =
+    groups.length === 1
+      ? groups[0]
+      : {
+          ...groups[0],
+          pages: allPages,
+        };
+  const resolvedDocInfo = resolveDocInfo(primaryGroup, patchedSources);
+
+  const finalized = await finalizeAndSavePdf(outDoc, {
+    stamps: options.stamps,
+    stampStartIndex: options.stampStartIndex ?? 0,
+    stampTotalPages: options.stampTotalPages ?? outDoc.getPageCount(),
+    docInfo: resolvedDocInfo,
+    clean: options.clean ?? {},
+    smallerFile: Boolean(options.smallerFile),
+    unicodeFontBytes: options.unicodeFontBytes,
+    onProgress: options.onProgress,
+    signal: options.signal,
+  });
+  warnings.push(...finalized.report.warnings);
+
+  return {
+    bytes: finalized.bytes,
+    warnings: [...new Set(warnings)],
+    formsFlattened,
+    hasEncryptedInput,
+    finalizeReport: finalized.report,
+  };
 }
 
 /** Exports each DocGroup as its own PDF inside one ZIP archive. */
@@ -671,10 +754,24 @@ export async function exportGroupsAsZip(
   groups: DocGroup[],
   sources: Record<string, SourceFile>,
   options: ExportOptions = {}
-): Promise<{ bytes: Uint8Array; warnings: string[] }> {
+): Promise<{
+  bytes: Uint8Array;
+  warnings: string[];
+  batesIndex?: Array<{ file: string; first: string; last: string; pages: number }>;
+  totalBeforeBytes: number;
+  totalAfterBytes: number;
+  keptOriginalAll: boolean;
+}> {
   const files: Record<string, Uint8Array> = {};
   const usedNames = new Set<string>();
   const warnings: string[] = [];
+  const batesIndex: Array<{ file: string; first: string; last: string; pages: number }> = [];
+  let runningBatesIndex = options.stampStartIndex ?? 0;
+  let totalBeforeBytes = 0;
+  let totalAfterBytes = 0;
+  let keptOriginalAll = true;
+
+  const isBates = Boolean(options.stamps?.enabled && options.stamps.mode === "bates");
 
   for (const group of groups) {
     if (group.pages.length === 0) continue;
@@ -685,12 +782,46 @@ export async function exportGroupsAsZip(
       filename = `${base}-${n++}.pdf`;
     }
     usedNames.add(filename.toLowerCase());
-    const res = await exportGroupsToPdfBytes([group], sources, options);
+    const res = await exportGroupsToPdfBytes([group], sources, {
+      ...options,
+      stampStartIndex: isBates ? runningBatesIndex : 0,
+      stampTotalPages: group.pages.length,
+    });
     files[filename] = res.bytes;
     warnings.push(...res.warnings);
+
+    if (res.finalizeReport?.compression) {
+      totalBeforeBytes += res.finalizeReport.compression.beforeBytes;
+      totalAfterBytes += res.finalizeReport.compression.afterBytes;
+      if (!res.finalizeReport.compression.keptOriginal) keptOriginalAll = false;
+    }
+
+    if (isBates && res.finalizeReport?.batesRange) {
+      batesIndex.push({
+        file: filename,
+        first: res.finalizeReport.batesRange.first,
+        last: res.finalizeReport.batesRange.last,
+        pages: group.pages.length,
+      });
+    }
+    if (isBates) {
+      runningBatesIndex += group.pages.length;
+    }
   }
 
-  return { bytes: zipSync(files, { level: 0 }), warnings: [...new Set(warnings)] };
+  if (isBates && batesIndex.length > 0) {
+    const { buildBatesIndexCsv } = await import("./stamps");
+    files["bates-index.csv"] = new TextEncoder().encode(buildBatesIndexCsv(batesIndex));
+  }
+
+  return {
+    bytes: zipSync(files, { level: 0 }),
+    warnings: [...new Set(warnings)],
+    batesIndex: batesIndex.length > 0 ? batesIndex : undefined,
+    totalBeforeBytes,
+    totalAfterBytes,
+    keptOriginalAll,
+  };
 }
 
 export function triggerDownload(bytes: Uint8Array, filename: string, mime: string): void {

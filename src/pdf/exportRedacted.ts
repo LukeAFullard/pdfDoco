@@ -10,12 +10,22 @@ import {
   type PDFFont,
 } from "@cantoo/pdf-lib";
 import fontkit from "@cantoo/fontkit";
-import type { DocGroup, OutlineNode, PageRef, SourceFile, SrcRect } from "../state/types";
+import type {
+  CleanOptions,
+  DocGroup,
+  OutlineNode,
+  PageRef,
+  SourceFile,
+  SrcRect,
+  StampSpec,
+} from "../state/types";
 import { insetsToCropBox, srcToView, totalRotation, visiblePageSize } from "./coords";
 import { embedInvisibleTextLayer } from "./invisibleTextLayer";
 import { rotateRectAroundCenter } from "./cleanScan";
 import { safeDpiForSize } from "./renderPage";
 import { verifyRedactionInWorker } from "./liteparseClient";
+import { preserveOcProperties } from "./ocProperties";
+import { finalizeAndSavePdf, type FinalizeReport } from "./finalizeExport";
 import {
   collectOutlineItems,
   flattenWidgetAnnotations,
@@ -91,16 +101,24 @@ export async function exportAndVerifyRedactedPdf(
   keptBookmarkTitles: string[],
   unicodeFontBytes: Uint8Array,
   verifyBytes: VerifyBytesFn = verifyRedactionInWorker,
-  outlinesToWrite?: Array<{ title: string; targetPageIndex: number }>
-): Promise<{ bytes: Uint8Array; check: LeakCheck; phrasesChecked: string[] }> {
+  outlinesToWrite?: Array<{ title: string; targetPageIndex: number }>,
+  finalizeOpts?: {
+    stamps?: StampSpec;
+    stampStartIndex?: number;
+    stampTotalPages?: number;
+    clean?: CleanOptions;
+    smallerFile?: boolean;
+    onProgress?: (label: string, done: number, total: number) => void;
+    signal?: AbortSignal;
+  }
+): Promise<{
+  bytes: Uint8Array;
+  check: LeakCheck;
+  phrasesChecked: string[];
+  finalizeReport: FinalizeReport;
+}> {
   // Brand-new document: no incremental saves, XMP, PageLabels or old /Info survive.
   const out = await PDFDocument.create();
-  out.setTitle("");
-  out.setAuthor("");
-  out.setSubject("");
-  out.setKeywords([]);
-  out.setCreator("");
-  out.setProducer("");
   out.registerFontkit(fontkit);
   let font: PDFFont | null = null;
 
@@ -206,8 +224,25 @@ export async function exportAndVerifyRedactedPdf(
     }
   }
 
-  const bytes = await out.save({ useObjectStreams: true });
-  return verifyRedactedBytes(bytes, phrases, survivingBookmarks, verifyBytes);
+  const finalized = await finalizeAndSavePdf(out, {
+    stamps: finalizeOpts?.stamps,
+    stampStartIndex: finalizeOpts?.stampStartIndex ?? 0,
+    stampTotalPages: finalizeOpts?.stampTotalPages ?? out.getPageCount(),
+    docInfo: { scrubAll: true }, // Redact scrub ALWAYS wins
+    clean: finalizeOpts?.clean ?? {},
+    smallerFile: Boolean(finalizeOpts?.smallerFile),
+    unicodeFontBytes,
+    onProgress: finalizeOpts?.onProgress,
+    signal: finalizeOpts?.signal,
+  });
+
+  const verified = await verifyRedactedBytes(
+    finalized.bytes,
+    phrases,
+    survivingBookmarks,
+    verifyBytes
+  );
+  return { ...verified, finalizeReport: finalized.report };
 }
 
 async function verifyRedactedBytes(
@@ -525,16 +560,24 @@ export async function exportGroupWithRedactions(
     canvas: HTMLCanvasElement,
     mime: "image/png" | "image/jpeg",
     quality: number
-  ) => Promise<Uint8Array>
-): Promise<{ bytes: Uint8Array; check: LeakCheck; phrasesChecked: string[] }> {
+  ) => Promise<Uint8Array>,
+  finalizeOpts?: {
+    stamps?: StampSpec;
+    stampStartIndex?: number;
+    stampTotalPages?: number;
+    clean?: CleanOptions;
+    smallerFile?: boolean;
+    onProgress?: (label: string, done: number, total: number) => void;
+    signal?: AbortSignal;
+  }
+): Promise<{
+  bytes: Uint8Array;
+  check: LeakCheck;
+  phrasesChecked: string[];
+  finalizeReport: FinalizeReport;
+}> {
   // Brand-new document: no incremental saves, XMP, PageLabels or old /Info survive.
   const out = await PDFDocument.create();
-  out.setTitle("");
-  out.setAuthor("");
-  out.setSubject("");
-  out.setKeywords([]);
-  out.setCreator("");
-  out.setProducer("");
   out.registerFontkit(fontkit);
   let font: PDFFont | null = null;
 
@@ -575,6 +618,7 @@ export async function exportGroupWithRedactions(
     const srcDoc = await PDFDocument.load(src.bytes.slice(), {
       password: src.password ?? (src.wasEncrypted ? "" : undefined),
       ignoreEncryption: false,
+      updateMetadata: false,
     });
     loadedPdfs.set(sourceId, srcDoc);
     copiedQueues.set(sourceId, await out.copyPages(srcDoc, indices));
@@ -805,6 +849,26 @@ export async function exportGroupWithRedactions(
     }
   }
 
-  const bytes = await out.save({ useObjectStreams: true });
-  return verifyRedactedBytes(bytes, phrases, survivingBookmarks, verifyBytes);
+  // Preserve off-by-default OCG layers on untouched copied pages (Checkpoint #4)
+  preserveOcProperties(out, loadedPdfs, seenSourceIds);
+
+  const finalized = await finalizeAndSavePdf(out, {
+    stamps: finalizeOpts?.stamps,
+    stampStartIndex: finalizeOpts?.stampStartIndex ?? 0,
+    stampTotalPages: finalizeOpts?.stampTotalPages ?? out.getPageCount(),
+    docInfo: { scrubAll: true }, // Redact scrub ALWAYS wins
+    clean: finalizeOpts?.clean ?? {},
+    smallerFile: Boolean(finalizeOpts?.smallerFile),
+    unicodeFontBytes,
+    onProgress: finalizeOpts?.onProgress,
+    signal: finalizeOpts?.signal,
+  });
+
+  const verified = await verifyRedactedBytes(
+    finalized.bytes,
+    phrases,
+    survivingBookmarks,
+    verifyBytes
+  );
+  return { ...verified, finalizeReport: finalized.report };
 }

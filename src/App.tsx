@@ -11,6 +11,7 @@ import { AboutModal } from "./components/AboutModal";
 import { ModelConsentModal } from "./components/ModelConsentModal";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import { ToastContainer } from "./components/ToastContainer";
+import type { Phase4Tool } from "./components/ToolsMenu";
 
 const CompareView = lazy(() =>
   import("./components/CompareView").then((m) => ({ default: m.CompareView }))
@@ -20,6 +21,15 @@ const FlipbookModal = lazy(() =>
 );
 const QuickPeekModal = lazy(() =>
   import("./components/QuickPeekModal").then((m) => ({ default: m.QuickPeekModal }))
+);
+const BlankPagesSheet = lazy(() =>
+  import("./components/BlankPagesSheet").then((m) => ({ default: m.BlankPagesSheet }))
+);
+const StampsSheet = lazy(() =>
+  import("./components/StampsSheet").then((m) => ({ default: m.StampsSheet }))
+);
+const XRaySheet = lazy(() =>
+  import("./components/XRaySheet").then((m) => ({ default: m.XRaySheet }))
 );
 import { initialWorkspaceState, makeId, workspaceReducer } from "./state/workspaceReducer";
 import {
@@ -44,10 +54,82 @@ import type { ModelPackId } from "./ml/modelRegistry";
 import { CrossDocSearchIndex } from "./search/searchEngine";
 import type { CleanScanExportRaster } from "./pdf/exportPdf";
 import type { ZipContinuationState } from "./pdf/zipContinuation";
-import type { DocGroup, PageRef, SourceFile, ToastMessage, ToastTone } from "./state/types";
+import type { SavedWorkspaceSummary } from "./state/autosave";
+import type { XRayReport } from "./xray/types";
+import type {
+  CleanKey,
+  CleanOptions,
+  DocGroup,
+  PageRef,
+  SourceFile,
+  StampSpec,
+  ToastAction,
+  ToastMessage,
+  ToastTone,
+} from "./state/types";
 
 const MAX_SOFT_BYTES = 500 * 1024 * 1024; // 500 MB soft browser memory warning (desktop)
 const MAX_SOFT_BYTES_MOBILE = 50 * 1024 * 1024; // 50 MB soft warning (iOS/iPadOS/Android)
+const SMALLER_FILE_KEY = "pdfdoco-smaller-file";
+const AUTOSAVE_PREF_KEY = "pdfdoco-autosave";
+const ALL_CLEAN_KEYS_INLINE: CleanKey[] = [
+  "docInfo",
+  "xmp",
+  "imageMetadata",
+  "comments",
+  "attachments",
+  "javascript",
+  "pieceInfo",
+  "thumbnails",
+  "formValues",
+];
+
+function formatMbCompact(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getInitialSmallerFile(): boolean {
+  try {
+    return localStorage.getItem(SMALLER_FILE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function getInitialAutosave(): boolean {
+  try {
+    return localStorage.getItem(AUTOSAVE_PREF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function hasAnyCleanOpt(clean?: CleanOptions): boolean {
+  if (!clean) return false;
+  return ALL_CLEAN_KEYS_INLINE.some((k) => Boolean(clean[k]));
+}
+
+function computeStampCaptionInline(stamps: StampSpec | undefined, totalPages: number): string | undefined {
+  if (!stamps?.enabled) return undefined;
+  if (stamps.mode === "pageNumbers") return "Page numbers on";
+  const digits = Math.max(1, Math.min(12, Math.round(stamps.batesDigits || 6)));
+  const first = `${stamps.batesPrefix}${String(stamps.batesStart).padStart(digits, "0")}${stamps.batesSuffix}`;
+  if (totalPages <= 1) return `Bates ${first}`;
+  const last = `${stamps.batesPrefix}${String(stamps.batesStart + totalPages - 1).padStart(digits, "0")}${stamps.batesSuffix}`;
+  return `Bates ${first}–${last}`;
+}
+
+function formatRelativeTimeInline(savedAt: number): string {
+  const diffSec = Math.max(0, Math.round((Date.now() - savedAt) / 1000));
+  if (diffSec < 60) return "just now";
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} min ago`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} hr ago`;
+  const diffDays = Math.round(diffHr / 24);
+  return `${diffDays} ${diffDays === 1 ? "day" : "days"} ago`;
+}
 
 function isMobileDevice(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -74,6 +156,8 @@ interface PendingRedactionElsewhere {
     latestSources: Record<string, SourceFile>;
     fontBytes: Uint8Array | undefined;
     hasAnyClean: boolean;
+    cleanOpts?: CleanOptions;
+    smallerFileOpt?: boolean;
   };
 }
 
@@ -110,6 +194,17 @@ export default function App() {
   const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportProgressLabel, setExportProgressLabel] = useState<string | undefined>(undefined);
+  const [smallerFile, setSmallerFile] = useState<boolean>(getInitialSmallerFile);
+  const [activeToolSheet, setActiveToolSheet] = useState<Phase4Tool | null>(null);
+  const [xrayInitialGroupId, setXrayInitialGroupId] = useState<string | undefined>(undefined);
+  const [readOnlyXRay, setReadOnlyXRay] = useState<{ name: string; report: XRayReport } | null>(null);
+  const [blankBadges, setBlankBadges] = useState<Record<string, "blank" | "nearly-blank">>({});
+  const [xrayReports, setXrayReports] = useState<Record<string, XRayReport>>({});
+  const [autosaveEnabled, setAutosaveEnabled] = useState<boolean>(getInitialAutosave);
+  const [autosaveLockedByOtherTab, setAutosaveLockedByOtherTab] = useState(false);
+  const [autosaveConfirmMode, setAutosaveConfirmMode] = useState<"enable" | "disable" | null>(null);
+  const [savedWorkspaceBanner, setSavedWorkspaceBanner] = useState<SavedWorkspaceSummary | null>(null);
   const [workspaceView, setWorkspaceView] = useState<"organize" | "compare">("organize");
   const [flipbookGroupId, setFlipbookGroupId] = useState<string | null>(null);
   const [peekPageId, setPeekPageId] = useState<string | null>(null);
@@ -135,14 +230,20 @@ export default function App() {
   const sourcesRef = useRef<Record<string, SourceFile>>(state.sources);
   sourcesRef.current = state.sources;
   const parsePromisesRef = useRef<Map<string, Promise<SourceFile | null>>>(new Map());
+  const xrayReportsRef = useRef<Record<string, XRayReport>>(xrayReports);
+  xrayReportsRef.current = xrayReports;
+  const savedSourceIdsRef = useRef<Set<string>>(new Set());
 
-  const pushToast = useCallback((message: string, tone: ToastTone = "info") => {
-    const id = makeId("toast");
-    setToasts((prev) => [...prev, { id, message, tone }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5000);
-  }, []);
+  const pushToast = useCallback(
+    (message: string, tone: ToastTone = "info", action?: ToastAction) => {
+      const id = makeId("toast");
+      setToasts((prev) => [...prev, { id, message, tone, action }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, action ? 9000 : 5000);
+    },
+    []
+  );
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -158,6 +259,120 @@ export default function App() {
     }
   }, [theme]);
 
+  // Persist Smaller file preference
+  useEffect(() => {
+    try {
+      if (smallerFile) localStorage.setItem(SMALLER_FILE_KEY, "1");
+      else localStorage.removeItem(SMALLER_FILE_KEY);
+    } catch {
+      // ignore
+    }
+  }, [smallerFile]);
+
+  // 4.4a: Register beforeunload ONLY while dirty (keeps bfcache working when clean)
+  useEffect(() => {
+    const dirty = state.groups.length > 0 && state.editRevision !== state.lastExportedRevision;
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [state.groups.length, state.editRevision, state.lastExportedRevision]);
+
+  // 4.4b: Check for saved workspace on mount (purges > 7 days old automatically)
+  useEffect(() => {
+    let cancelled = false;
+    void import("./state/autosave")
+      .then((m) => m.loadSavedWorkspaceSummary())
+      .then((summary) => {
+        if (!cancelled && summary) setSavedWorkspaceBanner(summary);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 4.4b: Hold single-tab Web Lock while autosave is enabled
+  useEffect(() => {
+    if (!autosaveEnabled) {
+      setAutosaveLockedByOtherTab(false);
+      return;
+    }
+    let release: (() => void) | null = null;
+    let cancelled = false;
+    void import("./state/autosave").then((m) =>
+      m.tryAcquireAutosaveLock((acquired) => {
+        if (!cancelled) setAutosaveLockedByOtherTab(!acquired);
+      }).then((rel) => {
+        if (cancelled) rel?.();
+        else release = rel;
+      })
+    );
+    return () => {
+      cancelled = true;
+      release?.();
+    };
+  }, [autosaveEnabled]);
+
+  const handleQuotaExceeded = useCallback(() => {
+    setAutosaveEnabled(false);
+    pushToast("Not enough browser storage to keep this workspace. Autosave is off.", "warning");
+  }, [pushToast]);
+
+  // 4.4b: Save each active source once when autosave is enabled
+  useEffect(() => {
+    if (!autosaveEnabled || autosaveLockedByOtherTab || state.groups.length === 0) return;
+    const activeIds = [...new Set(state.groups.flatMap((g) => g.pages.map((p) => p.sourceId)))];
+    const unsaved = activeIds.filter((id) => !savedSourceIdsRef.current.has(id) && state.sources[id]);
+    if (unsaved.length === 0) return;
+    void import("./state/autosave").then(async (m) => {
+      for (const id of unsaved) {
+        const src = sourcesRef.current[id];
+        if (!src || savedSourceIdsRef.current.has(id)) continue;
+        savedSourceIdsRef.current.add(id);
+        const ok = await m.saveSourceToAutosave(src, handleQuotaExceeded);
+        if (!ok) {
+          savedSourceIdsRef.current.delete(id);
+          break;
+        }
+      }
+    });
+  }, [autosaveEnabled, autosaveLockedByOtherTab, state.groups, state.sources, handleQuotaExceeded]);
+
+  // 4.4b: Debounced workspace snapshot save (2 s + requestIdleCallback)
+  useEffect(() => {
+    if (!autosaveEnabled || autosaveLockedByOtherTab || state.groups.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const saveNow = () => {
+        void import("./state/autosave").then((m) =>
+          m.saveWorkspaceSnapshot(
+            state.groups,
+            state.stamps,
+            state.cleanOnExport,
+            handleQuotaExceeded
+          )
+        );
+      };
+      if (typeof requestIdleCallback === "function") {
+        requestIdleCallback(saveNow, { timeout: 2000 });
+      } else {
+        saveNow();
+      }
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [
+    autosaveEnabled,
+    autosaveLockedByOtherTab,
+    state.groups,
+    state.stamps,
+    state.cleanOnExport,
+    state.editRevision,
+    handleQuotaExceeded,
+  ]);
+
   // Evict cached pdf.js documents and Clean Scan rasters when no pages reference them anymore
   useEffect(() => {
     const activeSourceIds = new Set(state.groups.flatMap((g) => g.pages.map((p) => p.sourceId)));
@@ -167,6 +382,8 @@ export default function App() {
     if (state.groups.length === 0) {
       setWorkspaceView("organize");
       setFlipbookGroupId(null);
+      setActiveToolSheet(null);
+      setBlankBadges({});
     }
   }, [state.groups]);
 
@@ -273,8 +490,98 @@ export default function App() {
     [kickOffBackgroundParse]
   );
 
+  const ensureSourceXRayScanned = useCallback(async (sourceId: string): Promise<XRayReport | undefined> => {
+    const existing = xrayReportsRef.current[sourceId];
+    if (existing) return existing;
+    const src = sourcesRef.current[sourceId];
+    if (!src || src.kind !== "pdf") return undefined;
+    try {
+      const { scanPdfInWorker } = await import("./xray/xrayClient");
+      const rep = await scanPdfInWorker(sourceId, src.bytes, src.password);
+      setXrayReports((prev) => ({ ...prev, [sourceId]: rep }));
+      return rep;
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  const verifyExportedXRay = useCallback(
+    async (
+      bytes: Uint8Array,
+      filename: string,
+      cleanOpts: CleanOptions,
+      hadDocInfoEdit: boolean
+    ) => {
+      const activeCleanKeys = ALL_CLEAN_KEYS_INLINE.filter((k) => Boolean(cleanOpts[k]));
+      if (activeCleanKeys.length === 0 && !hadDocInfoEdit) return;
+      try {
+        const { scanPdfInWorker } = await import("./xray/xrayClient");
+        const rep = await scanPdfInWorker("export", bytes);
+        const openReadOnly = () => {
+          setReadOnlyXRay({ name: filename, report: rep });
+          setActiveToolSheet("xray");
+        };
+        const leftovers: string[] = [];
+        for (const k of activeCleanKeys) {
+          if (k === "docInfo" && Object.keys(rep.info).length > 0) leftovers.push("document info");
+          else if (k === "xmp" && rep.xmp) leftovers.push("XMP metadata");
+          else if (
+            k === "imageMetadata" &&
+            (rep.imageStats.gpsImages > 0 ||
+              rep.imageStats.cameraImages > 0 ||
+              rep.imageStats.metaImages > 0)
+          ) {
+            leftovers.push("photo metadata");
+          } else if (k === "comments" && rep.commentsCount > 0) {
+            leftovers.push(`${rep.commentsCount} ${rep.commentsCount === 1 ? "comment" : "comments"}`);
+          } else if (k === "attachments" && rep.attachmentsCount > 0) {
+            leftovers.push(`${rep.attachmentsCount} ${rep.attachmentsCount === 1 ? "attachment" : "attachments"}`);
+          } else if (k === "javascript" && rep.hasJavascript) leftovers.push("JavaScript");
+          else if (k === "pieceInfo" && rep.findings.some((f) => f.id === "doc.pieceInfo")) {
+            leftovers.push("/PieceInfo");
+          } else if (k === "thumbnails" && rep.findings.some((f) => f.id === "pages.thumbnails")) {
+            leftovers.push("thumbnails");
+          } else if (k === "formValues" && rep.findings.some((f) => f.id === "forms.values")) {
+            leftovers.push("form values");
+          }
+        }
+        if (leftovers.length === 0) {
+          pushToast(`Verified: hidden data removed from ${filename}`, "success", {
+            label: "X-Ray this export",
+            onClick: openReadOnly,
+          });
+        } else {
+          pushToast(
+            `${leftovers.join(", ")} could not be removed from ${filename}`,
+            "warning",
+            { label: "Open X-Ray", onClick: openReadOnly }
+          );
+        }
+      } catch {
+        // Non-fatal verification error
+      }
+    },
+    [pushToast]
+  );
+
+  const reportCompressionToast = useCallback(
+    (beforeBytes: number, afterBytes: number, keptOriginal: boolean) => {
+      if (beforeBytes <= 0) return;
+      if (keptOriginal) {
+        pushToast("This file was already compact. Kept the original quality.", "info");
+      } else {
+        const pct = Math.round(((beforeBytes - afterBytes) / beforeBytes) * 100);
+        pushToast(
+          `Smaller file: ${formatMbCompact(beforeBytes)} → ${formatMbCompact(afterBytes)} (−${pct}%)`,
+          "success"
+        );
+      }
+    },
+    [pushToast]
+  );
+
   const ingestPdfFile = useCallback(
-    async (file: File): Promise<SourceFile | null> => {
+    async (file: File, forcedId?: string): Promise<SourceFile | null> => {
       if (isMobileDevice() && file.size > MAX_SOFT_BYTES_MOBILE) {
         pushToast(
           `"${file.name}" is over 50 MB — exporting very large PDFs may run out of memory on mobile devices.`,
@@ -293,7 +600,7 @@ export default function App() {
       while (true) {
         const result = await loadPdfMetadata(bytes, password);
         if (result.status === "ok") {
-          const id = makeId("src");
+          const id = forcedId ?? makeId("src");
           cachePdfDoc(id, result.doc);
           return {
             id,
@@ -306,6 +613,7 @@ export default function App() {
             pages: result.pages,
             links: result.links,
             formWidgets: result.formWidgets,
+            docInfo: result.docInfo,
             liteParsePages: new Map(),
             outline: result.outline,
             hasForm: result.hasForm,
@@ -365,15 +673,25 @@ export default function App() {
         for (const e of entries) {
           if (e.source.kind !== "pdf") continue;
           const doc = getCachedPdfDoc(e.source.id);
-          if (!doc) continue;
-          void detectPdfJsScanSignals(doc)
-            .then((signals) => {
-              if (signals.length === 0) return;
-              if (sourcesRef.current[e.source.id]?.parseStatus === "done") return;
-              dispatch({ type: "SET_SOURCE_SIGNALS", sourceId: e.source.id, signals });
+          if (doc) {
+            void detectPdfJsScanSignals(doc)
+              .then((signals) => {
+                if (signals.length === 0) return;
+                if (sourcesRef.current[e.source.id]?.parseStatus === "done") return;
+                dispatch({ type: "SET_SOURCE_SIGNALS", sourceId: e.source.id, signals });
+              })
+              .catch(() => {
+                // ignore preliminary signal errors; LiteParse will run lazily on demand
+              });
+          }
+          // Lazily scan with Privacy X-Ray worker so quiet GroupHeader badges populate
+          void import("./xray/xrayClient")
+            .then((m) => m.scanPdfInWorker(e.source.id, e.source.bytes, e.source.password))
+            .then((rep) => {
+              setXrayReports((prev) => ({ ...prev, [e.source.id]: rep }));
             })
             .catch(() => {
-              // ignore preliminary signal errors; LiteParse will run lazily on demand
+              // ignore background X-Ray error
             });
         }
       }
@@ -616,9 +934,18 @@ export default function App() {
   }, []);
 
   const handleExportGroups = useCallback(
-    async (groupsToExport: typeof state.groups, filename: string) => {
+    async (
+      groupsToExport: typeof state.groups,
+      filename: string,
+      optsOverride?: { clean?: CleanOptions; smallerFile?: boolean }
+    ) => {
       if (groupsToExport.length === 0) return;
       setIsExporting(true);
+      setExportProgressLabel(undefined);
+      const effectiveClean = optsOverride?.clean ?? state.cleanOnExport;
+      const effectiveSmaller = optsOverride?.smallerFile ?? smallerFile;
+      const hadDocInfoEdit = groupsToExport.some((g) => Boolean(g.docInfo));
+      const exportRev = state.editRevision;
       try {
         const allExportPages = groupsToExport.flatMap((g) => g.pages);
         const hasRedactions = allExportPages.some((p) => p.redactions.length > 0);
@@ -641,11 +968,12 @@ export default function App() {
 
         const [{ exportGroupsToPdfBytes, triggerDownload }, fontMod] = await Promise.all([
           import("./pdf/exportPdf"),
-          hasRedactions || hasCleanScans || hasOcrOverlays
+          hasRedactions || hasCleanScans || hasOcrOverlays || state.stamps?.enabled
             ? import("./pdf/unicodeFont")
             : Promise.resolve(null),
         ]);
         const fontBytes = fontMod ? await fontMod.loadUnicodeFontBytes() : undefined;
+        const onProgress = (label: string) => setExportProgressLabel(label);
 
         if (hasRedactions) {
           const { exportGroupWithRedactions } = await import("./pdf/exportRedacted");
@@ -676,7 +1004,14 @@ export default function App() {
               return c;
             },
             undefined,
-            hasCleanScans ? renderCleanScanForExport : undefined
+            hasCleanScans ? renderCleanScanForExport : undefined,
+            undefined,
+            {
+              stamps: state.stamps,
+              clean: effectiveClean,
+              smallerFile: effectiveSmaller,
+              onProgress,
+            }
           );
           if (res.check.status === "elsewhere") {
             setPendingRedactionElsewhere({
@@ -688,6 +1023,14 @@ export default function App() {
             return;
           }
           triggerDownload(res.bytes, outName, "application/pdf");
+          dispatch({ type: "MARK_EXPORTED", revision: exportRev });
+          if (effectiveSmaller && res.finalizeReport.compression) {
+            reportCompressionToast(
+              res.finalizeReport.compression.beforeBytes,
+              res.finalizeReport.compression.afterBytes,
+              res.finalizeReport.compression.keptOriginal
+            );
+          }
           if (res.check.status === "verified") {
             pushToast(`Verified: no redacted text found in ${outName}`, "success");
           } else {
@@ -696,23 +1039,52 @@ export default function App() {
               "info"
             );
           }
+          void verifyExportedXRay(res.bytes, outName, effectiveClean, false);
           return;
         }
 
         const res = await exportGroupsToPdfBytes(groupsToExport, latestSources, {
           renderCleanScan: hasCleanScans ? renderCleanScanForExport : undefined,
           unicodeFontBytes: fontBytes,
+          stamps: state.stamps,
+          clean: effectiveClean,
+          smallerFile: effectiveSmaller,
+          onProgress,
         });
         triggerDownload(res.bytes, filename, "application/pdf");
+        dispatch({ type: "MARK_EXPORTED", revision: exportRev });
         for (const w of res.warnings) pushToast(w, "warning");
-        pushToast(`Exported ${filename}`, "success");
+        if (effectiveSmaller && res.finalizeReport?.compression) {
+          reportCompressionToast(
+            res.finalizeReport.compression.beforeBytes,
+            res.finalizeReport.compression.afterBytes,
+            res.finalizeReport.compression.keptOriginal
+          );
+        }
+        if (hasAnyCleanOpt(effectiveClean) || hadDocInfoEdit) {
+          void verifyExportedXRay(res.bytes, filename, effectiveClean, hadDocInfoEdit);
+        } else {
+          pushToast(`Exported ${filename}`, "success");
+        }
       } catch (err: unknown) {
         pushToast(`Export failed: ${(err as Error)?.message ?? "Unknown error"}`, "error");
       } finally {
         setIsExporting(false);
+        setExportProgressLabel(undefined);
       }
     },
-    [state.sources, ensureSourcesParsed, renderCleanScanForExport, pushToast]
+    [
+      state.sources,
+      state.cleanOnExport,
+      state.stamps,
+      state.editRevision,
+      smallerFile,
+      ensureSourcesParsed,
+      renderCleanScanForExport,
+      reportCompressionToast,
+      verifyExportedXRay,
+      pushToast,
+    ]
   );
 
   const handleExportMerged = useCallback(() => {
@@ -726,7 +1098,9 @@ export default function App() {
       zipState: ZipContinuationState,
       latestSources: Record<string, SourceFile>,
       fontBytes: Uint8Array | undefined,
-      hasAnyClean: boolean
+      hasAnyClean: boolean,
+      cleanOpts?: CleanOptions,
+      smallerFileOpt?: boolean
     ) => {
       const [{ exportGroupsToPdfBytes, triggerDownload }, { exportGroupWithRedactions }, { zipSync }, { runZipExportBatches }] =
         await Promise.all([
@@ -736,7 +1110,19 @@ export default function App() {
           import("./pdf/zipContinuation"),
         ]);
 
+      const isBates = Boolean(state.stamps?.enabled && state.stamps.mode === "bates");
+      const processedCount = Object.keys(zipState.files).filter((k) => k.endsWith(".pdf")).length;
+      let runningBatesIdx = 0;
+      if (isBates && processedCount > 0) {
+        const doneGroups = state.groups.slice(0, state.groups.length - zipState.remainingGroups.length);
+        runningBatesIdx = doneGroups.reduce((n, g) => n + g.pages.length, 0);
+      }
+      const batesEntries: Array<{ file: string; first: string; last: string; pages: number }> = [];
+      const onProgress = (label: string) => setExportProgressLabel(label);
+
       const step = await runZipExportBatches(zipState, async (g) => {
+        const startIdx = isBates ? runningBatesIdx : 0;
+        const filenameSafe = `${g.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "document"}.pdf`;
         if (g.pages.some((p) => p.redactions.length > 0)) {
           const res = await exportGroupWithRedactions(
             g,
@@ -752,11 +1138,29 @@ export default function App() {
               return c;
             },
             undefined,
-            hasAnyClean ? renderCleanScanForExport : undefined
+            hasAnyClean ? renderCleanScanForExport : undefined,
+            undefined,
+            {
+              stamps: state.stamps,
+              stampStartIndex: startIdx,
+              stampTotalPages: g.pages.length,
+              clean: cleanOpts ?? state.cleanOnExport,
+              smallerFile: smallerFileOpt ?? smallerFile,
+              onProgress,
+            }
           );
+          if (isBates && res.finalizeReport.batesRange) {
+            batesEntries.push({
+              file: filenameSafe,
+              first: res.finalizeReport.batesRange.first,
+              last: res.finalizeReport.batesRange.last,
+              pages: g.pages.length,
+            });
+          }
+          if (isBates) runningBatesIdx += g.pages.length;
           return {
             bytes: res.bytes,
-            warnings: [],
+            warnings: res.finalizeReport.warnings,
             isRedacted: true,
             elsewhereMatches: res.check.status === "elsewhere" ? res.check.matches : undefined,
           };
@@ -764,7 +1168,22 @@ export default function App() {
         const res = await exportGroupsToPdfBytes([g], latestSources, {
           renderCleanScan: hasAnyClean ? renderCleanScanForExport : undefined,
           unicodeFontBytes: fontBytes,
+          stamps: state.stamps,
+          stampStartIndex: startIdx,
+          stampTotalPages: g.pages.length,
+          clean: cleanOpts ?? state.cleanOnExport,
+          smallerFile: smallerFileOpt ?? smallerFile,
+          onProgress,
         });
+        if (isBates && res.finalizeReport?.batesRange) {
+          batesEntries.push({
+            file: filenameSafe,
+            first: res.finalizeReport.batesRange.first,
+            last: res.finalizeReport.batesRange.last,
+            pages: g.pages.length,
+          });
+        }
+        if (isBates) runningBatesIdx += g.pages.length;
         return { bytes: res.bytes, warnings: res.warnings, isRedacted: false };
       });
 
@@ -779,6 +1198,8 @@ export default function App() {
             latestSources,
             fontBytes,
             hasAnyClean,
+            cleanOpts,
+            smallerFileOpt,
           },
         });
         pushToast(
@@ -789,84 +1210,246 @@ export default function App() {
       }
 
       if (step.files) {
-        triggerDownload(zipSync(step.files, { level: 0 }), "pdfdoco-documents.zip", "application/zip");
+        const finalFiles = { ...step.files };
+        if (isBates && batesEntries.length > 0) {
+          const { buildBatesIndexCsv } = await import("./pdf/stamps");
+          finalFiles["bates-index.csv"] = new TextEncoder().encode(buildBatesIndexCsv(batesEntries));
+        }
+        triggerDownload(zipSync(finalFiles, { level: 0 }), "pdfdoco-documents.zip", "application/zip");
+        dispatch({ type: "MARK_EXPORTED" });
         for (const w of step.warnings) pushToast(w, "warning");
         pushToast(`Exported ${zipState.totalGroupCount} PDFs as ZIP`, "success");
       }
     },
-    [renderCleanScanForExport, pushToast]
+    [state.stamps, state.groups, state.cleanOnExport, smallerFile, renderCleanScanForExport, pushToast]
   );
 
-  const handleExportZip = useCallback(async () => {
-    if (state.groups.length === 0) return;
-    setIsExporting(true);
-    try {
-      const hasAnyClean = state.groups.some((g) => g.pages.some((p) => Boolean(p.cleanScan)));
-      const hasAnyRedact = state.groups.some((g) => g.pages.some((p) => p.redactions.length > 0));
-      const hasAnyOcr = state.groups.some((g) => g.pages.some((p) => Boolean(p.ocrOverlay?.length)));
+  const handleExportZip = useCallback(
+    async (optsOverride?: { clean?: CleanOptions; smallerFile?: boolean }) => {
+      if (state.groups.length === 0) return;
+      setIsExporting(true);
+      setExportProgressLabel(undefined);
+      const effectiveClean = optsOverride?.clean ?? state.cleanOnExport;
+      const effectiveSmaller = optsOverride?.smallerFile ?? smallerFile;
+      try {
+        const hasAnyClean = state.groups.some((g) => g.pages.some((p) => Boolean(p.cleanScan)));
+        const hasAnyRedact = state.groups.some((g) => g.pages.some((p) => p.redactions.length > 0));
+        const hasAnyOcr = state.groups.some((g) => g.pages.some((p) => Boolean(p.ocrOverlay?.length)));
 
-      let latestSources = state.sources;
-      if (hasAnyRedact || hasAnyClean) {
-        const allIds = state.groups.flatMap((g) => g.pages.map((p) => p.sourceId));
-        const parsed = await ensureSourcesParsed(allIds);
-        latestSources = parsed.sources;
+        let latestSources = state.sources;
+        if (hasAnyRedact || hasAnyClean) {
+          const allIds = state.groups.flatMap((g) => g.pages.map((p) => p.sourceId));
+          const parsed = await ensureSourcesParsed(allIds);
+          latestSources = parsed.sources;
+          if (hasAnyRedact) {
+            for (const f of parsed.failed) {
+              pushToast(
+                `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
+                "warning"
+              );
+            }
+          }
+        }
+
+        const [{ exportGroupsAsZip, triggerDownload }, fontMod] = await Promise.all([
+          import("./pdf/exportPdf"),
+          hasAnyClean || hasAnyRedact || hasAnyOcr || state.stamps?.enabled
+            ? import("./pdf/unicodeFont")
+            : Promise.resolve(null),
+        ]);
+        const fontBytes = fontMod ? await fontMod.loadUnicodeFontBytes() : undefined;
+
         if (hasAnyRedact) {
-          for (const f of parsed.failed) {
-            pushToast(
-              `Text extraction failed for ${f.name} — redacted text cannot be verified automatically.`,
-              "warning"
-            );
+          await continueZipWithRedactions(
+            {
+              files: {},
+              warnings: [],
+              remainingGroups: state.groups,
+              totalGroupCount: state.groups.length,
+            },
+            latestSources,
+            fontBytes,
+            hasAnyClean,
+            effectiveClean,
+            effectiveSmaller
+          );
+          return;
+        }
+
+        const res = await exportGroupsAsZip(state.groups, latestSources, {
+          renderCleanScan: hasAnyClean ? renderCleanScanForExport : undefined,
+          unicodeFontBytes: fontBytes,
+          stamps: state.stamps,
+          clean: effectiveClean,
+          smallerFile: effectiveSmaller,
+          onProgress: (label) => setExportProgressLabel(label),
+        });
+        triggerDownload(res.bytes, "pdfdoco-documents.zip", "application/zip");
+        dispatch({ type: "MARK_EXPORTED" });
+        for (const w of res.warnings) pushToast(w, "warning");
+        if (effectiveSmaller && res.totalBeforeBytes > 0) {
+          reportCompressionToast(res.totalBeforeBytes, res.totalAfterBytes, res.keptOriginalAll);
+        }
+        pushToast(`Exported ${state.groups.length} PDFs as ZIP`, "success");
+      } catch (err: unknown) {
+        pushToast(`ZIP export failed: ${(err as Error)?.message ?? "Unknown error"}`, "error");
+      } finally {
+        setIsExporting(false);
+        setExportProgressLabel(undefined);
+      }
+    },
+    [
+      state.groups,
+      state.sources,
+      state.stamps,
+      state.cleanOnExport,
+      smallerFile,
+      ensureSourcesParsed,
+      continueZipWithRedactions,
+      renderCleanScanForExport,
+      reportCompressionToast,
+      pushToast,
+    ]
+  );
+
+  const handleCleanAllZip = useCallback(() => {
+    const cleanAll: CleanOptions = {};
+    for (const k of ALL_CLEAN_KEYS_INLINE) cleanAll[k] = true;
+    void handleExportZip({ clean: cleanAll });
+  }, [handleExportZip]);
+
+  const handleOpenRevision = useCallback(
+    async (source: SourceFile, byteLength: number, label: string, compareAfter: boolean) => {
+      try {
+        const prefix = source.bytes.slice(0, byteLength);
+        const result = await loadPdfMetadata(prefix, source.password);
+        if (result.status !== "ok") {
+          pushToast("Could not open that earlier revision.", "error");
+          return;
+        }
+        const revId = makeId("src");
+        cachePdfDoc(revId, result.doc);
+        const revSource: SourceFile = {
+          id: revId,
+          name: label,
+          kind: "pdf",
+          bytes: prefix,
+          password: source.password,
+          wasEncrypted: result.wasEncrypted,
+          pageCount: result.pageCount,
+          pages: result.pages,
+          links: result.links,
+          formWidgets: result.formWidgets,
+          docInfo: result.docInfo,
+          liteParsePages: new Map(),
+          outline: result.outline,
+          hasForm: result.hasForm,
+          signatureCount: result.signatureCount,
+        };
+        dispatch({ type: "ADD_FILES", entries: [{ source: revSource, groupName: label }] });
+        if (compareAfter) {
+          setActiveToolSheet(null);
+          setWorkspaceView("compare");
+          pushToast(`Opened "${label}" — ready to compare.`, "info");
+        } else {
+          pushToast(`Opened "${label}" as a new document.`, "success");
+        }
+      } catch (err: unknown) {
+        pushToast(`Failed to open revision: ${(err as Error)?.message ?? "Unknown error"}`, "error");
+      }
+    },
+    [pushToast]
+  );
+
+  const handleToggleAutosave = useCallback(() => {
+    if (autosaveLockedByOtherTab) return;
+    setAutosaveConfirmMode(autosaveEnabled ? "disable" : "enable");
+  }, [autosaveEnabled, autosaveLockedByOtherTab]);
+
+  const handleRestoreWorkspace = useCallback(async () => {
+    const summary = savedWorkspaceBanner;
+    if (!summary) return;
+    setSavedWorkspaceBanner(null);
+    try {
+      const autosave = await import("./state/autosave");
+      const savedSources = await autosave.loadSavedSources(summary.workspace.sourceIds);
+      const restoredSources: Record<string, SourceFile> = {};
+      const droppedSourceIds = new Set<string>();
+
+      for (const rec of savedSources) {
+        const bytes = new Uint8Array(await rec.bytes.arrayBuffer());
+        if (rec.kind === "pdf") {
+          const file = new File([bytes.buffer as ArrayBuffer], rec.name, {
+            type: "application/pdf",
+          });
+          const src = await ingestPdfFile(file, rec.id);
+          if (src) {
+            restoredSources[rec.id] = src;
+            savedSourceIdsRef.current.add(rec.id);
+          } else {
+            droppedSourceIds.add(rec.id);
+          }
+        } else {
+          const mime = rec.imageMime ?? "image/png";
+          const file = new File([bytes.buffer as ArrayBuffer], rec.name, { type: mime });
+          const res = await ingestImageFile(file);
+          if (res.status === "ok") {
+            const withId: SourceFile = { ...res.source, id: rec.id };
+            restoredSources[rec.id] = withId;
+            savedSourceIdsRef.current.add(rec.id);
+          } else {
+            droppedSourceIds.add(rec.id);
           }
         }
       }
 
-      const [{ exportGroupsAsZip, triggerDownload }, fontMod] = await Promise.all([
-        import("./pdf/exportPdf"),
-        hasAnyClean || hasAnyRedact || hasAnyOcr
-          ? import("./pdf/unicodeFont")
-          : Promise.resolve(null),
-      ]);
-      const fontBytes = fontMod ? await fontMod.loadUnicodeFontBytes() : undefined;
+      const restoredGroups = summary.workspace.groups
+        .map((g) => ({
+          ...g,
+          pages: g.pages.filter((p) => Boolean(restoredSources[p.sourceId])),
+        }))
+        .filter((g) => g.pages.length > 0);
 
-      if (hasAnyRedact) {
-        await continueZipWithRedactions(
-          {
-            files: {},
-            warnings: [],
-            remainingGroups: state.groups,
-            totalGroupCount: state.groups.length,
-          },
-          latestSources,
-          fontBytes,
-          hasAnyClean
+      if (droppedSourceIds.size > 0) {
+        pushToast(
+          `Skipped ${droppedSourceIds.size} ${droppedSourceIds.size === 1 ? "file" : "files"} without a password.`,
+          "warning"
         );
+      }
+      if (restoredGroups.length === 0) {
+        pushToast("No pages could be restored.", "warning");
         return;
       }
 
-      const res = await exportGroupsAsZip(state.groups, latestSources, {
-        renderCleanScan: hasAnyClean ? renderCleanScanForExport : undefined,
-        unicodeFontBytes: fontBytes,
+      dispatch({
+        type: "RESTORE_WORKSPACE",
+        sources: restoredSources,
+        groups: restoredGroups,
+        stamps: summary.workspace.stamps,
+        cleanOnExport: summary.workspace.cleanOnExport,
       });
-      triggerDownload(res.bytes, "pdfdoco-documents.zip", "application/zip");
-      for (const w of res.warnings) pushToast(w, "warning");
-      pushToast(`Exported ${state.groups.length} PDFs as ZIP`, "success");
-    } catch (err: unknown) {
-      pushToast(`ZIP export failed: ${(err as Error)?.message ?? "Unknown error"}`, "error");
-    } finally {
-      setIsExporting(false);
+      pushToast("Workspace restored.", "success");
+    } catch {
+      pushToast("Could not restore saved workspace.", "error");
     }
-  }, [
-    state.groups,
-    state.sources,
-    ensureSourcesParsed,
-    continueZipWithRedactions,
-    renderCleanScanForExport,
-    pushToast,
-  ]);
+  }, [savedWorkspaceBanner, ingestPdfFile, pushToast]);
+
+  const handleDiscardSavedWorkspace = useCallback(() => {
+    setSavedWorkspaceBanner(null);
+    savedSourceIdsRef.current.clear();
+    void import("./state/autosave").then((m) => m.clearSavedWorkspace());
+  }, []);
 
   const hasPages = flatPages.length > 0;
   const activePeekHighlights = peekPageId
     ? searchOutput.hitsByPageId.get(peekPageId)?.highlightRects
+    : undefined;
+  const stampCaption = useMemo(
+    () => computeStampCaptionInline(state.stamps, flatPages.length),
+    [state.stamps, flatPages.length]
+  );
+  const cleanCaption = hasAnyCleanOpt(state.cleanOnExport)
+    ? "Hidden data will be removed"
     : undefined;
 
   const selectedScanIds = useMemo(() => {
@@ -908,12 +1491,25 @@ export default function App() {
         canUndo={state.history.past.length > 0}
         canRedo={state.history.future.length > 0}
         isExporting={isExporting}
+        exportProgressLabel={exportProgressLabel}
         hasEncryptedInput={hasEncryptedInput}
+        smallerFile={smallerFile}
+        stampCaption={stampCaption}
+        cleanCaption={cleanCaption}
+        autosaveEnabled={autosaveEnabled}
+        autosaveLockedByOtherTab={autosaveLockedByOtherTab}
         theme={theme}
         onChangeView={setWorkspaceView}
         onAddFiles={() => fileInputRef.current?.click()}
         onUndo={() => dispatch({ type: "UNDO" })}
         onRedo={() => dispatch({ type: "REDO" })}
+        onToggleSmallerFile={() => setSmallerFile((v) => !v)}
+        onOpenTool={(tool) => {
+          setReadOnlyXRay(null);
+          if (tool === "xray") setXrayInitialGroupId(state.groups[0]?.id);
+          setActiveToolSheet(tool);
+        }}
+        onToggleAutosave={handleToggleAutosave}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onOpenAbout={() => setShowAbout(true)}
         onExportMerged={handleExportMerged}
@@ -923,6 +1519,17 @@ export default function App() {
       {!hasPages ? (
         <EmptyDropZone
           isDragging={isDraggingOver}
+          restoreBanner={
+            savedWorkspaceBanner
+              ? {
+                  fileCount: savedWorkspaceBanner.fileCount,
+                  pageCount: savedWorkspaceBanner.pageCount,
+                  relativeTime: formatRelativeTimeInline(savedWorkspaceBanner.savedAt),
+                  onRestore: () => void handleRestoreWorkspace(),
+                  onDiscard: handleDiscardSavedWorkspace,
+                }
+              : undefined
+          }
           onBrowse={() => fileInputRef.current?.click()}
         />
       ) : workspaceView === "compare" ? (
@@ -973,6 +1580,9 @@ export default function App() {
             selectedIds={state.selectedIds}
             searchHits={searchQuery.trim() ? searchOutput.hitsByPageId : undefined}
             hasActiveSearch={searchQuery.trim().length > 0}
+            blankBadges={blankBadges}
+            stamps={state.stamps}
+            xrayReports={xrayReports}
             onSelectPage={handleSelectPage}
             onRotatePage={(pageId) => dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta: 90 })}
             onPeekPage={(pageId) => {
@@ -995,6 +1605,11 @@ export default function App() {
             onMakeSearchable={(groupId) => {
               const g = state.groups.find((x) => x.id === groupId);
               if (g) void startOcrForPages(g.pages.map((p) => p.id));
+            }}
+            onOpenXRay={(groupId) => {
+              setReadOnlyXRay(null);
+              setXrayInitialGroupId(groupId);
+              setActiveToolSheet("xray");
             }}
             onMovePages={(pageIds, targetGroupId, targetIndex) =>
               dispatch({ type: "MOVE_PAGES", pageIds, targetGroupId, targetIndex })
@@ -1052,6 +1667,10 @@ export default function App() {
               sources={state.sources}
               selectedIds={state.selectedIds}
               highlightRects={activePeekHighlights}
+              stamps={state.stamps}
+              smallerFile={smallerFile}
+              cleanOnExport={state.cleanOnExport}
+              onExported={() => dispatch({ type: "MARK_EXPORTED" })}
               onChangeMode={setStudioMode}
               onChangeIndex={(idx) => {
                 const next = flatPages[idx];
@@ -1104,12 +1723,180 @@ export default function App() {
             <FlipbookModal
               group={flipbookGroup}
               sources={state.sources}
+              smallerFile={smallerFile}
+              stamps={state.stamps}
+              cleanOnExport={state.cleanOnExport}
+              onExported={() => dispatch({ type: "MARK_EXPORTED" })}
               onEnsureSourcesParsed={ensureSourcesParsed}
               onClose={() => setFlipbookGroupId(null)}
               onToast={pushToast}
             />
           </Suspense>
         </ViewErrorBoundary>
+      )}
+
+      {/* Phase 4 lazy-loaded right-side tool sheets */}
+      {activeToolSheet === "blankPages" && (
+        <Suspense fallback={null}>
+          <BlankPagesSheet
+            groups={state.groups}
+            sources={state.sources}
+            onResultsChange={setBlankBadges}
+            onSelectIds={(pageIds) => dispatch({ type: "SELECT_IDS", pageIds })}
+            onDeletePages={(pageIds) => {
+              dispatch({ type: "DELETE_PAGES", pageIds });
+              pushToast(
+                `Removed ${pageIds.length} blank ${pageIds.length === 1 ? "page" : "pages"}`,
+                "success",
+                {
+                  label: "Undo",
+                  onClick: () => dispatch({ type: "UNDO" }),
+                }
+              );
+            }}
+            onScrollToPage={(pageId) => {
+              document
+                .querySelector(`[data-page-id="${pageId}"]`)
+                ?.scrollIntoView({ behavior: "smooth", block: "center" });
+            }}
+            onClose={() => setActiveToolSheet(null)}
+          />
+        </Suspense>
+      )}
+
+      {activeToolSheet === "stamps" && (
+        <Suspense fallback={null}>
+          <StampsSheet
+            groups={state.groups}
+            sources={state.sources}
+            currentStamps={state.stamps}
+            onApply={(spec) => dispatch({ type: "SET_STAMPS", stamps: spec })}
+            onClose={() => setActiveToolSheet(null)}
+          />
+        </Suspense>
+      )}
+
+      {activeToolSheet === "xray" && (
+        <Suspense fallback={null}>
+          <XRaySheet
+            groups={state.groups}
+            sources={state.sources}
+            reports={xrayReports}
+            initialGroupId={xrayInitialGroupId}
+            readOnlyReport={readOnlyXRay ?? undefined}
+            cleanOnExport={state.cleanOnExport}
+            onEnsureScanned={ensureSourceXRayScanned}
+            onChangeCleanOnExport={(next) =>
+              dispatch({ type: "SET_CLEAN_ON_EXPORT", cleanOnExport: next })
+            }
+            onUpdateGroupDocInfo={(groupId, edits) =>
+              dispatch({ type: "SET_GROUP_DOCINFO", groupId, docInfo: edits })
+            }
+            onApplyDocInfoToAll={(patch) =>
+              dispatch({ type: "SET_ALL_GROUPS_DOCINFO_BATCH", patch })
+            }
+            onOpenRevision={(source, byteLength, label, compareAfter) =>
+              void handleOpenRevision(source, byteLength, label, compareAfter)
+            }
+            onRedactHiddenText={(_groupId, items) => {
+              if (items.length > 0) {
+                dispatch({ type: "ADD_REDACTIONS_BATCH", items });
+                pushToast(
+                  `Marked hidden text outside crop on ${new Set(items.map((x) => x.pageId)).size} page(s) for removal on export.`,
+                  "success"
+                );
+              }
+            }}
+            onCleanAllZip={handleCleanAllZip}
+            onClose={() => {
+              setActiveToolSheet(null);
+              setReadOnlyXRay(null);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* 4.4b Autosave enable / disable confirmation modal */}
+      {autosaveConfirmMode && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            autosaveConfirmMode === "enable" ? "Keep workspace in this browser" : "Turn off autosave"
+          }
+          className="fixed inset-0 z-60 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-[1px]"
+        >
+          <div className="w-full max-w-md rounded-panel border border-line bg-sheet p-5 text-ink shadow-xl">
+            <h2 className="text-sm font-semibold text-ink">
+              {autosaveConfirmMode === "enable"
+                ? "Keep your workspace if you close the tab?"
+                : "Delete the saved workspace too?"}
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
+              {autosaveConfirmMode === "enable"
+                ? "Your files and edits are saved in this browser on this device only. Anyone who uses this browser profile can open them. Passwords are never saved."
+                : "Autosave will be turned off. Choose whether to delete the workspace already saved in this browser."}
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAutosaveConfirmMode(null)}
+                className="h-8 rounded-control border border-line px-3 text-xs font-medium text-ink hover:bg-cobalt-subtle"
+              >
+                Cancel
+              </button>
+              {autosaveConfirmMode === "enable" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutosaveConfirmMode(null);
+                    setAutosaveEnabled(true);
+                    void import("./state/autosave").then((m) => {
+                      m.setAutosavePreference(true);
+                      void m.requestPersistentStorage();
+                    });
+                    pushToast("Workspace autosave is on.", "success");
+                  }}
+                  className="h-8 rounded-control bg-cobalt px-3 text-xs font-medium text-white hover:bg-cobalt-hover dark:text-[#0F141A]"
+                >
+                  Keep workspace
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutosaveConfirmMode(null);
+                      setAutosaveEnabled(false);
+                      void import("./state/autosave").then((m) => m.setAutosavePreference(false));
+                      pushToast("Autosave turned off. Saved workspace kept.", "info");
+                    }}
+                    className="h-8 rounded-control border border-line px-3 text-xs font-medium text-ink hover:bg-cobalt-subtle"
+                  >
+                    Keep for now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutosaveConfirmMode(null);
+                      setAutosaveEnabled(false);
+                      savedSourceIdsRef.current.clear();
+                      setSavedWorkspaceBanner(null);
+                      void import("./state/autosave").then((m) => {
+                        m.setAutosavePreference(false);
+                        void m.clearSavedWorkspace();
+                      });
+                      pushToast("Autosave turned off and saved workspace deleted.", "info");
+                    }}
+                    className="h-8 rounded-control bg-over px-3 text-xs font-medium text-white hover:opacity-90"
+                  >
+                    Delete saved data
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {pendingPassword && (
@@ -1189,7 +1976,9 @@ export default function App() {
                       },
                       cont.latestSources,
                       cont.fontBytes,
-                      cont.hasAnyClean
+                      cont.hasAnyClean,
+                      cont.cleanOpts,
+                      cont.smallerFileOpt
                     )
                       .catch((err: unknown) => {
                         pushToast(
@@ -1202,6 +1991,7 @@ export default function App() {
                   }
                   void import("./pdf/exportPdf").then(({ triggerDownload }) => {
                     triggerDownload(pending.bytes, pending.filename, "application/pdf");
+                    dispatch({ type: "MARK_EXPORTED" });
                     pushToast(`Downloaded ${pending.filename}`, "warning");
                   });
                 }}
@@ -1255,7 +2045,15 @@ export default function App() {
         />
       )}
 
-      {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
+      {showAbout && (
+        <AboutModal
+          onClose={() => setShowAbout(false)}
+          onSavedWorkspaceCleared={() => {
+            setSavedWorkspaceBanner(null);
+            savedSourceIdsRef.current.clear();
+          }}
+        />
+      )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

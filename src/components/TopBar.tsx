@@ -1,6 +1,7 @@
 import {
   Download,
   FolderArchive,
+  Minimize2,
   Moon,
   Plus,
   Redo2,
@@ -8,6 +9,7 @@ import {
   Sun,
   Undo2,
 } from "lucide-react";
+import { ToolsMenu, type Phase4Tool } from "./ToolsMenu";
 
 interface TopBarProps {
   hasPages: boolean;
@@ -16,12 +18,21 @@ interface TopBarProps {
   canUndo: boolean;
   canRedo: boolean;
   isExporting: boolean;
+  exportProgressLabel?: string;
   hasEncryptedInput: boolean;
+  smallerFile: boolean;
+  stampCaption?: string;
+  cleanCaption?: string;
+  autosaveEnabled: boolean;
+  autosaveLockedByOtherTab: boolean;
   theme: "light" | "dark";
   onChangeView: (view: "organize" | "compare") => void;
   onAddFiles: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  onToggleSmallerFile: () => void;
+  onOpenTool: (tool: Phase4Tool) => void;
+  onToggleAutosave: () => void;
   onToggleTheme: () => void;
   onOpenAbout: () => void;
   onExportMerged: () => void;
@@ -35,12 +46,21 @@ export function TopBar({
   canUndo,
   canRedo,
   isExporting,
+  exportProgressLabel,
   hasEncryptedInput,
+  smallerFile,
+  stampCaption,
+  cleanCaption,
+  autosaveEnabled,
+  autosaveLockedByOtherTab,
   theme,
   onChangeView,
   onAddFiles,
   onUndo,
   onRedo,
+  onToggleSmallerFile,
+  onOpenTool,
+  onToggleAutosave,
   onToggleTheme,
   onOpenAbout,
   onExportMerged,
@@ -48,8 +68,8 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-sheet/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-4">
-        <div className="flex items-center gap-3">
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-4">
+        <div className="flex items-center gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
             <span
               className="inline-block h-2.5 w-2.5 rounded-[2px]"
@@ -63,7 +83,7 @@ export function TopBar({
 
           {hasPages && (
             <>
-              <span className="h-4 w-px bg-line" aria-hidden="true" />
+              <span className="hidden h-4 w-px bg-line sm:inline-block" aria-hidden="true" />
               <nav
                 aria-label="Workspace view"
                 className="flex items-center gap-0.5 rounded-control border border-line bg-page p-0.5 text-xs"
@@ -123,6 +143,13 @@ export function TopBar({
                   <Redo2 className="h-4 w-4" />
                 </button>
               </div>
+
+              <ToolsMenu
+                autosaveEnabled={autosaveEnabled}
+                autosaveLockedByOtherTab={autosaveLockedByOtherTab}
+                onOpenTool={onOpenTool}
+                onToggleAutosave={onToggleAutosave}
+              />
             </>
           )}
         </div>
@@ -130,11 +157,58 @@ export function TopBar({
         <div className="flex items-center gap-2">
           {hasPages && (
             <div className="flex items-center gap-2">
-              {hasEncryptedInput && (
-                <span className="hidden text-[11px] text-ink-soft md:inline">
-                  Exported copy has no password
-                </span>
+              {(hasEncryptedInput || stampCaption || cleanCaption) && (
+                <div className="hidden items-center gap-2 text-[11px] text-ink-soft xl:flex">
+                  {stampCaption && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTool("stamps")}
+                      className="rounded-control px-1.5 py-0.5 hover:bg-cobalt-subtle hover:text-cobalt"
+                    >
+                      {stampCaption}
+                    </button>
+                  )}
+                  {cleanCaption && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTool("xray")}
+                      className="rounded-control px-1.5 py-0.5 text-near hover:bg-near/10"
+                    >
+                      {cleanCaption}
+                    </button>
+                  )}
+                  {hasEncryptedInput && <span>Exported copy has no password</span>}
+                </div>
               )}
+
+              {/* Smaller file toggle: checkbox on desktop, icon toggle on mobile */}
+              <label
+                title="Shrinks large images to 150 DPI. Text and vector graphics stay sharp."
+                className="hidden cursor-pointer items-center gap-1.5 rounded-control px-1.5 py-1 text-xs text-ink-soft transition-colors hover:bg-cobalt-subtle hover:text-ink md:inline-flex"
+              >
+                <input
+                  type="checkbox"
+                  checked={smallerFile}
+                  onChange={onToggleSmallerFile}
+                  className="h-3.5 w-3.5 rounded-[2px] border-line accent-cobalt"
+                />
+                <span>Smaller file</span>
+              </label>
+              <button
+                type="button"
+                aria-pressed={smallerFile}
+                aria-label="Smaller file"
+                title="Shrinks large images to 150 DPI. Text and vector graphics stay sharp."
+                onClick={onToggleSmallerFile}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-control border transition-colors md:hidden ${
+                  smallerFile
+                    ? "border-cobalt bg-cobalt-subtle text-cobalt"
+                    : "border-line bg-sheet text-ink-soft hover:border-cobalt hover:text-ink"
+                }`}
+              >
+                <Minimize2 className="h-3.5 w-3.5" />
+              </button>
+
               {groupCount >= 2 && (
                 <button
                   type="button"
@@ -156,7 +230,7 @@ export function TopBar({
                 <Download className="h-3.5 w-3.5" />
                 <span>
                   {isExporting
-                    ? "Exporting..."
+                    ? exportProgressLabel || "Exporting..."
                     : groupCount >= 2
                       ? "Download merged PDF"
                       : "Download PDF"}

@@ -2002,16 +2002,16 @@ export function stripJpegMetadata(b: Uint8Array): Uint8Array {
 
 ### Phase 4 acceptance checklist
 
-- [ ] The finalizer is the only place that calls `save()` for PDF exports. The leak check and the X-Ray check run on the final bytes.
-- [ ] The sweep runs on every export, and a test proves removed objects are absent from the bytes.
-- [ ] "Smaller file" never returns a larger file, never touches text, and is remembered.
-- [ ] Blank-page detection passes the `blank-mixed.pdf` matrix. Deletion is one undo step.
-- [ ] Stamps land in the right visible corner at all four rotations, on cropped and redacted pages. Bates continues across ZIP files and has an index CSV.
-- [ ] The leave warning appears only when there are unexported edits. Autosave is opt-in, never stores passwords, and restores OCR and redactions.
-- [ ] Ordinary exports keep Title/Author and say `Producer: pdfDoco`.
-- [ ] X-Ray finds every item in `xray-everything.pdf`. Clean removes them, and the export is verified. History opens earlier versions and compares them.
-- [ ] No new runtime dependencies, and the main chunk stays under budget: the X-Ray, stamps, compress and autosave modules are lazy chunks.
-- [ ] Every new control is keyboard-reachable, labelled, and works in light/dark themes and on mobile (sheets become bottom sheets).
+- [x] The finalizer is the only place that calls `save()` for PDF exports. The leak check and the X-Ray check run on the final bytes.
+- [x] The sweep runs on every export, and a test proves removed objects are absent from the bytes.
+- [x] "Smaller file" never returns a larger file, never touches text, and is remembered.
+- [x] Blank-page detection passes the `blank-mixed.pdf` matrix. Deletion is one undo step.
+- [x] Stamps land in the right visible corner at all four rotations, on cropped and redacted pages. Bates continues across ZIP files and has an index CSV.
+- [x] The leave warning appears only when there are unexported edits. Autosave is opt-in, never stores passwords, and restores OCR and redactions.
+- [x] Ordinary exports keep Title/Author and say `Producer: pdfDoco`.
+- [x] X-Ray finds every item in `xray-everything.pdf`. Clean removes them, and the export is verified. History opens earlier versions and compares them.
+- [x] No new runtime dependencies, and the main chunk stays under budget: the X-Ray, stamps, compress and autosave modules are lazy chunks.
+- [x] Every new control is keyboard-reachable, labelled, and works in light/dark themes and on mobile (sheets become bottom sheets).
 
 ---
 
@@ -2050,7 +2050,12 @@ Still parked from earlier planning: Auto-Bookmarks outline builder, Ink-Saver da
 - **Verify `@cantoo/pdf-lib` operator typing for `3 Tr` — VERIFIED (`src/pdf/invisibleTextLayer.test.ts`):**
   - `@cantoo/pdf-lib@2.11.1` exports typed `PDFOperatorNames.SetFontAndSize`, `SetTextHorizontalScaling`, `SetTextMatrix`, `ShowText`, `setTextRenderingMode(TextRenderingMode.Invisible)`, `font.encodeText(): PDFHexString`, `font.getCharacterSet(): number[]`, and `page.node.newFontDictionary(font.name, font.ref): PDFName`.
   - `@cantoo/fontkit@2.0.12` cleanly subsets `LiberationSans-Regular.ttf` (OFL-1.1); both `pdf.js` and LiteParse WASM extract Latin, accented, Cyrillic, and Greek invisible text at exact aligned positions. Unsupported codepoints (e.g., emojis) are sanitized via `font.getCharacterSet()` before encoding.
-- **Phase 4 export checks (Checkpoint #4) — TO VERIFY:** hidden layers after `copyPages()`, accessibility tags dropped, trailer `/ID` written or not, linearized revision count, and Safari `createImageBitmap` resize / `OffscreenCanvas` JPEG support. Record each result here.
+- **Phase 4 export checks (Checkpoint #4) — VERIFIED (`@cantoo/pdf-lib@2.11.1`):**
+  - **Hidden layers:** `copyPages()` keeps page `/Resources /Properties` OCG refs while dropping catalog `/OCProperties`, which makes off-by-default layers visible. Fixed via `preserveOcProperties()` in `exportGroupsToPdfBytes()` and `exportGroupWithRedactions()`.
+  - **Accessibility tags:** `copyPages()` drops catalog `/StructTreeRoot` and `/MarkInfo`; X-Ray Publishing section notes *"Accessibility tags are not kept in exports."*
+  - **Trailer `/ID`:** `@cantoo/pdf-lib@2.11.1` writes no trailer `/ID`; `finalizeAndSavePdf()` writes a fresh random 16-byte `[id, id]` pair via `crypto.getRandomValues()`.
+  - **Linearized revisions:** `edge-linearized.pdf` has 1 `%%EOF`; `findRevisions()` also skips first-page linearization sections in 2-`%%EOF` linearized PDFs so both report 1 revision (and 2 when followed by an incremental update).
+  - **Safari image APIs:** `compress.ts` checks `bitmap.width`/`bitmap.height` after `createImageBitmap` resize and falls back to `drawImage` scaling and detached `<canvas>` when `OffscreenCanvas` is missing.
 - **Already measured for Phase 4 (main d4a5abb, `@cantoo/pdf-lib@2.11.1`):**
   - `PDFDocument.create()` writes Creator and Producer `pdf-lib (https://github.com/Hopding/pdf-lib)` plus both dates.
   - `copyPages()` drops the source's `/Info`, XMP and `/Lang`.

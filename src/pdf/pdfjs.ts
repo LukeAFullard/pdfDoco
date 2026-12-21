@@ -8,6 +8,7 @@ import type {
   OutlineNode,
   PdfBox,
   Rotation,
+  SourceDocInfo,
   SourcePageGeom,
   SrcRect,
 } from "../state/types";
@@ -27,6 +28,7 @@ export type PdfLoadResult =
       outline: OutlineNode[];
       links: LinkAnnotationInfo[][];
       formWidgets: FormWidgetInfo[][];
+      docInfo?: SourceDocInfo;
       hasForm: boolean;
       signatureCount: number;
       wasEncrypted: boolean;
@@ -189,6 +191,45 @@ export async function loadPdfMetadata(
     const rawOutline = await doc.getOutline();
     const outline = await convertOutline(doc, rawOutline);
 
+    // Read basic document info for default export metadata policy
+    let docInfo: SourceDocInfo | undefined;
+    try {
+      const meta = await doc.getMetadata();
+      const raw = (meta?.info ?? {}) as Record<string, unknown>;
+      const parsePdfDate = (val: unknown): Date | undefined => {
+        if (typeof val !== "string" || !val.trim()) return undefined;
+        const m = val.match(/^D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?/);
+        if (!m) {
+          const parsed = new Date(val);
+          return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+        }
+        return new Date(
+          Date.UTC(
+            Number(m[1]),
+            Math.max(0, Number(m[2] ?? "1") - 1),
+            Number(m[3] ?? "1"),
+            Number(m[4] ?? "0"),
+            Number(m[5] ?? "0"),
+            Number(m[6] ?? "0")
+          )
+        );
+      };
+      const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+      docInfo = {
+        title: str(raw.Title),
+        author: str(raw.Author),
+        subject: str(raw.Subject),
+        keywords: str(raw.Keywords),
+        creator: str(raw.Creator),
+        producer: str(raw.Producer),
+        creationDate: parsePdfDate(raw.CreationDate),
+        modDate: parsePdfDate(raw.ModDate),
+        language: str(raw.Language),
+      };
+    } catch {
+      // ignore metadata extraction failure
+    }
+
     // Check encryption flag if available via permissions
     try {
       const perms = await doc.getPermissions();
@@ -205,6 +246,7 @@ export async function loadPdfMetadata(
       outline,
       links,
       formWidgets,
+      docInfo,
       hasForm,
       signatureCount,
       wasEncrypted,

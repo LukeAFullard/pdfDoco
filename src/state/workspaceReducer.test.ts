@@ -345,4 +345,79 @@ describe("workspaceReducer", () => {
     expect(afterLateSignal.sources.a.signals).toEqual(fullSignals);
     expect(afterLateSignal.sources.a.parseStatus).toBe("done");
   });
+
+  it("tracks editRevision and lastExportedRevision without dirtying on ADD_FILES (4.4a)", () => {
+    const loaded = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("a", "doc.pdf", 2) }],
+    });
+    expect(loaded.editRevision).toBe(loaded.lastExportedRevision);
+
+    const rotated = workspaceReducer(loaded, {
+      type: "ROTATE_PAGES",
+      pageIds: [loaded.groups[0].pages[0].id],
+      delta: 90,
+    });
+    expect(rotated.editRevision).toBeGreaterThan(rotated.lastExportedRevision);
+
+    const exported = workspaceReducer(rotated, { type: "MARK_EXPORTED" });
+    expect(exported.editRevision).toBe(exported.lastExportedRevision);
+
+    const stamped = workspaceReducer(exported, {
+      type: "SET_STAMPS",
+      stamps: {
+        enabled: true,
+        mode: "bates",
+        position: "bottom-right",
+        format: "n",
+        startAt: 1,
+        skipFirstPage: false,
+        countSkipped: true,
+        batesPrefix: "ACME",
+        batesStart: 1,
+        batesDigits: 6,
+        batesSuffix: "",
+        legend: "CONFIDENTIAL",
+        fontSizePt: 9,
+        marginPt: 24,
+        whiteBacking: true,
+        setPageLabels: true,
+      },
+    });
+    expect(stamped.stamps?.batesPrefix).toBe("ACME");
+    expect(stamped.editRevision).toBeGreaterThan(stamped.lastExportedRevision);
+
+    const undoneStamp = workspaceReducer(stamped, { type: "UNDO" });
+    expect(undoneStamp.stamps).toBeUndefined();
+    const redoneStamp = workspaceReducer(undoneStamp, { type: "REDO" });
+    expect(redoneStamp.stamps?.batesPrefix).toBe("ACME");
+  });
+
+  it("supports undo/redo for SET_GROUP_DOCINFO and batch docInfo copy without clobbering Title", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [
+        { source: makeSource("a", "one.pdf", 1) },
+        { source: makeSource("b", "two.pdf", 1) },
+      ],
+    });
+    const [g1] = s1.groups;
+    const s2 = workspaceReducer(s1, {
+      type: "SET_GROUP_DOCINFO",
+      groupId: g1.id,
+      docInfo: { title: "Title One", author: "Jane", language: "en-NZ", keywords: "alpha" },
+    });
+    expect(s2.groups[0].docInfo?.title).toBe("Title One");
+
+    const s3 = workspaceReducer(s2, {
+      type: "SET_ALL_GROUPS_DOCINFO_BATCH",
+      patch: { author: "Jane", language: "en-NZ", keywords: "alpha" },
+    });
+    expect(s3.groups[1].docInfo?.author).toBe("Jane");
+    expect(s3.groups[1].docInfo?.title).toBeUndefined();
+
+    const undone = workspaceReducer(s3, { type: "UNDO" });
+    expect(undone.groups[1].docInfo).toBeUndefined();
+    expect(undone.groups[0].docInfo?.title).toBe("Title One");
+  });
 });

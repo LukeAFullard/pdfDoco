@@ -10,13 +10,25 @@ import {
 } from "../pdf/exportRedacted";
 import { loadUnicodeFontBytes } from "../pdf/unicodeFont";
 import { triggerDownload } from "../pdf/exportPdf";
-import type { DocGroup, PageRef, SourceFile, SrcRect, ToastTone } from "../state/types";
+import type {
+  CleanOptions,
+  DocGroup,
+  PageRef,
+  SourceFile,
+  SrcRect,
+  StampSpec,
+  ToastTone,
+} from "../state/types";
 
 interface RedactViewProps {
   page: PageRef;
   group: DocGroup;
   sources: Record<string, SourceFile>;
   zoom: number;
+  smallerFile?: boolean;
+  stamps?: StampSpec;
+  cleanOnExport?: CleanOptions;
+  onExported?: () => void;
   onEnsureSourcesParsed?: (
     sourceIds: string[]
   ) => Promise<{ sources: Record<string, SourceFile>; failed: Array<{ name: string; error: string }> }>;
@@ -33,6 +45,10 @@ export function RedactView({
   group,
   sources,
   zoom,
+  smallerFile,
+  stamps,
+  cleanOnExport,
+  onExported,
   onEnsureSourcesParsed,
   onAddRedaction,
   onAddRedactionsBatch,
@@ -149,6 +165,14 @@ export function RedactView({
             burnRedactions: false,
           });
           return c;
+        },
+        undefined,
+        undefined,
+        undefined,
+        {
+          stamps,
+          clean: cleanOnExport,
+          smallerFile,
         }
       );
       setLeakCheck(res.check);
@@ -159,9 +183,11 @@ export function RedactView({
         onToast("Matching text still appears unredacted on other pages — download paused.", "warning");
       } else if (res.check.status === "verified") {
         triggerDownload(res.bytes, outName, "application/pdf");
+        onExported?.();
         onToast(`Verified: no redacted text found in ${outName}`, "success");
       } else {
         triggerDownload(res.bytes, outName, "application/pdf");
+        onExported?.();
         onToast(
           `Exported ${outName} — nothing to verify (no readable text under boxes).`,
           "info"
@@ -277,6 +303,7 @@ export function RedactView({
                 type="button"
                 onClick={() => {
                   triggerDownload(pendingExport.bytes, pendingExport.filename, "application/pdf");
+                  onExported?.();
                   onToast(`Downloaded ${pendingExport.filename}`, "warning");
                   setPendingExport(null);
                 }}

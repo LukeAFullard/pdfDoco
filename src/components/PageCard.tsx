@@ -4,7 +4,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { Check, Maximize2, RotateCw, Trash2 } from "lucide-react";
 import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
 import { srcToView, totalRotation, visiblePageSize } from "../pdf/coords";
-import type { PageRef, SourceFile } from "../state/types";
+import type { PageRef, SourceFile, StampSpec } from "../state/types";
 
 interface PageCardProps {
   page: PageRef;
@@ -14,6 +14,11 @@ interface PageCardProps {
   isSelected: boolean;
   searchMatchCount?: number;
   isSearchDimmed?: boolean;
+  blankStatus?: "blank" | "nearly-blank";
+  stampLabel?: string | null;
+  stampLegend?: string;
+  stampPosition?: StampSpec["position"];
+  stampWhiteBacking?: boolean;
   onSelect: (e: React.MouseEvent) => void;
   onRotate: () => void;
   onPeek: () => void;
@@ -28,6 +33,11 @@ export function PageCard({
   isSelected,
   searchMatchCount,
   isSearchDimmed,
+  blankStatus,
+  stampLabel,
+  stampLegend,
+  stampPosition = "bottom-center",
+  stampWhiteBacking,
   onSelect,
   onRotate,
   onPeek,
@@ -166,6 +176,51 @@ export function PageCard({
             />
           );
         })}
+
+        {/* Live CSS stamp preview (baked only on export) */}
+        {stampLabel && (
+          <div
+            className={`pointer-events-none absolute px-1 font-sans text-[8px] leading-tight text-black ${
+              stampWhiteBacking ? "bg-white/95 shadow-sm" : ""
+            } ${
+              stampPosition === "top-left"
+                ? "left-1.5 top-1.5"
+                : stampPosition === "top-center"
+                  ? "left-1/2 top-1.5 -translate-x-1/2"
+                  : stampPosition === "top-right"
+                    ? "right-1.5 top-1.5"
+                    : stampPosition === "bottom-left"
+                      ? "bottom-1.5 left-1.5"
+                      : stampPosition === "bottom-right"
+                        ? "bottom-1.5 right-1.5"
+                        : "bottom-1.5 left-1/2 -translate-x-1/2"
+            }`}
+          >
+            {stampLabel}
+          </div>
+        )}
+        {stampLegend && (
+          <div
+            className={`pointer-events-none absolute bottom-1.5 px-1 font-sans text-[7px] leading-tight text-black ${
+              stampWhiteBacking ? "bg-white/95 shadow-sm" : ""
+            } ${stampPosition.endsWith("left") ? "right-1.5" : "left-1.5"}`}
+          >
+            {stampLegend}
+          </div>
+        )}
+
+        {/* Blank / Nearly blank badge */}
+        {blankStatus && (
+          <span
+            className={`absolute left-1.5 bottom-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium shadow-sm ${
+              blankStatus === "blank"
+                ? "bg-over/90 text-white"
+                : "bg-near/90 text-white"
+            }`}
+          >
+            {blankStatus === "blank" ? "Blank" : "Nearly blank"}
+          </span>
+        )}
 
         {/* Selection indicator */}
         <span

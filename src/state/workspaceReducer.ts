@@ -1,7 +1,9 @@
 import type {
+  CleanOptions,
   CleanScanSpec,
   CropInsetsPt,
   DocGroup,
+  DocInfoEdits,
   OcrLine,
   PageRef,
   PageSignals,
@@ -9,6 +11,7 @@ import type {
   Rotation,
   SourceFile,
   SrcRect,
+  StampSpec,
 } from "./types";
 import { totalRotation, visualToSourceInsets } from "../pdf/coords";
 
@@ -25,6 +28,7 @@ const MAX_HISTORY = 50;
 
 export interface WorkspaceSnapshot {
   groups: DocGroup[];
+  stamps?: StampSpec;
 }
 
 export interface WorkspaceState {
@@ -37,6 +41,10 @@ export interface WorkspaceState {
     future: WorkspaceSnapshot[];
   };
   nextColorIdx: number;
+  stamps?: StampSpec;
+  cleanOnExport: CleanOptions;
+  editRevision: number;
+  lastExportedRevision: number;
 }
 
 export const initialWorkspaceState: WorkspaceState = {
@@ -46,6 +54,9 @@ export const initialWorkspaceState: WorkspaceState = {
   lastSelectedId: null,
   history: { past: [], future: [] },
   nextColorIdx: 0,
+  cleanOnExport: {},
+  editRevision: 0,
+  lastExportedRevision: 0,
 };
 
 export type WorkspaceAction =
@@ -77,6 +88,18 @@ export type WorkspaceAction =
     }
   | { type: "SET_PAGE_OCR"; pageId: string; lines: OcrLine[] }
   | { type: "DELETE_PAGES"; pageIds: string[] }
+  | { type: "SET_STAMPS"; stamps: StampSpec | undefined }
+  | { type: "SET_GROUP_DOCINFO"; groupId: string; docInfo: DocInfoEdits | undefined }
+  | { type: "SET_ALL_GROUPS_DOCINFO_BATCH"; patch: Pick<DocInfoEdits, "author" | "language" | "keywords"> }
+  | { type: "SET_CLEAN_ON_EXPORT"; cleanOnExport: CleanOptions }
+  | { type: "MARK_EXPORTED"; revision?: number }
+  | {
+      type: "RESTORE_WORKSPACE";
+      sources: Record<string, SourceFile>;
+      groups: DocGroup[];
+      stamps?: StampSpec;
+      cleanOnExport?: CleanOptions;
+    }
   | { type: "SELECT_SINGLE"; pageId: string }
   | { type: "SELECT_IDS"; pageIds: string[] }
   | { type: "TOGGLE_SELECT"; pageId: string }
@@ -111,6 +134,7 @@ export function makeId(prefix: string): string {
 function cloneGroups(groups: DocGroup[]): DocGroup[] {
   return groups.map((g) => ({
     ...g,
+    docInfo: g.docInfo ? { ...g.docInfo } : undefined,
     pages: g.pages.map((p) => ({
       ...p,
       cleanScan: p.cleanScan ? { ...p.cleanScan } : undefined,
@@ -119,12 +143,26 @@ function cloneGroups(groups: DocGroup[]): DocGroup[] {
   }));
 }
 
-function pushHistory(state: WorkspaceState, nextGroups: DocGroup[]): WorkspaceState {
-  const past = [...state.history.past, { groups: cloneGroups(state.groups) }];
+function makeSnapshot(state: WorkspaceState): WorkspaceSnapshot {
+  return {
+    groups: cloneGroups(state.groups),
+    stamps: state.stamps ? { ...state.stamps } : undefined,
+  };
+}
+
+function pushHistory(
+  state: WorkspaceState,
+  nextGroups: DocGroup[],
+  opts?: { bumpRevision?: boolean; nextStamps?: StampSpec | undefined; hasStamps?: boolean }
+): WorkspaceState {
+  const past = [...state.history.past, makeSnapshot(state)];
   if (past.length > MAX_HISTORY) past.shift();
+  const bump = opts?.bumpRevision !== false;
   return {
     ...state,
     groups: nextGroups,
+    stamps: opts?.hasStamps ? opts.nextStamps : state.stamps,
+    editRevision: bump ? state.editRevision + 1 : state.editRevision,
     history: { past, future: [] },
   };
 }
@@ -198,7 +236,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         });
       }
 
-      const withHist = pushHistory(state, nextGroups);
+      const withHist = pushHistory(state, nextGroups, { bumpRevision: false });
       return {
         ...withHist,
         sources: nextSources,
@@ -677,15 +715,74 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         lastSelectedId: null,
       };
 
+    case "SET_STAMPS": {
+      return pushHistory(state, cloneGroups(state.groups), {
+        nextStamps: action.stamps ? { ...action.stamps } : undefined,
+        hasStamps: true,
+      });
+    }
+
+    case "SET_GROUP_DOCINFO": {
+      const target = state.groups.find((g) => g.id === action.groupId);
+      if (!target) return state;
+      const nextGroups = state.groups.map((g) =>
+        g.id === action.groupId
+          ? { ...g, docInfo: action.docInfo ? { ...action.docInfo } : undefined }
+          : g
+      );
+      return pushHistory(state, nextGroups);
+    }
+
+    case "SET_ALL_GROUPS_DOCINFO_BATCH": {
+      if (state.groups.length === 0) return state;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        docInfo: {
+          ...g.docInfo,
+          ...action.patch,
+        },
+      }));
+      return pushHistory(state, nextGroups);
+    }
+
+    case "SET_CLEAN_ON_EXPORT": {
+      return {
+        ...state,
+        cleanOnExport: { ...action.cleanOnExport },
+      };
+    }
+
+    case "MARK_EXPORTED": {
+      return {
+        ...state,
+        lastExportedRevision: action.revision ?? state.editRevision,
+      };
+    }
+
+    case "RESTORE_WORKSPACE": {
+      return {
+        ...initialWorkspaceState,
+        sources: action.sources,
+        groups: cloneGroups(action.groups),
+        stamps: action.stamps ? { ...action.stamps } : undefined,
+        cleanOnExport: action.cleanOnExport ? { ...action.cleanOnExport } : {},
+        nextColorIdx: action.groups.length,
+        editRevision: 0,
+        lastExportedRevision: 0,
+      };
+    }
+
     case "UNDO": {
       if (state.history.past.length === 0) return state;
       const past = [...state.history.past];
       const previous = past.pop()!;
-      const future = [{ groups: cloneGroups(state.groups) }, ...state.history.future];
+      const future = [makeSnapshot(state), ...state.history.future];
       return {
         ...state,
         groups: previous.groups,
+        stamps: previous.stamps,
         selectedIds: pruneSelection(state.selectedIds, previous.groups),
+        editRevision: state.editRevision + 1,
         history: { past, future },
       };
     }
@@ -693,11 +790,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "REDO": {
       if (state.history.future.length === 0) return state;
       const [next, ...rest] = state.history.future;
-      const past = [...state.history.past, { groups: cloneGroups(state.groups) }];
+      const past = [...state.history.past, makeSnapshot(state)];
       return {
         ...state,
         groups: next.groups,
+        stamps: next.stamps,
         selectedIds: pruneSelection(state.selectedIds, next.groups),
+        editRevision: state.editRevision + 1,
         history: { past, future: rest },
       };
     }

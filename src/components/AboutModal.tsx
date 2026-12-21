@@ -10,6 +10,7 @@ import { getMlRuntimeInfo, terminateMlWorker } from "../ml/mlClient";
 
 interface AboutModalProps {
   onClose: () => void;
+  onSavedWorkspaceCleared?: () => void;
 }
 
 function formatMb(bytes: number): string {
@@ -17,13 +18,18 @@ function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function AboutModal({ onClose }: AboutModalProps) {
+export function AboutModal({ onClose, onSavedWorkspaceCleared }: AboutModalProps) {
   const [models, setModels] = useState<CachedModelSummary[]>([]);
+  const [savedBytes, setSavedBytes] = useState(0);
 
   const refresh = () => {
     getCachedModelSummary()
       .then(setModels)
       .catch(() => setModels([]));
+    import("../state/autosave")
+      .then((m) => m.getSavedWorkspaceSizeBytes())
+      .then(setSavedBytes)
+      .catch(() => setSavedBytes(0));
   };
 
   useEffect(() => {
@@ -64,13 +70,44 @@ export function AboutModal({ onClose }: AboutModalProps) {
           <p>
             <strong className="text-ink">100% client-side:</strong> All PDF reading, merging,
             splitting, rotating, redacting, OCR, and exporting happen directly inside your browser.
-            Files and passwords are never uploaded or saved to disk.
+            Files and passwords are never uploaded. Optional workspace autosave is off by default
+            and stays on this device.
           </p>
           <p>
             <strong className="text-ink">No tracking or external fonts:</strong> IBM Plex Sans and
             IBM Plex Mono are bundled locally. Optional AI models download only after you confirm
             and stay cached offline.
           </p>
+
+          <div className="rounded-control border border-line bg-page p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-medium text-ink">
+                Saved Workspace{" "}
+                <span className="tabular font-mono text-[11px] font-normal text-ink-soft">
+                  ({savedBytes === 0 ? "none" : formatMb(savedBytes)})
+                </span>
+              </p>
+              {savedBytes > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void import("../state/autosave")
+                      .then((m) => m.clearSavedWorkspace())
+                      .then(() => {
+                        refresh();
+                        onSavedWorkspaceCleared?.();
+                      });
+                  }}
+                  className="rounded-control px-2 py-0.5 text-[11px] font-medium text-over hover:bg-over-bg"
+                >
+                  Clear saved workspace
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-[11px] text-ink-soft">
+              Off by default. Passwords are never saved. Workspaces older than 7 days are deleted automatically.
+            </p>
+          </div>
 
           <div className="rounded-control border border-line bg-page p-3">
             <div className="flex items-center justify-between gap-2">

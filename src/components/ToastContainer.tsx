@@ -28,7 +28,21 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
             key={t.id}
             className={`flex items-start justify-between gap-2 rounded-panel border px-3 py-2 text-xs shadow-md ${toneClasses}`}
           >
-            <span className="leading-snug">{t.message}</span>
+            <div className="min-w-0 flex-1">
+              <span className="leading-snug">{t.message}</span>
+              {t.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.action?.onClick();
+                    onDismiss(t.id);
+                  }}
+                  className="ml-2 inline-flex rounded-control border border-current/25 px-1.5 py-0.5 text-[11px] font-medium hover:bg-cobalt-subtle"
+                >
+                  {t.action.label}
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => onDismiss(t.id)}

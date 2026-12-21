@@ -21,12 +21,14 @@ import { SmartCropView } from "./SmartCropView";
 import { RedactView } from "./RedactView";
 import { CleanScanView } from "./CleanScanView";
 import type {
+  CleanOptions,
   CleanScanSpec,
   CropInsetsPt,
   DocGroup,
   PageRef,
   SourceFile,
   SrcRect,
+  StampSpec,
   ToastTone,
 } from "../state/types";
 
@@ -40,6 +42,10 @@ interface QuickPeekModalProps {
   sources: Record<string, SourceFile>;
   selectedIds: string[];
   highlightRects?: SrcRect[];
+  stamps?: StampSpec;
+  smallerFile?: boolean;
+  cleanOnExport?: CleanOptions;
+  onExported?: () => void;
   onChangeMode: (mode: StudioMode) => void;
   onChangeIndex: (idx: number) => void;
   onRotate: (pageId: string, delta: 90 | -90) => void;
@@ -69,6 +75,10 @@ export function QuickPeekModal({
   sources,
   selectedIds,
   highlightRects,
+  stamps,
+  smallerFile,
+  cleanOnExport,
+  onExported,
   onChangeMode,
   onChangeIndex,
   onRotate,
@@ -391,6 +401,64 @@ export function QuickPeekModal({
                   />
                 );
               })}
+
+              {/* Live CSS stamp preview overlay */}
+              {stamps?.enabled && (() => {
+                let text: string | null = null;
+                if (stamps.mode === "pageNumbers") {
+                  if (!(stamps.skipFirstPage && activeIndex === 0)) {
+                    const off = stamps.skipFirstPage && !stamps.countSkipped ? -1 : 0;
+                    const n = stamps.startAt + activeIndex + off;
+                    const tot = stamps.startAt + Math.max(0, pages.length - 1) + off;
+                    text =
+                      stamps.format === "n"
+                        ? `${n}`
+                        : stamps.format === "page-n"
+                          ? `Page ${n}`
+                          : stamps.format === "n-slash-total"
+                            ? `${n} / ${tot}`
+                            : `Page ${n} of ${tot}`;
+                  }
+                } else {
+                  const digits = Math.max(1, Math.min(12, Math.round(stamps.batesDigits || 6)));
+                  text = `${stamps.batesPrefix}${String(stamps.batesStart + activeIndex).padStart(digits, "0")}${stamps.batesSuffix}`;
+                }
+                const posClass =
+                  stamps.position === "top-left"
+                    ? "left-4 top-4"
+                    : stamps.position === "top-center"
+                      ? "left-1/2 top-4 -translate-x-1/2"
+                      : stamps.position === "top-right"
+                        ? "right-4 top-4"
+                        : stamps.position === "bottom-left"
+                          ? "bottom-4 left-4"
+                          : stamps.position === "bottom-right"
+                            ? "bottom-4 right-4"
+                            : "bottom-4 left-1/2 -translate-x-1/2";
+                const legend = stamps.mode === "bates" ? stamps.legend.trim() : "";
+                return (
+                  <>
+                    {text && (
+                      <div
+                        className={`pointer-events-none absolute px-1.5 py-0.5 font-sans text-xs text-black ${
+                          stamps.whiteBacking ? "bg-white/95 shadow-sm" : ""
+                        } ${posClass}`}
+                      >
+                        {text}
+                      </div>
+                    )}
+                    {legend && (
+                      <div
+                        className={`pointer-events-none absolute bottom-4 px-1.5 py-0.5 font-sans text-[11px] text-black ${
+                          stamps.whiteBacking ? "bg-white/95 shadow-sm" : ""
+                        } ${stamps.position.endsWith("left") ? "right-4" : "left-4"}`}
+                      >
+                        {legend}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -428,6 +496,10 @@ export function QuickPeekModal({
             group={activeGroup}
             sources={sources}
             zoom={zoom}
+            smallerFile={smallerFile}
+            stamps={stamps}
+            cleanOnExport={cleanOnExport}
+            onExported={onExported}
             onEnsureSourcesParsed={onEnsureSourcesParsed}
             onAddRedaction={onAddRedaction}
             onAddRedactionsBatch={onAddRedactionsBatch}

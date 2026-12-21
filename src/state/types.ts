@@ -153,6 +153,70 @@ export interface ExtractedPageImage {
   bytes: Uint8Array;
 }
 
+export interface SourceDocInfo {
+  title?: string;
+  author?: string;
+  subject?: string;
+  keywords?: string;
+  creator?: string;
+  producer?: string;
+  creationDate?: Date;
+  modDate?: Date;
+  language?: string;
+  displayDocTitle?: boolean;
+}
+
+export interface StampSpec {
+  enabled: boolean;
+  mode: "pageNumbers" | "bates";
+  position:
+    | "top-left"
+    | "top-center"
+    | "top-right"
+    | "bottom-left"
+    | "bottom-center"
+    | "bottom-right";
+  /** Page numbers */
+  format: "n" | "page-n" | "page-n-of-total" | "n-slash-total";
+  startAt: number;
+  skipFirstPage: boolean;
+  countSkipped: boolean;
+  /** Bates */
+  batesPrefix: string;
+  batesStart: number;
+  batesDigits: number;
+  batesSuffix: string;
+  legend: string;
+  /** Shared */
+  fontSizePt: number;
+  marginPt: number;
+  whiteBacking: boolean;
+  setPageLabels: boolean;
+}
+
+export interface DocInfoEdits {
+  title?: string;
+  author?: string;
+  subject?: string;
+  keywords?: string;
+  language?: string;
+  displayTitle?: boolean;
+  displayDocTitle?: boolean;
+}
+
+export type CleanKey =
+  | "docInfo"
+  | "xmp"
+  | "imageMetadata"
+  | "comments"
+  | "attachments"
+  | "javascript"
+  | "pieceInfo"
+  | "thumbnails"
+  | "formValues";
+
+export type CleanOptions = Partial<Record<CleanKey, boolean>>;
+
 export interface SourceFile {
   id: string;
   name: string;
@@ -172,6 +236,8 @@ export interface SourceFile {
   links?: LinkAnnotationInfo[][];
   /** Non-empty form field widget rects + values per 0-based page index (for "Redact these too"). */
   formWidgets?: FormWidgetInfo[][];
+  /** Source metadata read via pdfjs-dist / pdf-lib on load for default export policy. */
+  docInfo?: SourceDocInfo;
   /** Background LiteParse lifecycle state for PDFs. */
   parseStatus?: "idle" | "parsing" | "done" | "error";
   parseError?: string;
@@ -206,12 +272,20 @@ export interface DocGroup {
   name: string;
   colorToken: string;
   pages: PageRef[];
+  /** 4.5: user metadata edits for this group's exported file. */
+  docInfo?: DocInfoEdits;
 }
 
 export type ToastTone = "info" | "success" | "warning" | "error";
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
 
 export interface ToastMessage {
   id: string;
   message: string;
   tone: ToastTone;
+  action?: ToastAction;
 }

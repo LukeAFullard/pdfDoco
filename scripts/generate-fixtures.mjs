@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { zlibSync } from "fflate";
 import {
   PDFDocument,
+  PDFDict,
   PDFName,
+  PDFNumber,
+  PDFRawStream,
   PDFString,
   PDFArray,
   StandardFonts,
@@ -665,6 +668,541 @@ async function generateExpandedFixtures() {
   }
 }
 
+/** Builds a minimal valid baseline JPEG wrapped with APP1 Exif (GPS + Make/Model/Serial), APP13 IPTC, and COM. */
+function makeJpegWithExif() {
+  // Construct little-endian TIFF block inside APP1 Exif
+  const make = Buffer.from("TestCam\0", "ascii");
+  const model = Buffer.from("TC-1000\0", "ascii");
+  const serial = Buffer.from("SN998877\0", "ascii");
+
+  const tiff = Buffer.alloc(280);
+  tiff.write("II", 0, "ascii");
+  tiff.writeUInt16LE(42, 2);
+  tiff.writeUInt32LE(8, 4); // IFD0 offset
+
+  // IFD0: 4 entries (Make 0x010F, Model 0x0110, ExifIFD 0x8769, GPSIFD 0x8825)
+  tiff.writeUInt16LE(4, 8);
+  let e = 10;
+  // Make -> offset 64
+  tiff.writeUInt16LE(0x010f, e); tiff.writeUInt16LE(2, e + 2); tiff.writeUInt32LE(make.length, e + 4); tiff.writeUInt32LE(64, e + 8); e += 12;
+  // Model -> offset 80
+  tiff.writeUInt16LE(0x0110, e); tiff.writeUInt16LE(2, e + 2); tiff.writeUInt32LE(model.length, e + 4); tiff.writeUInt32LE(80, e + 8); e += 12;
+  // ExifSubIFD -> offset 100
+  tiff.writeUInt16LE(0x8769, e); tiff.writeUInt16LE(4, e + 2); tiff.writeUInt32LE(1, e + 4); tiff.writeUInt32LE(100, e + 8); e += 12;
+  // GPSIFD -> offset 140
+  tiff.writeUInt16LE(0x8825, e); tiff.writeUInt16LE(4, e + 2); tiff.writeUInt32LE(1, e + 4); tiff.writeUInt32LE(140, e + 8); e += 12;
+  tiff.writeUInt32LE(0, e); // next IFD
+
+  make.copy(tiff, 64);
+  model.copy(tiff, 80);
+
+  // Exif SubIFD at offset 100: 1 entry (BodySerialNumber 0xA431)
+  tiff.writeUInt16LE(1, 100);
+  tiff.writeUInt16LE(0xa431, 102); tiff.writeUInt16LE(2, 104); tiff.writeUInt32LE(serial.length, 106); tiff.writeUInt32LE(120, 110);
+  tiff.writeUInt32LE(0, 114);
+  serial.copy(tiff, 120);
+
+  // GPS IFD at offset 140: 4 entries (LatRef, Lat, LonRef, Lon)
+  tiff.writeUInt16LE(4, 140);
+  let g = 142;
+  tiff.writeUInt16LE(0x0001, g); tiff.writeUInt16LE(2, g + 2); tiff.writeUInt32LE(2, g + 4); tiff.write("S\0", g + 8, "ascii"); g += 12;
+  tiff.writeUInt16LE(0x0002, g); tiff.writeUInt16LE(5, g + 2); tiff.writeUInt32LE(3, g + 4); tiff.writeUInt32LE(200, g + 8); g += 12;
+  tiff.writeUInt16LE(0x0003, g); tiff.writeUInt16LE(2, g + 2); tiff.writeUInt32LE(2, g + 4); tiff.write("E\0", g + 8, "ascii"); g += 12;
+  tiff.writeUInt16LE(0x0004, g); tiff.writeUInt16LE(5, g + 2); tiff.writeUInt32LE(3, g + 4); tiff.writeUInt32LE(224, g + 8); g += 12;
+  tiff.writeUInt32LE(0, g);
+
+  // Lat 36° 50' 54.6" S -> 36/1, 50/1, 546/10
+  tiff.writeUInt32LE(36, 200); tiff.writeUInt32LE(1, 204);
+  tiff.writeUInt32LE(50, 208); tiff.writeUInt32LE(1, 212);
+  tiff.writeUInt32LE(546, 216); tiff.writeUInt32LE(10, 220);
+  // Lon 174° 45' 47.9" E -> 174/1, 45/1, 479/10
+  tiff.writeUInt32LE(174, 224); tiff.writeUInt32LE(1, 228);
+  tiff.writeUInt32LE(45, 232); tiff.writeUInt32LE(1, 236);
+  tiff.writeUInt32LE(479, 240); tiff.writeUInt32LE(10, 244);
+
+  const makeSeg = (marker, payload) => {
+    const len = Buffer.alloc(2);
+    len.writeUInt16BE(payload.length + 2, 0);
+    return Buffer.concat([Buffer.from([0xff, marker]), len, payload]);
+  };
+
+  const app1Exif = makeSeg(0xe1, Buffer.concat([Buffer.from("Exif\0\0", "ascii"), tiff]));
+  const app13Iptc = makeSeg(0xed, Buffer.from("Photoshop 3.0\0IPTC_MARKER_SECRET\0", "ascii"));
+  const comSeg = makeSeg(0xfe, Buffer.from("JPEG_COMMENT_SECRET", "ascii"));
+
+  // Minimal 1x1 JPEG body (DQT, SOF0, DHT, SOS, entropy, EOI)
+  const body = Buffer.from([
+    0xff, 0xdb, 0x00, 0x43, 0x00, ...Array(64).fill(1),
+    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
+    0xff, 0xc4, 0x00, 0x1f, 0x00,
+    0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+    0x7f, 0xff, 0xd9,
+  ]);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), app1Exif, app13Iptc, comSeg, body]);
+}
+
+function makeRawRgbPhoto(width, height) {
+  const buf = new Uint8Array(width * height * 3);
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed & 0xff;
+  };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      // Rich smooth gradient + subtle noise so it is undeniably photographic (> 64 colors)
+      buf[i] = Math.min(255, ((x * 255) / width + (rand() & 31)) | 0);
+      buf[i + 1] = Math.min(255, ((y * 255) / height + (rand() & 31)) | 0);
+      buf[i + 2] = Math.min(255, (((x + y) * 127) / (width + height) + (rand() & 31)) | 0);
+    }
+  }
+  return buf;
+}
+
+function makeFlatScreenshotPng(width, height) {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const typeBuf = Buffer.from(type, "ascii");
+    const lenBuf = Buffer.alloc(4);
+    lenBuf.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([typeBuf, data]);
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE(crc32(body), 0);
+    return Buffer.concat([lenBuf, body, crcBuf]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = new Uint8Array((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1);
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      const i = row + 1 + x * 3;
+      const isHeader = y < 40;
+      const isButton = y > 80 && y < 120 && x > 60 && x < 200;
+      if (isHeader) { raw[i] = 30; raw[i + 1] = 41; raw[i + 2] = 59; }
+      else if (isButton) { raw[i] = 42; raw[i + 1] = 75; raw[i + 2] = 215; }
+      else { raw[i] = 246; raw[i + 1] = 248; raw[i + 2] = 250; }
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", Buffer.from(zlibSync(raw))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function makeRawImagePdf(page, doc, imgDictObj, rawBytes, name = "Im0") {
+  const dict = doc.context.obj({
+    Type: "XObject",
+    Subtype: "Image",
+    ...imgDictObj,
+  });
+  const ref = doc.context.register(PDFRawStream.of(dict, rawBytes));
+  const res = page.node.lookupMaybe(PDFName.of("Resources"), PDFDict) ?? doc.context.obj({});
+  const xobjs = doc.context.obj({ [name]: ref });
+  res.set(PDFName.of("XObject"), xobjs);
+  page.node.set(PDFName.of("Resources"), res);
+  const content = PDFRawStream.of(
+    doc.context.obj({}),
+    Buffer.from(`q ${page.getWidth()} 0 0 ${page.getHeight()} 0 0 cm /${name} Do Q`, "ascii")
+  );
+  page.node.set(PDFName.of("Contents"), doc.context.register(content));
+}
+
+function appendIncrementalUpdate(baseBytes, extraText, newModDate) {
+  const baseStr = Buffer.from(baseBytes).toString("latin1");
+  const startMatch = baseStr.match(/startxref\s+(\d+)\s*%%EOF\s*$/);
+  const prevXref = startMatch ? Number(startMatch[1]) : 0;
+  const sizeMatch = baseStr.match(/\/Size\s+(\d+)/g);
+  const lastSize = sizeMatch ? sizeMatch[sizeMatch.length - 1] : "/Size 10";
+  const baseSize = Number(lastSize.match(/\d+/)[0]);
+  const rootMatch = baseStr.match(/\/Root\s+(\d+\s+\d+\s+R)/g);
+  const rootRef = rootMatch
+    ? rootMatch[rootMatch.length - 1].replace(/^\/Root\s+/, "")
+    : "1 0 R";
+
+  const newObjNum = baseSize;
+  const extraObjStr =
+    `${newObjNum} 0 obj\n<< /Title (${extraText}) /ModDate (D:${newModDate}) /Producer (IncrementalWriter) >>\nendobj\n`;
+  const offset = Buffer.byteLength(baseStr, "latin1");
+  const xrefOff = offset + Buffer.byteLength(extraObjStr, "latin1");
+
+  const update =
+    extraObjStr +
+    `xref\n${newObjNum} 1\n${String(offset).padStart(10, "0")} 00000 n \n` +
+    `trailer\n<< /Size ${newObjNum + 1} /Root ${rootRef} /Info ${newObjNum} 0 R /Prev ${prevXref} >>\n` +
+    `startxref\n${xrefOff}\n%%EOF\n`;
+
+  return Buffer.concat([Buffer.from(baseBytes), Buffer.from(update, "latin1")]);
+}
+
+async function generatePhase4Fixtures() {
+  // 19. compress-photo-600dpi.pdf (1600x2000 photographic RGB image on Letter, >150 DPI)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    const w = 1600, h = 2000;
+    const rgbData = new Uint8Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 3;
+        rgbData[i] = Math.min(255, ((x * 255) / w) | 0);
+        rgbData[i + 1] = Math.min(255, ((y * 255) / h) | 0);
+        rgbData[i + 2] = Math.min(255, (128 + 100 * Math.sin(x * 0.015) * Math.cos(y * 0.015)) | 0);
+      }
+    }
+    const deflated = zlibSync(rgbData, { level: 6 });
+    const imgDict = doc.context.obj({
+      Type: "XObject",
+      Subtype: "Image",
+      Width: w,
+      Height: h,
+      ColorSpace: "DeviceRGB",
+      BitsPerComponent: 8,
+      Filter: "FlateDecode",
+    });
+    const imgRef = doc.context.register(PDFRawStream.of(imgDict, deflated));
+    page.node.set(
+      PDFName.of("Resources"),
+      doc.context.obj({ XObject: { Photo: imgRef } })
+    );
+    const content = PDFRawStream.of(
+      doc.context.obj({}),
+      Buffer.from("q 612 0 0 792 0 0 cm /Photo Do Q\n", "ascii")
+    );
+    page.node.set(PDFName.of("Contents"), doc.context.register(content));
+    page.drawText("Photo caption remains searchable", { x: 40, y: 30, size: 12, font });
+    save("compress-photo-600dpi.pdf", await doc.save({ useObjectStreams: false }));
+  }
+
+  // 20. compress-screenshot.pdf (flat UI screenshot <= 8 colors)
+  {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([612, 792]);
+    const png = await doc.embedPng(makeFlatScreenshotPng(400, 300));
+    page.drawImage(png, { x: 50, y: 250, width: 512, height: 384 });
+    save("compress-screenshot.pdf", await doc.save());
+  }
+
+  // 21. compress-shared-logo-x2.pdf
+  {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([612, 792]);
+    const logo = await doc.embedPng(makeSolidPng(200, 200, 42, 75, 215));
+    page.drawImage(logo, { x: 72, y: 500, width: 140, height: 140 });
+    save("compress-shared-logo-x2.pdf", await doc.save());
+  }
+
+  // 22. compress-cmyk.pdf
+  {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([400, 400]);
+    const cmykBytes = new Uint8Array(64 * 64 * 4).fill(120);
+    makeRawImagePdf(page, doc, {
+      Width: 64,
+      Height: 64,
+      ColorSpace: "DeviceCMYK",
+      BitsPerComponent: 8,
+    }, cmykBytes, "CmykIm");
+    save("compress-cmyk.pdf", await doc.save({ useObjectStreams: false }));
+  }
+
+  // 23. compress-jbig2.pdf
+  {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([400, 400]);
+    const fakeJbig2 = new Uint8Array([0x97, 0x4a, 0x42, 0x32, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02, 0x03, 0x04]);
+    makeRawImagePdf(page, doc, {
+      Width: 64,
+      Height: 64,
+      ColorSpace: "DeviceGray",
+      BitsPerComponent: 1,
+      Filter: "JBIG2Decode",
+    }, fakeJbig2, "JbigIm");
+    save("compress-jbig2.pdf", await doc.save({ useObjectStreams: false }));
+  }
+
+  // 24. blank-mixed.pdf (8 specified pages)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+
+    // p1: pure white
+    doc.addPage([612, 792]);
+
+    // p2: white scan with gray noise and dark left-edge shadow
+    {
+      const p = doc.addPage([612, 792]);
+      p.drawRectangle({ x: 0, y: 0, width: 12, height: 792, color: rgb(0.2, 0.2, 0.2) });
+      p.drawRectangle({ x: 100, y: 300, width: 2, height: 2, color: rgb(0.6, 0.6, 0.6) });
+    }
+
+    // p3: scan with faint bleed-through (light gray well within paper - 60)
+    {
+      const p = doc.addPage([612, 792]);
+      p.drawRectangle({ x: 120, y: 200, width: 300, height: 200, color: rgb(0.88, 0.88, 0.88) });
+    }
+
+    // p4: footer-only page number
+    {
+      const p = doc.addPage([612, 792]);
+      p.drawText("Page 4", { x: 280, y: 36, size: 10, font });
+    }
+
+    // p5: "This page intentionally left blank"
+    {
+      const p = doc.addPage([612, 792]);
+      p.drawText("This page intentionally left blank", { x: 180, y: 400, size: 14, font });
+    }
+
+    // p6: short handwritten-style mark (~2 cm = 57 pt dark line)
+    {
+      const p = doc.addPage([612, 792]);
+      p.drawLine({ start: { x: 200, y: 400 }, end: { x: 260, y: 412 }, thickness: 5, color: rgb(0, 0, 0) });
+    }
+
+    // p7: normal text page
+    {
+      const p = doc.addPage([612, 792]);
+      p.drawText("Quarterly Financial Summary", { x: 72, y: 700, size: 18, font });
+      p.drawText("Revenue increased by 18% compared to the prior period.", { x: 72, y: 660, size: 12, font });
+    }
+
+    // p8: light-gray table rule spanning width
+    {
+      const p = doc.addPage([612, 792]);
+      p.drawLine({ start: { x: 72, y: 500 }, end: { x: 540, y: 500 }, thickness: 4, color: rgb(0.3, 0.3, 0.3) });
+      p.drawLine({ start: { x: 72, y: 460 }, end: { x: 540, y: 460 }, thickness: 4, color: rgb(0.3, 0.3, 0.3) });
+    }
+
+    save("blank-mixed.pdf", await doc.save());
+  }
+
+  // 25. xray-everything.pdf (triggers every detector in X-Ray!)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.setCropBox(72, 72, 468, 648); // leaves margin for hidden text
+    page.drawText("Visible contract body text", { x: 100, y: 600, size: 14, font });
+    page.drawText("CROPPED_OUT_SECRET_99", { x: 10, y: 760, size: 12, font });
+
+    // Info with Windows path leak + Author/Subject/Keywords/Creator
+    doc.setTitle("C:\\Users\\jdoe\\report.docx");
+    doc.setAuthor("Jane Doe");
+    doc.setSubject("Confidential Board Review");
+    doc.setKeywords(["secret", "finance"]);
+    doc.setCreator("Microsoft Word 2026");
+    doc.setProducer("OriginalProducer");
+    doc.setCreationDate(new Date("2026-01-15T10:00:00Z"));
+
+    // XMP packet with xmpMM:History
+    const xmpXml = `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#">
+      <dc:creator><rdf:Seq><rdf:li>Jane XMP Creator</rdf:li></rdf:Seq></dc:creator>
+      <xmp:CreatorTool>XMP_TOOL_MARKER</xmp:CreatorTool>
+      <xmpMM:DocumentID>uuid:11111111-2222-3333-4444-555555555555</xmpMM:DocumentID>
+      <xmpMM:History><rdf:Seq><rdf:li stEvt:action="saved" stEvt:softwareAgent="Word" stEvt:when="2026-01-16T12:00:00Z"/></rdf:Seq></xmpMM:History>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>`;
+    const xmpRef = doc.context.register(
+      PDFRawStream.of(
+        doc.context.obj({ Type: "Metadata", Subtype: "XML" }),
+        Buffer.from(xmpXml, "utf-8")
+      )
+    );
+    doc.catalog.set(PDFName.of("Metadata"), xmpRef);
+
+    // JPEG with Exif GPS + Make/Model/BodySerialNumber + IPTC + COM
+    const gpsJpeg = makeJpegWithExif();
+    const imgRef = doc.context.register(
+      PDFRawStream.of(
+        doc.context.obj({
+          Type: "XObject",
+          Subtype: "Image",
+          Width: 1,
+          Height: 1,
+          ColorSpace: "DeviceGray",
+          BitsPerComponent: 8,
+          Filter: "DCTDecode",
+        }),
+        gpsJpeg
+      )
+    );
+    const res = page.node.lookupMaybe(PDFName.of("Resources"), PDFDict) ?? doc.context.obj({});
+    res.set(PDFName.of("XObject"), doc.context.obj({ GpsPhoto: imgRef }));
+    page.node.set(PDFName.of("Resources"), res);
+
+    // Sticky note comment by "Reviewer A" + FileAttachment + tracking link
+    const noteAnnot = doc.context.register(
+      doc.context.obj({
+        Type: "Annot",
+        Subtype: "Text",
+        Rect: [100, 500, 124, 524],
+        T: PDFString.of("Reviewer A"),
+        Contents: PDFString.of("COMMENT_SECRET_MARKER"),
+      })
+    );
+    const embeddedFileStream = doc.context.register(
+      PDFRawStream.of(
+        doc.context.obj({ Type: "EmbeddedFile" }),
+        Buffer.from("ATTACHED_SECRET_FILE_CONTENT", "utf-8")
+      )
+    );
+    const fileSpec = doc.context.register(
+      doc.context.obj({
+        Type: "Filespec",
+        F: PDFString.of("notes.txt"),
+        UF: PDFString.of("notes.txt"),
+        EF: { F: embeddedFileStream },
+      })
+    );
+    const attachAnnot = doc.context.register(
+      doc.context.obj({
+        Type: "Annot",
+        Subtype: "FileAttachment",
+        Rect: [140, 500, 164, 524],
+        FS: fileSpec,
+      })
+    );
+    const trackingLink = doc.context.register(
+      doc.context.obj({
+        Type: "Annot",
+        Subtype: "Link",
+        Rect: [100, 450, 260, 470],
+        Border: [0, 0, 0],
+        A: { S: "URI", URI: PDFString.of("https://example.com/offer?utm_source=newsletter") },
+      })
+    );
+    page.node.set(PDFName.of("Annots"), doc.context.obj([noteAnnot, attachAnnot, trackingLink]));
+
+    // Catalog /Names /EmbeddedFiles and /JavaScript + /OpenAction
+    const jsAction = doc.context.register(
+      doc.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert('JS_SECRET_MARKER');") })
+    );
+    doc.catalog.set(
+      PDFName.of("Names"),
+      doc.context.obj({
+        EmbeddedFiles: { Names: [PDFString.of("notes.txt"), fileSpec] },
+        JavaScript: { Names: [PDFString.of("init"), jsAction] },
+      })
+    );
+    doc.catalog.set(PDFName.of("OpenAction"), jsAction);
+
+    // 150 KB /PieceInfo
+    const pieceData = Buffer.alloc(150 * 1024, "P");
+    Buffer.from("PIECEINFO_SECRET_MARKER").copy(pieceData, 0);
+    const pieceRef = doc.context.register(PDFRawStream.of(doc.context.obj({}), pieceData));
+    doc.catalog.set(
+      PDFName.of("PieceInfo"),
+      doc.context.obj({ Illustrator: { Private: pieceRef } })
+    );
+
+    // Page /Thumb
+    const thumbRef = doc.context.register(
+      PDFRawStream.of(
+        doc.context.obj({
+          Type: "XObject",
+          Subtype: "Image",
+          Width: 4,
+          Height: 4,
+          ColorSpace: "DeviceGray",
+          BitsPerComponent: 8,
+        }),
+        Buffer.alloc(16, 200)
+      )
+    );
+    page.node.set(PDFName.of("Thumb"), thumbRef);
+
+    // Hidden OCG layer (/OCProperties /D /OFF)
+    const hiddenOcg = doc.context.register(
+      doc.context.obj({ Type: "OCG", Name: PDFString.of("Internal Notes Layer") })
+    );
+    doc.catalog.set(
+      PDFName.of("OCProperties"),
+      doc.context.obj({ OCGs: [hiddenOcg], D: { OFF: [hiddenOcg] } })
+    );
+    res.set(PDFName.of("Properties"), doc.context.obj({ L1: hiddenOcg }));
+
+    // Filled form field
+    const form = doc.getForm();
+    const field = form.createTextField("applicant_ssn");
+    field.setText("FORM_SECRET_999");
+    field.addToPage(page, { x: 100, y: 380, width: 160, height: 24 });
+
+    // Trailer /ID
+    const idHex = "0123456789ABCDEF0123456789ABCDEF";
+    const idArr = doc.context.obj([
+      PDFName.of("dummy"),
+    ]);
+    // Set valid PDFHexString trailer ID
+    const { PDFHexString } = await import("@cantoo/pdf-lib");
+    const h = PDFHexString.of(idHex);
+    doc.context.trailerInfo.ID = doc.context.obj([h, h]);
+    void idArr;
+
+    save("xray-everything.pdf", await doc.save({ useObjectStreams: false }));
+  }
+
+  // 26. xray-incremental-3.pdf (3 valid incremental revisions)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const p1 = doc.addPage([612, 792]);
+    p1.drawText("Version One Original Text", { x: 72, y: 700, size: 16, font });
+    doc.setTitle("Rev 1");
+    doc.setModificationDate(new Date("2026-05-01T10:00:00Z"));
+    const rev1 = await doc.save({ useObjectStreams: false });
+    const rev2 = appendIncrementalUpdate(rev1, "Rev 2", "20260502100000Z");
+    const rev3 = appendIncrementalUpdate(rev2, "Rev 3", "20260503100000Z");
+    save("xray-incremental-3.pdf", rev3);
+  }
+
+  // 27. xray-signed-then-edited.pdf (ByteRange ends before appended bytes)
+  {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    page.drawText("Signed Contract Body", { x: 72, y: 700, size: 16, font });
+    const form = doc.getForm();
+    const sigField = form.createTextField("Sig1");
+    sigField.addToPage(page, { x: 72, y: 600, width: 180, height: 40 });
+    sigField.acroField.dict.set(PDFName.of("FT"), PDFName.of("Sig"));
+    const sigVal = doc.context.register(
+      doc.context.obj({
+        Type: "Sig",
+        Name: PDFString.of("J. Smith"),
+        M: PDFString.of("D:20260602120000Z"),
+        ByteRange: [0, 100, 120, 400], // ends at 520 < total file length
+      })
+    );
+    sigField.acroField.dict.set(PDFName.of("V"), sigVal);
+    const signedBytes = await doc.save({ useObjectStreams: false });
+    const modifiedBytes = appendIncrementalUpdate(signedBytes, "After signing edit", "20260603120000Z");
+    save("xray-signed-then-edited.pdf", modifiedBytes);
+  }
+}
+
 console.log("Generating pdfDoco test fixtures...");
 await generateGeomFixtures();
 await generateContentFixtures();
@@ -672,4 +1210,5 @@ await generateSecurityFixtures();
 await generateFormFixture("forms-a.pdf", "Form A — Applicant Details", "Alice Smith");
 await generateFormFixture("forms-b.pdf", "Form B — Co-Applicant Details", "Bob Jones");
 await generateExpandedFixtures();
+await generatePhase4Fixtures();
 console.log("Done.");

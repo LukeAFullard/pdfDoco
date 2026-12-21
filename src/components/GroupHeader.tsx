@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { BookOpen, Download, GripVertical, ScanText, Sparkles, Trash2 } from "lucide-react";
+import { BookOpen, Download, GripVertical, ScanText, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
 import type { DocGroup } from "../state/types";
 
 interface GroupHeaderProps {
@@ -9,12 +9,14 @@ interface GroupHeaderProps {
   isEncrypted: boolean;
   scanCount: number;
   ocrPendingCount: number;
+  xrayBadgeLabel?: string;
   dragHandleProps?: Record<string, unknown>;
   onRename: (name: string) => void;
   onDownload: () => void;
   onOpenFlipbook: () => void;
   onOpenCleanScan: () => void;
   onMakeSearchable: () => void;
+  onOpenXRay: () => void;
   onRemove: () => void;
 }
 
@@ -25,12 +27,14 @@ export function GroupHeader({
   isEncrypted,
   scanCount,
   ocrPendingCount,
+  xrayBadgeLabel,
   dragHandleProps,
   onRename,
   onDownload,
   onOpenFlipbook,
   onOpenCleanScan,
   onMakeSearchable,
+  onOpenXRay,
   onRemove,
 }: GroupHeaderProps) {
   const [editing, setEditing] = useState(false);
@@ -143,6 +147,17 @@ export function GroupHeader({
           >
             <ScanText className="h-3 w-3" />
             Make searchable ({ocrPendingCount})
+          </button>
+        )}
+        {xrayBadgeLabel && (
+          <button
+            type="button"
+            onClick={onOpenXRay}
+            title="Inspect hidden metadata, location, and edit history"
+            className="inline-flex items-center gap-1 rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] font-medium text-near hover:bg-near/20"
+          >
+            <ShieldAlert className="h-3 w-3" />
+            {xrayBadgeLabel}
           </button>
         )}
       </div>

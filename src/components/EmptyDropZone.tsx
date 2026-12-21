@@ -1,13 +1,61 @@
-import { FileUp } from "lucide-react";
+import { FileUp, History } from "lucide-react";
+
+interface RestoreBannerProps {
+  fileCount: number;
+  pageCount: number;
+  relativeTime: string;
+  onRestore: () => void;
+  onDiscard: () => void;
+}
 
 interface EmptyDropZoneProps {
   isDragging: boolean;
+  restoreBanner?: RestoreBannerProps;
   onBrowse: () => void;
 }
 
-export function EmptyDropZone({ isDragging, onBrowse }: EmptyDropZoneProps) {
+export function EmptyDropZone({ isDragging, restoreBanner, onBrowse }: EmptyDropZoneProps) {
   return (
     <main className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-2xl flex-col items-center justify-center px-4 py-16">
+      {restoreBanner && (
+        <div
+          role="region"
+          aria-label="Restore saved workspace"
+          className="mb-4 flex w-full flex-wrap items-center justify-between gap-3 rounded-panel border border-cobalt/30 bg-cobalt-subtle/60 px-4 py-3 text-xs text-ink"
+        >
+          <div className="flex items-start gap-2">
+            <History className="mt-0.5 h-4 w-4 shrink-0 text-cobalt" />
+            <div>
+              <p className="font-medium text-ink">
+                Restore your last workspace? {restoreBanner.fileCount}{" "}
+                {restoreBanner.fileCount === 1 ? "file" : "files"} · {restoreBanner.pageCount}{" "}
+                {restoreBanner.pageCount === 1 ? "page" : "pages"} · saved{" "}
+                {restoreBanner.relativeTime}
+              </p>
+              <p className="mt-0.5 text-[11px] text-ink-soft">
+                Starts a fresh undo history. Passwords are never saved.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={restoreBanner.onDiscard}
+              className="h-7 rounded-control border border-line bg-sheet px-2.5 text-xs font-medium text-ink-soft hover:border-over hover:text-over"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={restoreBanner.onRestore}
+              className="h-7 rounded-control bg-cobalt px-2.5 text-xs font-medium text-white hover:bg-cobalt-hover dark:text-[#0F141A]"
+            >
+              Restore
+            </button>
+          </div>
+        </div>
+      )}
+
       <button
         type="button"
         onClick={onBrowse}

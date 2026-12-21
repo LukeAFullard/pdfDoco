@@ -14,8 +14,25 @@ import { useState } from "react";
 import { Scissors } from "lucide-react";
 import { GroupHeader } from "./GroupHeader";
 import { PageCard } from "./PageCard";
-import type { DocGroup, SourceFile } from "../state/types";
+import type { DocGroup, SourceFile, StampSpec } from "../state/types";
 import type { PageSearchHit } from "../search/searchEngine";
+import type { XRayReport } from "../xray/types";
+
+function formatStampPreview(spec: StampSpec, index: number, total: number): string | null {
+  if (!spec.enabled) return null;
+  if (spec.mode === "pageNumbers") {
+    if (spec.skipFirstPage && index === 0) return null;
+    const off = spec.skipFirstPage && !spec.countSkipped ? -1 : 0;
+    const n = spec.startAt + index + off;
+    const tot = spec.startAt + Math.max(0, total - 1) + off;
+    if (spec.format === "n") return `${n}`;
+    if (spec.format === "page-n") return `Page ${n}`;
+    if (spec.format === "n-slash-total") return `${n} / ${tot}`;
+    return `Page ${n} of ${tot}`;
+  }
+  const digits = Math.max(1, Math.min(12, Math.round(spec.batesDigits || 6)));
+  return `${spec.batesPrefix}${String(spec.batesStart + index).padStart(digits, "0")}${spec.batesSuffix}`;
+}
 
 interface OrganizerCanvasProps {
   groups: DocGroup[];
@@ -23,6 +40,9 @@ interface OrganizerCanvasProps {
   selectedIds: string[];
   searchHits?: Map<string, PageSearchHit>;
   hasActiveSearch?: boolean;
+  blankBadges?: Record<string, "blank" | "nearly-blank">;
+  stamps?: StampSpec;
+  xrayReports?: Record<string, XRayReport>;
   onSelectPage: (pageId: string, e: React.MouseEvent) => void;
   onRotatePage: (pageId: string) => void;
   onPeekPage: (pageId: string) => void;
@@ -34,6 +54,7 @@ interface OrganizerCanvasProps {
   onOpenFlipbook: (groupId: string) => void;
   onOpenCleanScan: (pageId: string) => void;
   onMakeSearchable: (groupId: string) => void;
+  onOpenXRay: (groupId: string) => void;
   onMovePages: (pageIds: string[], targetGroupId: string, targetIndex: number) => void;
   onReorderGroups: (activeGroupId: string, overGroupId: string) => void;
   onClearSelection: () => void;
@@ -45,6 +66,11 @@ function SortableGroup({
   selectedSet,
   searchHits,
   hasActiveSearch,
+  blankBadges,
+  stamps,
+  xrayReports,
+  stampGroupOffset,
+  totalWorkspacePages,
   onSelectPage,
   onRotatePage,
   onPeekPage,
@@ -56,12 +82,18 @@ function SortableGroup({
   onOpenFlipbook,
   onOpenCleanScan,
   onMakeSearchable,
+  onOpenXRay,
 }: {
   group: DocGroup;
   sources: Record<string, SourceFile>;
   selectedSet: Set<string>;
   searchHits?: Map<string, PageSearchHit>;
   hasActiveSearch?: boolean;
+  blankBadges?: Record<string, "blank" | "nearly-blank">;
+  stamps?: StampSpec;
+  xrayReports?: Record<string, XRayReport>;
+  stampGroupOffset: number;
+  totalWorkspacePages: number;
   onSelectPage: (pageId: string, e: React.MouseEvent) => void;
   onRotatePage: (pageId: string) => void;
   onPeekPage: (pageId: string) => void;
@@ -73,6 +105,7 @@ function SortableGroup({
   onOpenFlipbook: (groupId: string) => void;
   onOpenCleanScan: (pageId: string) => void;
   onMakeSearchable: (groupId: string) => void;
+  onOpenXRay: (groupId: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: group.id,
@@ -94,6 +127,25 @@ function SortableGroup({
     return needs && (!p.ocrOverlay?.length || Boolean(p.ocrStale));
   }).length;
 
+  // Quiet X-Ray badge on GroupHeader only when a report already exists with notable notes
+  let xrayBadgeLabel: string | undefined;
+  if (xrayReports) {
+    const firstPdfId = [...groupSourceIds].find((id) => sources[id]?.kind === "pdf");
+    const rep = firstPdfId ? xrayReports[firstPdfId] : undefined;
+    if (rep) {
+      if (rep.revisions.length > 1) {
+        xrayBadgeLabel = `Saved ${rep.revisions.length} times`;
+      } else {
+        const count = rep.findings.filter(
+          (f) => f.category !== "publishing" && f.severity !== "info"
+        ).length;
+        if (count > 0) {
+          xrayBadgeLabel = `${count} privacy ${count === 1 ? "note" : "notes"}`;
+        }
+      }
+    }
+  }
+
   return (
     <section
       ref={setNodeRef}
@@ -111,6 +163,7 @@ function SortableGroup({
         isEncrypted={isEncrypted}
         scanCount={scanPages.length}
         ocrPendingCount={ocrPendingCount}
+        xrayBadgeLabel={xrayBadgeLabel}
         dragHandleProps={{ ...attributes, ...listeners }}
         onRename={(name) => onRenameGroup(group.id, name)}
         onDownload={() => onDownloadGroup(group.id)}
@@ -119,6 +172,7 @@ function SortableGroup({
           if (scanPages[0]) onOpenCleanScan(scanPages[0].id);
         }}
         onMakeSearchable={() => onMakeSearchable(group.id)}
+        onOpenXRay={() => onOpenXRay(group.id)}
         onRemove={() => onRemoveGroup(group.id)}
       />
 
@@ -128,6 +182,9 @@ function SortableGroup({
             const source = sources[page.sourceId];
             if (!source) return null;
             const hit = searchHits?.get(page.id);
+            const stampLabel = stamps?.enabled
+              ? formatStampPreview(stamps, stampGroupOffset + idx, totalWorkspacePages)
+              : null;
             return (
               <div key={page.id} className="relative">
                 <PageCard
@@ -138,6 +195,11 @@ function SortableGroup({
                   isSelected={selectedSet.has(page.id)}
                   searchMatchCount={hit?.matchCount}
                   isSearchDimmed={Boolean(hasActiveSearch && !hit)}
+                  blankStatus={blankBadges?.[page.id]}
+                  stampLabel={stampLabel}
+                  stampLegend={stamps?.enabled && stamps.mode === "bates" ? stamps.legend.trim() || undefined : undefined}
+                  stampPosition={stamps?.position}
+                  stampWhiteBacking={stamps?.whiteBacking}
                   onSelect={(e) => {
                     e.stopPropagation();
                     onSelectPage(page.id, e);
@@ -177,6 +239,9 @@ export function OrganizerCanvas({
   selectedIds,
   searchHits,
   hasActiveSearch,
+  blankBadges,
+  stamps,
+  xrayReports,
   onSelectPage,
   onRotatePage,
   onPeekPage,
@@ -188,6 +253,7 @@ export function OrganizerCanvas({
   onOpenFlipbook,
   onOpenCleanScan,
   onMakeSearchable,
+  onOpenXRay,
   onMovePages,
   onReorderGroups,
   onClearSelection,
@@ -271,27 +337,41 @@ export function OrganizerCanvas({
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={groups.map((g) => g.id)} strategy={verticalListSortingStrategy}>
-          {groups.map((group) => (
-            <SortableGroup
-              key={group.id}
-              group={group}
-              sources={sources}
-              selectedSet={selectedSet}
-              searchHits={searchHits}
-              hasActiveSearch={hasActiveSearch}
-              onSelectPage={onSelectPage}
-              onRotatePage={onRotatePage}
-              onPeekPage={onPeekPage}
-              onDeletePage={onDeletePage}
-              onSplitGroup={onSplitGroup}
-              onRenameGroup={onRenameGroup}
-              onRemoveGroup={onRemoveGroup}
-              onDownloadGroup={onDownloadGroup}
-              onOpenFlipbook={onOpenFlipbook}
-              onOpenCleanScan={onOpenCleanScan}
-              onMakeSearchable={onMakeSearchable}
-            />
-          ))}
+          {(() => {
+            const totalWorkspacePages = groups.reduce((n, g) => n + g.pages.length, 0);
+            let runningOffset = 0;
+            return groups.map((group) => {
+              const offset = runningOffset;
+              runningOffset += group.pages.length;
+              return (
+                <SortableGroup
+                  key={group.id}
+                  group={group}
+                  sources={sources}
+                  selectedSet={selectedSet}
+                  searchHits={searchHits}
+                  hasActiveSearch={hasActiveSearch}
+                  blankBadges={blankBadges}
+                  stamps={stamps}
+                  xrayReports={xrayReports}
+                  stampGroupOffset={offset}
+                  totalWorkspacePages={totalWorkspacePages}
+                  onSelectPage={onSelectPage}
+                  onRotatePage={onRotatePage}
+                  onPeekPage={onPeekPage}
+                  onDeletePage={onDeletePage}
+                  onSplitGroup={onSplitGroup}
+                  onRenameGroup={onRenameGroup}
+                  onRemoveGroup={onRemoveGroup}
+                  onDownloadGroup={onDownloadGroup}
+                  onOpenFlipbook={onOpenFlipbook}
+                  onOpenCleanScan={onOpenCleanScan}
+                  onMakeSearchable={onMakeSearchable}
+                  onOpenXRay={onOpenXRay}
+                />
+              );
+            });
+          })()}
         </SortableContext>
 
         <DragOverlay>
