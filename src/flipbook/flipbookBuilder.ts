@@ -1,6 +1,8 @@
 import { strToU8, zipSync } from "fflate";
 import { srcToView, totalRotation, visiblePageSize } from "../pdf/coords";
 import { rotateRectAroundCenter } from "../pdf/cleanScan";
+import { collectOutlineItems } from "../pdf/exportPdf";
+import { getPageWordsInSourceSpace } from "../pdf/exportRedacted";
 import type { DocGroup, PageRef, SourceFile } from "../state/types";
 import {
   buildFlipbookCss,
@@ -10,10 +12,12 @@ import {
   type FlipbookLinkOverlay,
   type FlipbookPageAsset,
   type FlipbookTextSpan,
+  type FlipbookTocItem,
 } from "./playerTemplate";
 import type { SrcRect } from "../state/types";
 
 export { isSafeExternalUrl };
+export type { FlipbookTocItem };
 
 function rectsTouch(a: SrcRect, b: SrcRect, pad = 0.002): boolean {
   return (
@@ -184,6 +188,64 @@ export function prepareFlipbookPages(
   });
 }
 
+/**
+ * The text under each redaction box, so bookmarks that name redacted content can be left
+ * out. Returns null when a redacted page has no text to check against (not parsed yet).
+ */
+function redactedPhrases(group: DocGroup, sources: Record<string, SourceFile>): string[] | null {
+  const phrases: string[] = [];
+  for (const pageRef of group.pages) {
+    if (pageRef.redactions.length === 0) continue;
+    const src = sources[pageRef.sourceId];
+    if (!src) continue;
+    const words = getPageWordsInSourceSpace(pageRef, src);
+    if (words.length === 0) return null;
+    for (const box of pageRef.redactions) {
+      const covered = words
+        .filter((w) => rectsTouch(w.rect, box))
+        .map((w) => w.text)
+        .join(" ")
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      if (covered.length >= 3) phrases.push(covered);
+    }
+  }
+  return phrases;
+}
+
+/**
+ * The Contents panel: each source PDF's bookmarks, pointed at pages that survive in the
+ * document (first occurrence wins when a page appears twice). Bookmarks whose title contains
+ * redacted text are left out; if a redacted page's text can't be checked, there are no
+ * contents at all rather than a list that might name what was redacted.
+ */
+export function buildFlipbookContents(
+  group: DocGroup,
+  sources: Record<string, SourceFile>
+): FlipbookTocItem[] {
+  const blocked = redactedPhrases(group, sources);
+  if (blocked === null) return [];
+  const pageMap = new Map<string, number>();
+  group.pages.forEach((p, idx) => {
+    const key = `${p.sourceId}:${p.sourcePageIndex}`;
+    if (!pageMap.has(key)) pageMap.set(key, idx);
+  });
+  type Collected = ReturnType<typeof collectOutlineItems>;
+  const convert = (items: Collected): FlipbookTocItem[] =>
+    items.map((it) => ({
+      title: it.title.trim() || "Untitled",
+      page: it.targetPageIndex + 1,
+      children: convert(it.children),
+    }));
+  const sourceOrder = [...new Set(group.pages.map((p) => p.sourceId))];
+  return sourceOrder.flatMap((id) => {
+    const src = sources[id];
+    if (!src || !src.outline || src.outline.length === 0) return [];
+    return convert(collectOutlineItems(src.outline, pageMap, id, blocked));
+  });
+}
+
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunk = 0x8000;
@@ -292,6 +354,7 @@ export async function buildFlipbookBundle(
     hostingUrl: options.hostingUrl,
     inlineAssets: options.singleFile,
     ogCoverPath: `pages/page-001.${firstExt}`,
+    contents: buildFlipbookContents(options.group, options.sources),
   });
 
   if (options.singleFile) {

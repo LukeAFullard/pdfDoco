@@ -28,7 +28,8 @@ Load your files once; every tool works on the same pages. No PDF handy? The app'
 | **Make searchable** | On-device OCR adds an invisible text layer to scans. |
 | **Clean Scan** | Straightens and whitens scanned pages. |
 | **Tools menu** | Page tools for the selected page (Magic Copy, Smart Crop, Redact, Clean Scan), plus Remove blank pages, Page numbers & Bates stamps (continued across files, with a CSV index), and *Keep my workspace* so a closed tab doesn't lose your work. Page tools are also on each page's hover bar, its right-click menu, and the selection bar. |
-| **Download** | One merged PDF or a ZIP of separate files, with an optional *Smaller file* checkbox. Any document can also become a self-contained **Flipbook**. |
+| **Download** | One merged PDF or a ZIP of separate files, with an optional *Smaller file* checkbox. |
+| **Flipbook** | Turn any document into a self-contained flipbook (a folder or one HTML file) you can host anywhere. Readers get two-page spreads on wide screens, zoom (buttons, double-click, Ctrl+scroll, pinch, double-tap), swipe and tap to turn pages on phones, search, a contents list from the PDF's bookmarks, page thumbnails, go-to-page, full screen, and links that work. |
 
 ### Keyboard shortcuts
 

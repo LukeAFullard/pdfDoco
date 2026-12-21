@@ -123,4 +123,52 @@ test.describe("pdfDoco organizer", () => {
       )
       .toBeGreaterThan(300);
   });
+
+  test("Flipbook shows two-page spreads, zooms, searches and jumps from Contents", async ({ page }) => {
+    const tracked = trackErrors(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loadSamples(page);
+    await page.getByRole("button", { name: "Flipbook" }).nth(2).click();
+    const book = page.frameLocator('iframe[title="Flipbook live preview"]');
+    const pageNumber = book.locator("#fb-page-input");
+    await expect(pageNumber).toHaveValue("1", { timeout: 20_000 });
+
+    // Phrase search finds every page with the words (the preview gets text once it's extracted)
+    await expect(async () => {
+      await book.getByRole("searchbox", { name: "Search this flipbook" }).fill("the tenant");
+      await expect(book.locator("#fb-search-count")).toHaveText(/of 5 pages/, { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+    await book.getByRole("button", { name: "Clear search" }).click();
+    await pageNumber.fill("1");
+    await pageNumber.press("Enter");
+    await expect(pageNumber).toHaveValue("1");
+
+    // Wide screens open as a book: the cover alone, then two pages side by side
+    await book.getByRole("button", { name: "Next page" }).click();
+    await expect(pageNumber).toHaveValue("2–3");
+    await book.getByRole("button", { name: "Two-page view" }).click();
+    await expect(pageNumber).toHaveValue("2");
+    await book.getByRole("button", { name: "Two-page view" }).click();
+    await expect(pageNumber).toHaveValue("2–3");
+
+    // Zoom in, then Esc returns to fit without closing the builder
+    await book.getByRole("button", { name: "Zoom in" }).click();
+    await expect(book.locator("#fb-zoom-reset")).toHaveText("125%");
+    await expect(book.locator("#fb-zoom-layer")).toHaveAttribute("style", /scale\(1\.25\)/);
+    await page.keyboard.press("Escape");
+    await expect(book.locator("#fb-zoom-reset")).toHaveText("100%");
+    await expect(page.locator("dialog[open]")).toHaveCount(1);
+
+    // Contents come from the PDF's bookmarks
+    await book.getByRole("button", { name: "Contents" }).click();
+    await book.getByRole("button", { name: /Forecast model/ }).click();
+    await expect(pageNumber).toHaveValue("6");
+
+    // Type a page number to go there
+    await pageNumber.fill("4");
+    await pageNumber.press("Enter");
+    await expect(pageNumber).toHaveValue("4–5");
+
+    expect(tracked.errors).toEqual([]);
+  });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
 import {
   buildFlipbookBundle,
+  buildFlipbookContents,
   estimateFlipbookBytes,
   prepareFlipbookPages,
   SINGLE_HTML_SOFT_LIMIT_BYTES,
@@ -220,5 +221,81 @@ describe("flipbookBuilder", () => {
 
     group.pages[0].ocrStale = true;
     expect(prepareFlipbookPages(group, sources)[0].textSpans).toEqual([]);
+  });
+
+  it("builds Contents from bookmarks, pointing at surviving pages", () => {
+    const { group, sources } = makeTestGroupAndSources();
+    sources.s1.outline = [
+      { title: "Welcome", sourcePageIndex: 0, children: [] },
+      // Source page 1 was deleted: the entry goes, its child keeps the section
+      {
+        title: "Deleted section",
+        sourcePageIndex: 1,
+        children: [{ title: "Rotated chart", sourcePageIndex: 2, children: [] }],
+      },
+      { title: "Unresolved", sourcePageIndex: null, children: [] },
+    ];
+    expect(buildFlipbookContents(group, sources)).toEqual([
+      { title: "Welcome", page: 1, children: [] },
+      {
+        title: "Deleted section",
+        page: 2,
+        children: [{ title: "Rotated chart", page: 2, children: [] }],
+      },
+    ]);
+  });
+
+  it("leaves bookmarks that name redacted text out of Contents", () => {
+    const { group, sources } = makeTestGroupAndSources();
+    sources.s1.outline = [
+      { title: "Welcome", sourcePageIndex: 0, children: [] },
+      { title: "Letter to Jordan Ellis", sourcePageIndex: 2, children: [] },
+    ];
+    sources.s1.liteParsePages.get(0)!.words.push(
+      { text: "Jordan", rect: { x: 0.5, y: 0.5, width: 0.1, height: 0.03 }, lineIndex: 2 },
+      { text: "Ellis", rect: { x: 0.61, y: 0.5, width: 0.08, height: 0.03 }, lineIndex: 2 }
+    );
+    group.pages[0].redactions = [{ x: 0.49, y: 0.49, width: 0.22, height: 0.05 }];
+    expect(buildFlipbookContents(group, sources).map((t) => t.title)).toEqual(["Welcome"]);
+
+    // A redacted page whose text was never read: no Contents rather than a risky list
+    sources.s1.liteParsePages = new Map();
+    expect(buildFlipbookContents(group, sources)).toEqual([]);
+  });
+
+  it("stores each page image once and renders the Contents panel", async () => {
+    const { group, sources } = makeTestGroupAndSources();
+    sources.s1.outline = [{ title: "Welcome <b>", sourcePageIndex: 0, children: [] }];
+    const bundle = await buildFlipbookBundle({
+      group,
+      sources,
+      title: "Deck",
+      bgColor: "#ffffff",
+      quality: "small",
+      includeSearchText: true,
+      includeDownloadPdf: false,
+      singleFile: true,
+      renderPageImage: async () => ({ bytes: new Uint8Array([9, 8, 7, 6]), mime: "image/webp" }),
+    });
+    const html = strFromU8(bundle.bytes);
+    const uri = "data:image/webp;base64,CQgHBg==";
+    // Two pages, each image once: thumbnails reuse the page's data-src at run time
+    expect(html.split(uri).length - 1).toBe(2);
+    expect(html).toContain('id="fb-toc"');
+    expect(html).toContain('data-goto-page="1"><span>Welcome &lt;b&gt;</span>');
+    expect(html).toContain('id="fb-view-btn"');
+    expect(html).toContain('id="fb-page-input"');
+
+    const noToc = createFlipbookIndexHtml({
+      title: "Plain",
+      bgColor: "#ffffff",
+      isDark: false,
+      pages: [{ pageNumber: 1, aspectRatio: 0.75, src: "pages/page-001.webp", links: [], textSpans: [] }],
+      includeSearchText: false,
+      includeDownloadPdf: false,
+      inlineAssets: false,
+    });
+    expect(noToc).not.toContain('id="fb-toc"');
+    expect(noToc).not.toContain('id="fb-search"');
   });
 });
