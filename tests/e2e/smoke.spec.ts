@@ -33,7 +33,7 @@ test.describe("pdfDoco E2E smoke suite", () => {
     page,
   }) => {
     const tracked = trackNetworkAndErrors(page);
-    await page.goto("/");
+    await page.goto("/app/");
 
     // Verify COOP/COEP cross-origin isolation for multi-threaded WASM
     const isolation = await page.evaluate(() => ({
@@ -70,7 +70,7 @@ test.describe("pdfDoco E2E smoke suite", () => {
     page,
   }) => {
     const tracked = trackNetworkAndErrors(page);
-    await page.goto("/");
+    await page.goto("/app/");
 
     // Upload multipage + scan PDFs via the hidden file input
     const fileInput = page.locator('input[type="file"]');

@@ -15,7 +15,7 @@ test.describe("pdfDoco Phase 4 E2E", () => {
       }
     });
 
-    await page.goto("/");
+    await page.goto("/app/");
     await page.locator('input[type="file"]').setInputFiles(fixture("xray-everything.pdf"));
     await expect(page.getByText("xray-everything")).toBeVisible();
 
@@ -50,7 +50,7 @@ test.describe("pdfDoco Phase 4 E2E", () => {
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(err.message));
 
-    await page.goto("/");
+    await page.goto("/app/");
     await page.locator('input[type="file"]').setInputFiles(fixture("geom-mixed-sizes.pdf"));
     await expect(page.getByText("geom-mixed-sizes")).toBeVisible();
 
@@ -81,7 +81,7 @@ test.describe("pdfDoco Phase 4 E2E", () => {
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(err.message));
 
-    await page.goto("/");
+    await page.goto("/app/");
     await page.locator('input[type="file"]').setInputFiles(fixture("blank-mixed.pdf"));
     await expect(page.getByText("blank-mixed")).toBeVisible();
 

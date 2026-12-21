@@ -48,9 +48,9 @@ if (oversized.length > 0) {
 }
 
 // Main entry chunk budget (raw < 1.0 MiB, gzip < 320 KiB)
-const mainEntry = files.find((f) => /^assets\/index-.*\.js$/.test(f.path.replace(/\\/g, "/")));
+const mainEntry = files.find((f) => /^assets\/app-.*\.js$/.test(f.path.replace(/\\/g, "/")));
 if (!mainEntry) {
-  errors.push("Main entry chunk (assets/index-*.js) not found in dist/");
+  errors.push("Main entry chunk (assets/app-*.js) not found in dist/");
 } else {
   const rawBytes = readFileSync(join(DIST_DIR, mainEntry.path));
   const gzipBytes = gzipSync(rawBytes).byteLength;

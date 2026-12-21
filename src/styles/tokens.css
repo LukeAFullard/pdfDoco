@@ -1,0 +1,64 @@
+/* Shared InYourOwnBrowser design tokens for the app (src/index.css) and the landing page (src/landing/landing.css). */
+
+:root {
+  color-scheme: light dark;
+  --page: #f2f4f7;
+  --sheet: #ffffff;
+  --ink: #16202b;
+  --ink-soft: #5a6877;
+  --line: #d5dbe2;
+  --cobalt: #2a4bd7;
+  --cobalt-hover: #1d3bb8;
+  --cobalt-subtle: rgba(42, 75, 215, 0.08);
+  --brand-accent: #9a6e22;
+
+  --fits: #1e7f57;
+  --fits-bg: rgba(30, 127, 87, 0.1);
+  --near: #975a16;
+  --near-bg: rgba(183, 121, 31, 0.12);
+  --over: #b93a2b;
+  --over-bg: rgba(185, 58, 43, 0.1);
+
+  --radius-control: 4px;
+  --radius-panel: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #0f141a;
+    --sheet: #171e26;
+    --ink: #e8ecf1;
+    --ink-soft: #9aa7b4;
+    --line: #2a343f;
+    --cobalt: #7c95ff;
+    --cobalt-hover: #9bb0ff;
+    --cobalt-subtle: rgba(124, 149, 255, 0.12);
+    --brand-accent: #d9a54a;
+
+    --fits: #4ade80;
+    --fits-bg: rgba(74, 222, 128, 0.12);
+    --near: #fcd34d;
+    --near-bg: rgba(252, 211, 77, 0.12);
+    --over: #f87171;
+    --over-bg: rgba(248, 113, 113, 0.14);
+  }
+}
+
+:root[data-theme="dark"] {
+  --page: #0f141a;
+  --sheet: #171e26;
+  --ink: #e8ecf1;
+  --ink-soft: #9aa7b4;
+  --line: #2a343f;
+  --cobalt: #7c95ff;
+  --cobalt-hover: #9bb0ff;
+  --cobalt-subtle: rgba(124, 149, 255, 0.12);
+  --brand-accent: #d9a54a;
+
+  --fits: #4ade80;
+  --fits-bg: rgba(74, 222, 128, 0.12);
+  --near: #fcd34d;
+  --near-bg: rgba(252, 211, 77, 0.12);
+  --over: #f87171;
+  --over-bg: rgba(248, 113, 113, 0.14);
+}

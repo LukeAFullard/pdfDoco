@@ -3,12 +3,334 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="pdfDoco — Privacy-first, 100% client-side PDF organizer and toolkit. Everything stays in your browser." />
+    <script>
+      try { var t = localStorage.getItem("pdfdoco-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+    <title>pdfDoco — Merge, search, compare and redact PDFs without uploading them</title>
+    <meta name="description" content="Free PDF tools that run entirely in your browser. Merge, split, search, compare, redact, OCR and clean hidden data from PDFs. No uploads, no account, works offline." />
+    <meta name="theme-color" content="#16202B" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>pdfDoco — PDF tools in your own browser</title>
+
+    <meta property="og:title" content="pdfDoco — PDF tools that never upload your files" />
+    <meta property="og:description" content="Merge, search, compare, redact and clean PDFs, 100% in your browser. No uploads, no account, works offline." />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/landing/screenshot-organize.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "pdfDoco",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Any (runs in the browser)",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "description": "Privacy-first PDF tools that run 100% in your browser: merge, split, search, compare, redact, OCR and remove hidden data.",
+        "author": { "@type": "Person", "name": "Luke Fullard" }
+      }
+    </script>
+    <script type="module" src="/src/landing/landing.ts"></script>
   </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+  <body class="min-h-screen bg-page text-ink antialiased">
+    <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-sheet focus:px-3 focus:py-2">Skip to content</a>
+
+    <!-- Header -->
+    <header class="sticky top-0 z-40 border-b border-line header-glass">
+      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+        <a href="./" class="flex items-center gap-2 text-xl font-bold tracking-tight" aria-label="pdfDoco home">
+          <img src="/favicon.svg" width="32" height="32" alt="" class="h-8 w-8" />
+          <span>pdf<span class="text-accent">Doco</span></span>
+        </a>
+        <nav class="flex items-center gap-1 text-sm font-medium sm:gap-5" aria-label="Site">
+          <a href="#tools" class="hidden text-ink-soft hover:text-ink sm:inline">Tools</a>
+          <a href="#privacy" class="hidden text-ink-soft hover:text-ink sm:inline">Privacy</a>
+          <a href="#faq" class="hidden text-ink-soft hover:text-ink sm:inline">FAQ</a>
+          <button id="theme-toggle" type="button" class="rounded-control p-2 text-ink-soft hover:bg-sheet hover:text-ink" aria-label="Switch theme">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </button>
+          <a href="app/" class="rounded-panel bg-ink px-4 py-2 font-semibold text-page shadow-sm hover:opacity-90">Open pdfDoco</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- Hero -->
+      <section class="mx-auto max-w-6xl px-4 pb-16 pt-14 sm:pt-20">
+        <div class="mx-auto max-w-3xl text-center">
+          <div class="mb-6 inline-flex items-center gap-2 rounded-full pill-accent px-3 py-1 text-xs font-semibold uppercase tracking-wider text-accent">
+            <span class="pulse-dot h-2 w-2 rounded-full bg-fits" aria-hidden="true"></span>
+            No uploads. No account. In your browser.
+          </div>
+          <h1 class="mb-6 text-4xl font-extrabold tracking-tight sm:text-5xl">
+            Merge, search, compare and redact PDFs without uploading them.
+          </h1>
+          <p class="mb-8 text-lg leading-relaxed text-ink-soft sm:text-xl">
+            pdfDoco is a free PDF toolkit that runs entirely on your device. Drop in contracts, scans and reports, organise every page in one place, find hidden personal data, and download a clean file. Nothing is sent to a server, because pdfDoco doesn't have one.
+          </p>
+          <div class="flex flex-col items-center justify-center gap-3 sm:flex-row">
+            <a href="app/" class="w-full rounded-panel bg-cobalt px-8 py-3.5 text-center text-base font-bold text-white shadow-md hover:bg-cobalt-hover sm:w-auto">
+              Open pdfDoco &mdash; it's free
+            </a>
+            <a href="#tools" class="w-full rounded-panel border border-line px-6 py-3.5 text-center font-medium hover:bg-sheet sm:w-auto">
+              See what it does &darr;
+            </a>
+          </div>
+          <p class="mt-5 font-mono text-xs text-ink-soft">PDF &middot; PNG &middot; JPG &middot; WebP &nbsp;|&nbsp; Chrome, Edge, Firefox, Safari</p>
+        </div>
+
+        <figure class="relative mx-auto mt-12 max-w-5xl">
+          <div class="absolute inset-0 -z-10 rounded-full glow-cobalt blur-3xl" aria-hidden="true"></div>
+          <div class="overflow-hidden rounded-panel border border-line bg-sheet shadow-2xl">
+            <img
+              src="/landing/screenshot-organize.jpg"
+              width="1440"
+              height="900"
+              alt="pdfDoco's Organize view: a lease agreement and a quarterly report shown as page thumbnails, one page selected, with Rotate, Crop, Extract and Delete in a floating bar"
+              fetchpriority="high"
+              class="block h-auto w-full"
+            />
+          </div>
+        </figure>
+      </section>
+
+      <!-- Trust strip -->
+      <section class="border-y border-line bg-sheet">
+        <div class="mx-auto grid max-w-6xl grid-cols-2 gap-6 px-4 py-8 text-sm sm:grid-cols-4">
+          <div><div class="font-semibold">0 uploads</div><div class="text-ink-soft">Files are read and written on your device.</div></div>
+          <div><div class="font-semibold">Works offline</div><div class="text-ink-soft">Install it, then use it with no connection.</div></div>
+          <div><div class="font-semibold">No account</div><div class="text-ink-soft">No sign-up, no email, no limits per day.</div></div>
+          <div><div class="font-semibold">Open source</div><div class="text-ink-soft">MIT licensed. Read every line it runs.</div></div>
+        </div>
+      </section>
+
+      <!-- Tools -->
+      <section id="tools" class="mx-auto max-w-6xl px-4 py-20">
+        <h2 class="mb-3 text-center text-2xl font-bold sm:text-3xl">Everything you do with PDFs, in one calm workspace</h2>
+        <p class="mx-auto mb-12 max-w-2xl text-center text-ink-soft">Load your files once. Every tool works on the same pages, so you never re-upload, re-open or juggle downloads between steps.</p>
+
+        <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <article class="rounded-panel border border-line bg-sheet p-6">
+            <div class="mb-3 flex items-center gap-3">
+              <span class="flex h-10 w-10 items-center justify-center rounded-panel bg-cobalt-subtle text-cobalt" aria-hidden="true">
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+              </span>
+              <h3 class="text-lg font-semibold">Organize</h3>
+            </div>
+            <ul class="space-y-2 text-sm leading-relaxed text-ink-soft">
+              <li><strong class="text-ink">Merge, reorder, rotate, split and delete</strong> pages across many files by dragging thumbnails.</li>
+              <li><strong class="text-ink">Images to PDF:</strong> drop photos or screenshots and they become pages.</li>
+              <li><strong class="text-ink">Search every document at once</strong>, with exact phrases and typo-tolerant matches.</li>
+              <li><strong class="text-ink">Remove blank pages</strong> from scans in one click, with a preview first.</li>
+            </ul>
+          </article>
+
+          <article class="rounded-panel border border-line bg-sheet p-6">
+            <div class="mb-3 flex items-center gap-3">
+              <span class="flex h-10 w-10 items-center justify-center rounded-panel bg-cobalt-subtle text-cobalt" aria-hidden="true">
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/><path d="M6 9h2M6 13h2M16 9h2M16 13h2"/></svg>
+              </span>
+              <h3 class="text-lg font-semibold">Compare and copy</h3>
+            </div>
+            <ul class="space-y-2 text-sm leading-relaxed text-ink-soft">
+              <li><strong class="text-ink">Compare two versions</strong> side by side, by text or by pixels, and step through each change.</li>
+              <li><strong class="text-ink">Magic Copy:</strong> draw a box to copy clean text, a table straight into a spreadsheet, an equation for Word or LaTeX, or an embedded image.</li>
+              <li><strong class="text-ink">Smart Crop</strong> trims margins without cutting into text.</li>
+            </ul>
+          </article>
+
+          <article class="rounded-panel border border-line bg-sheet p-6">
+            <div class="mb-3 flex items-center gap-3">
+              <span class="flex h-10 w-10 items-center justify-center rounded-panel bg-cobalt-subtle text-cobalt" aria-hidden="true">
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+              </span>
+              <h3 class="text-lg font-semibold">Protect</h3>
+            </div>
+            <ul class="space-y-2 text-sm leading-relaxed text-ink-soft">
+              <li><strong class="text-ink">Easy Redact</strong> removes text for real, then re-reads the downloaded file to check none of it survived.</li>
+              <li><strong class="text-ink">Privacy X-Ray</strong> shows the names, file paths, GPS locations, attachments and edit history hiding in a PDF, and removes them.</li>
+              <li><strong class="text-ink">Signature check:</strong> flags files that were changed after someone signed them.</li>
+            </ul>
+          </article>
+
+          <article class="rounded-panel border border-line bg-sheet p-6">
+            <div class="mb-3 flex items-center gap-3">
+              <span class="flex h-10 w-10 items-center justify-center rounded-panel bg-cobalt-subtle text-cobalt" aria-hidden="true">
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>
+              </span>
+              <h3 class="text-lg font-semibold">Scan and share</h3>
+            </div>
+            <ul class="space-y-2 text-sm leading-relaxed text-ink-soft">
+              <li><strong class="text-ink">Make scans searchable</strong> with on-device OCR, and <strong class="text-ink">Clean Scan</strong> straightens and whitens pages.</li>
+              <li><strong class="text-ink">Page numbers and Bates stamps</strong> for legal and records work, continued across files.</li>
+              <li><strong class="text-ink">Smaller file</strong> on download, and a <strong class="text-ink">Flipbook</strong> you can host anywhere.</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- Privacy X-Ray spotlight -->
+      <section id="privacy" class="border-y border-line bg-sheet">
+        <div class="mx-auto grid max-w-6xl items-center gap-10 px-4 py-20 lg:grid-cols-2">
+          <div>
+            <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-accent">Privacy X-Ray</p>
+            <h2 class="mb-4 text-2xl font-bold sm:text-3xl">See what your PDF says about you before you send it.</h2>
+            <p class="mb-6 leading-relaxed text-ink-soft">
+              A PDF exported from Word can carry your username, the folder it was saved in, the software you used and every earlier version of the document. Photos inside it can carry GPS coordinates. pdfDoco shows all of it in plain language, removes what you choose, and checks the downloaded file to prove it's gone.
+            </p>
+            <ul class="space-y-3 text-sm">
+              <li class="flex gap-3"><span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-over" aria-hidden="true"></span><span><strong>File paths and usernames</strong> left in the document title or metadata</span></li>
+              <li class="flex gap-3"><span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-over" aria-hidden="true"></span><span><strong>GPS locations and camera details</strong> in embedded photos</span></li>
+              <li class="flex gap-3"><span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-near" aria-hidden="true"></span><span><strong>Earlier versions</strong> still inside the file, which you can open and read</span></li>
+              <li class="flex gap-3"><span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-near" aria-hidden="true"></span><span><strong>Comments, attachments, hidden layers and scripts</strong></span></li>
+              <li class="flex gap-3"><span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-fits" aria-hidden="true"></span><span><strong>Edit the title, author and language</strong> people see, or clear them</span></li>
+            </ul>
+          </div>
+          <div class="overflow-hidden rounded-panel border border-line shadow-xl">
+            <img
+              src="/landing/screenshot-xray.jpg"
+              width="1440"
+              height="900"
+              loading="lazy"
+              alt="Privacy X-Ray in dark mode listing findings for a lease: a local file path in the title, the author's name and software, and timestamps, with a button to remove all hidden data"
+              class="block h-auto w-full"
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- How it works -->
+      <section class="mx-auto max-w-6xl px-4 py-20">
+        <h2 class="mb-10 text-center text-2xl font-bold sm:text-3xl">How it works</h2>
+        <ol class="grid gap-6 sm:grid-cols-3">
+          <li class="rounded-panel border border-line bg-sheet p-6">
+            <span class="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-ink font-mono text-sm font-semibold text-page">1</span>
+            <h3 class="mb-2 font-semibold">Drop your files</h3>
+            <p class="text-sm leading-relaxed text-ink-soft">PDFs and images open straight from your disk. Password-protected files ask for the password and keep it in memory only.</p>
+          </li>
+          <li class="rounded-panel border border-line bg-sheet p-6">
+            <span class="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-ink font-mono text-sm font-semibold text-page">2</span>
+            <h3 class="mb-2 font-semibold">Work on every page</h3>
+            <p class="text-sm leading-relaxed text-ink-soft">Rearrange, search, compare, redact and clean. Every change can be undone, and nothing touches your originals.</p>
+          </li>
+          <li class="rounded-panel border border-line bg-sheet p-6">
+            <span class="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-ink font-mono text-sm font-semibold text-page">3</span>
+            <h3 class="mb-2 font-semibold">Download</h3>
+            <p class="text-sm leading-relaxed text-ink-soft">One merged PDF or a ZIP of separate files, optionally smaller, with hidden data removed and checked.</p>
+          </li>
+        </ol>
+      </section>
+
+      <!-- Comparison -->
+      <section class="mx-auto max-w-6xl px-4 pb-20">
+        <h2 class="mb-8 text-center text-2xl font-bold">pdfDoco and upload-based PDF websites</h2>
+        <div class="overflow-x-auto rounded-panel border border-line">
+          <table class="w-full border-collapse text-left text-sm">
+            <thead class="bg-sheet">
+              <tr>
+                <th scope="col" class="p-4 font-semibold"></th>
+                <th scope="col" class="p-4 font-semibold text-accent">pdfDoco</th>
+                <th scope="col" class="p-4 font-semibold text-ink-soft">Typical online PDF tools</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-line">
+              <tr><th scope="row" class="p-4 font-medium">Where your file goes</th><td class="p-4 font-semibold text-fits">Stays on your device</td><td class="p-4 text-ink-soft">Uploaded to their servers</td></tr>
+              <tr><th scope="row" class="p-4 font-medium">Account</th><td class="p-4 font-semibold text-fits">None</td><td class="p-4 text-ink-soft">Often required for more than a few tasks</td></tr>
+              <tr><th scope="row" class="p-4 font-medium">Daily limits and file caps</th><td class="p-4 font-semibold text-fits">None, beyond your device's memory</td><td class="p-4 text-ink-soft">Common on free tiers</td></tr>
+              <tr><th scope="row" class="p-4 font-medium">Works offline</th><td class="p-4 font-semibold text-fits">Yes, once installed</td><td class="p-4 text-ink-soft">No</td></tr>
+              <tr><th scope="row" class="p-4 font-medium">Redaction</th><td class="p-4 font-semibold text-fits">Text removed, then the download is re-checked</td><td class="p-4 text-ink-soft">Varies; some only draw a black box</td></tr>
+              <tr><th scope="row" class="p-4 font-medium">Cost</th><td class="p-4 font-semibold text-fits">Free and open source</td><td class="p-4 text-ink-soft">Free tier, then a subscription</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section id="faq" class="border-t border-line bg-sheet">
+        <div class="mx-auto max-w-3xl px-4 py-20">
+          <h2 class="mb-8 text-center text-2xl font-bold sm:text-3xl">Questions</h2>
+          <div class="divide-y divide-line rounded-panel border border-line bg-page">
+            <details class="group p-5">
+              <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">How can a website edit PDFs without uploading them?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Your browser downloads pdfDoco's code once, like any web page. After that, opening, editing and saving PDFs happens inside the browser tab with WebAssembly and JavaScript. There is no pdfDoco server that receives files, and the app sends no analytics or tracking.</p>
+            </details>
+            <details class="group p-5">
+              <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">Does anything ever go online?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Only one thing, and only when you ask for it: OCR, table and equation recognition use open-source models that are downloaded the first time you use those features, after a prompt that shows their size. They are cached on your device and run locally. Your documents are never part of that download.</p>
+            </details>
+            <details class="group p-5">
+              <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">Can I use it offline?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Yes. After your first visit the app is stored by your browser and opens without a connection. You can also install it from the browser menu so it opens like a desktop app.</p>
+            </details>
+            <details class="group p-5">
+              <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">Is the redaction safe to rely on?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Redacted pages are rebuilt as images, so the covered text is gone rather than hidden, and the text you kept stays searchable. Before the download finishes, pdfDoco reads the new file back and refuses to save it if any redacted words can still be found. It tells you plainly when there was nothing it could check, for example on a scan without OCR.</p>
+            </details>
+            <details class="group p-5">
+              <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">What happens to my work if I close the tab?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">By default it's gone, which is the private choice. Turn on <em>Keep my workspace</em> in the Tools menu and pdfDoco saves your files and edits in your browser's own storage, on this device only, for up to 7 days. Passwords are never saved.</p>
+            </details>
+            <details class="group p-5">
+              <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">How big a file can it handle?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">There is no set limit; it depends on your device's memory. pdfDoco is tested with 500-page documents and 200 MB image-heavy files on an ordinary laptop. Phones manage smaller files.</p>
+            </details>
+            <details class="group p-5">
+              <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">Is it really free?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Yes. pdfDoco is open source under the MIT license, with no paid tier and no ads. Because it has no servers to run, it costs almost nothing to host.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- Family -->
+      <section class="mx-auto max-w-6xl px-4 py-20">
+        <h2 class="mb-2 text-center text-2xl font-bold">More tools that stay in your own browser</h2>
+        <p class="mx-auto mb-10 max-w-2xl text-center text-ink-soft">pdfDoco is part of InYourOwnBrowser: small, free tools that do real work without an account or a server.</p>
+        <div class="grid gap-6 sm:grid-cols-2">
+          <a href="https://timedoco.com/" class="group flex items-start gap-4 rounded-panel border border-line bg-sheet p-6 card-link">
+            <svg class="h-10 w-10 shrink-0" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#10161C"/><circle cx="256" cy="268" r="150" fill="none" stroke="#D9A54A" stroke-width="22"/><path d="M256 176V268L316 316" stroke="#EEF0EC" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="216" y="70" width="80" height="26" rx="13" fill="#D9A54A"/></svg>
+            <span>
+              <span class="block font-semibold">Time<span class="text-accent">Doco</span> <span class="text-ink-soft group-hover:text-ink">&rarr;</span></span>
+              <span class="block text-sm text-ink-soft">Track time, bill clients and export reports, with your data kept on your device.</span>
+            </span>
+          </a>
+          <a href="https://gitdoco.timedoco.com/" class="group flex items-start gap-4 rounded-panel border border-line bg-sheet p-6 card-link">
+            <svg class="h-10 w-10 shrink-0" viewBox="0 0 100 100" fill="none" aria-hidden="true"><rect x="10" y="10" width="80" height="80" rx="20" fill="#26313A"/><path d="M36 39v24" stroke="#EEF0EC" stroke-width="7" stroke-linecap="round"/><path d="M66 51c0 11-9 15-26 15" stroke="#D9A54A" stroke-width="7" stroke-linecap="round"/><circle cx="36" cy="32" r="7.5" stroke="#EEF0EC" stroke-width="6"/><circle cx="36" cy="70" r="7.5" stroke="#EEF0EC" stroke-width="6"/><circle cx="66" cy="44" r="7.5" stroke="#D9A54A" stroke-width="6"/></svg>
+            <span>
+              <span class="block font-semibold">Git<span class="text-accent">Doco</span> <span class="text-ink-soft group-hover:text-ink">&rarr;</span></span>
+              <span class="block text-sm text-ink-soft">Check a GitHub repo's licenses and security, and triage its issues with your AI.</span>
+            </span>
+          </a>
+        </div>
+        <div class="mt-12 text-center">
+          <a href="app/" class="inline-block rounded-panel bg-cobalt px-8 py-3.5 text-base font-bold text-white shadow-md hover:bg-cobalt-hover">Open pdfDoco</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="border-t border-line py-8 text-xs text-ink-soft">
+      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 sm:flex-row">
+        <div>&copy; <span id="year">2026</span> pdfDoco &mdash; PDF tools in your own browser.</div>
+        <div class="flex items-center gap-5">
+          <a href="https://x.com/_InYOB_" target="_blank" rel="noopener noreferrer" aria-label="pdfDoco on X" class="hover:text-ink">
+            <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" /></svg>
+          </a>
+          <a href="https://discord.gg/p6XhpaDm4R" target="_blank" rel="noopener noreferrer" aria-label="Join the Discord" class="hover:text-ink">
+            <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.118.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" /></svg>
+          </a>
+          <a href="https://medium.com/@InYourOwnBrowser" target="_blank" rel="noopener noreferrer" aria-label="Read on Medium" class="hover:text-ink">
+            <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.54 12a6.8 6.8 0 01-6.77 6.82A6.8 6.8 0 010 12a6.8 6.8 0 016.77-6.82A6.8 6.8 0 0113.54 12zM20.96 12c0 3.54-1.51 6.42-3.38 6.42-1.87 0-3.39-2.88-3.39-6.42s1.52-6.42 3.39-6.42 3.38 2.88 3.38 6.42M24 12c0 3.17-.53 5.75-1.19 5.75-.66 0-1.19-2.58-1.19-5.75s.53-5.75 1.19-5.75C23.47 6.25 24 8.83 24 12z" /></svg>
+          </a>
+          <a href="https://github.com/InYourOwnBrowser" target="_blank" rel="noopener noreferrer" aria-label="InYourOwnBrowser on GitHub" class="hover:text-ink">
+            <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" /></svg>
+          </a>
+        </div>
+        <div class="flex items-center gap-4">
+          <a href="app/" class="hover:underline">App</a>
+          <a href="#faq" class="hover:underline">FAQ</a>
+          <a href="https://timedoco.com/" class="hover:underline">TimeDoco</a>
+          <a href="https://gitdoco.timedoco.com/" class="hover:underline">GitDoco</a>
+        </div>
+      </div>
+    </footer>
   </body>
 </html>

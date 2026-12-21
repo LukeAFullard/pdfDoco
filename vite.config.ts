@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
@@ -8,7 +9,21 @@ const COI_HEADERS = {
   "Cross-Origin-Resource-Policy": "same-origin",
 };
 
+// Where the site is served from. "/" for Cloudflare Pages and local dev; the GitHub
+// Pages workflow sets BASE_PATH=/<repo>/ because a project site lives in a subfolder.
+const base = process.env.BASE_PATH ?? "/";
+
 export default defineConfig({
+  base,
+  build: {
+    rollupOptions: {
+      // Landing page at the site root, the app itself at /app/ (same layout as TimeDoco).
+      input: {
+        landing: resolve(import.meta.dirname, "index.html"),
+        app: resolve(import.meta.dirname, "app/index.html"),
+      },
+    },
+  },
   server: {
     headers: COI_HEADERS,
   },
@@ -19,12 +34,18 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "prompt",
-      injectRegister: "auto",
+      // Registered from src/main.tsx, so only the app registers the worker; the landing
+      // page never downloads the app's precache.
+      injectRegister: null,
+      // The worker controls the app only, never the landing page.
+      scope: `${base}app/`,
       includeAssets: ["favicon.svg"],
       workbox: {
+        navigateFallback: `${base}app/index.html`,
+        navigateFallbackAllowlist: [new RegExp(`^${base}app/`)],
         // Precache app shell, .mjs workers (pdf.worker/ort), and bundled UI .woff2 fonts offline; keep large WASM and PDF embedding fonts lazy.
         globPatterns: ["**/*.{js,mjs,css,html,woff2,svg}"],
-        globIgnores: ["**/*.wasm", "fonts/**"],
+        globIgnores: ["**/*.wasm", "fonts/**", "index.html", "landing/**", "assets/landing-*"],
         runtimeCaching: [
           {
             urlPattern: /\.wasm(\?.*)?$/,
@@ -50,7 +71,9 @@ export default defineConfig({
         name: "pdfDoco",
         short_name: "pdfDoco",
         description: "Privacy-first, 100% client-side PDF organizer and toolkit.",
-        start_url: "/",
+        // Relative to the manifest, so they follow `base` on any host.
+        start_url: "app/",
+        scope: "app/",
         display: "standalone",
         background_color: "#F2F4F7",
         theme_color: "#16202B",
