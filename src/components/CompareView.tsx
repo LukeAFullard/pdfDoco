@@ -15,6 +15,7 @@ import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
 import { extractDiffInputFromGroup, type WordDiffResult } from "../diff/textDiffMapper";
 import { runDiffInWorker } from "../diff/diffClient";
 import { computeVisualDiffCanvas } from "../diff/visualDiff";
+import { mergeLineRects } from "../diff/mergeLineRects";
 import type { DocGroup, PageRef, SourceFile, SrcRect } from "../state/types";
 
 type DiffMode = "text" | "visual";
@@ -313,6 +314,9 @@ export function CompareView({
         }
       }
     }
+    for (const map of [rem, add]) {
+      for (const [k, list] of map) map.set(k, mergeLineRects(list));
+    }
     return { removedByPage: rem, addedByPage: add };
   }, [diffResult]);
 
@@ -394,6 +398,20 @@ export function CompareView({
       isSyncingRef.current = false;
     }, 350);
   };
+
+  // Open at the first change, once per pair of documents. The page frames are laid out
+  // before their canvases render, so the scroll targets are already in place.
+  const autoJumpedRef = useRef<string>("");
+  useEffect(() => {
+    if (!diffResult || diffResult.hunks.length === 0) return;
+    const pairKey = `${groupAId}|${groupBId}`;
+    if (autoJumpedRef.current === pairKey) return;
+    autoJumpedRef.current = pairKey;
+    const id = window.requestAnimationFrame(() => jumpToHunk(0));
+    return () => window.cancelAnimationFrame(id);
+    // jumpToHunk reads the latest refs and result; it doesn't need to be a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diffResult, groupAId, groupBId]);
 
   const adjustZoom = (pane: "a" | "b" | "both", delta: number) => {
     setFitWidth(false);

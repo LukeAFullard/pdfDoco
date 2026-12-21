@@ -225,8 +225,16 @@ export function convertComplexity(s: PageComplexityStats): PageSignals {
     !s.isGarbled &&
     !hasUncoveredVectors &&
     s.textLength >= 40;
+  // A born-digital page with a real body of selectable text is not a scan, even when it
+  // also has figures or large filled shapes (a dark cover band reads as "vector-text").
+  // Calling it "scanned" and offering OCR there is noise; OCR stays available per region.
+  const hasSubstantialNativeText =
+    !s.fullPageImage && !s.isGarbled && s.textLength >= 250;
   return {
-    needsOcr: hasUsableInvisibleTextLayer || isCleanTextOnlyPage ? false : s.needsOcr,
+    needsOcr:
+      hasUsableInvisibleTextLayer || isCleanTextOnlyPage || hasSubstantialNativeText
+        ? false
+        : s.needsOcr,
     fullPageImage: s.fullPageImage,
     textLength: s.textLength,
     reasons: s.reasons,

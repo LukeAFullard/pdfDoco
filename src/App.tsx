@@ -11,6 +11,7 @@ import { AboutModal } from "./components/AboutModal";
 import { ModelConsentModal } from "./components/ModelConsentModal";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import { ToastContainer } from "./components/ToastContainer";
+import { isNativeDialogOpen } from "./components/useNativeDialog";
 import type { Phase4Tool } from "./components/ToolsMenu";
 
 const CompareView = lazy(() =>
@@ -208,6 +209,8 @@ export default function App() {
   const [workspaceView, setWorkspaceView] = useState<"organize" | "compare">("organize");
   const [flipbookGroupId, setFlipbookGroupId] = useState<string | null>(null);
   const [peekPageId, setPeekPageId] = useState<string | null>(null);
+  // Which documents are folded down to their header (view state, not undoable).
+  const [collapsedGroupIds, setCollapsedGroupIds] = useState<string[]>([]);
   const [studioMode, setStudioMode] = useState<StudioMode>("preview");
   const [searchQuery, setSearchQuery] = useState("");
   const [indexingCount, setIndexingCount] = useState(0);
@@ -252,11 +255,33 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Apply theme attribute to root
+  // Apply theme attribute to root. The choice is saved only when the user toggles it,
+  // so until then the app keeps following the system setting.
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const onChange = () => {
+      let saved: string | null = null;
+      try {
+        saved = localStorage.getItem("pdfdoco-theme");
+      } catch {
+        // ignore
+      }
+      if (saved !== "light" && saved !== "dark") setTheme(mq.matches ? "dark" : "light");
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
     try {
-      localStorage.setItem("pdfdoco-theme", theme);
+      localStorage.setItem("pdfdoco-theme", next);
     } catch {
       // ignore
     }
@@ -355,7 +380,7 @@ export default function App() {
     });
   }, [autosaveEnabled, autosaveLockedByOtherTab, state.groups, state.sources, handleQuotaExceeded]);
 
-  // 4.4b: Debounced workspace snapshot save (2 s + requestIdleCallback), or clear when emptied
+  // 4.4b: Debounced workspace snapshot save (1 s + requestIdleCallback), or clear when emptied
   useEffect(() => {
     if (!autosaveEnabled || autosaveLockedByOtherTab) return;
     if (state.groups.length === 0) {
@@ -366,24 +391,33 @@ export default function App() {
       }
       return;
     }
+    let saved = false;
+    const saveNow = () => {
+      if (saved) return;
+      saved = true;
+      void import("./state/autosave").then((m) =>
+        m.saveWorkspaceSnapshot(state.groups, state.stamps, state.cleanOnExport, handleQuotaExceeded)
+      );
+    };
     const timer = window.setTimeout(() => {
-      const saveNow = () => {
-        void import("./state/autosave").then((m) =>
-          m.saveWorkspaceSnapshot(
-            state.groups,
-            state.stamps,
-            state.cleanOnExport,
-            handleQuotaExceeded
-          )
-        );
-      };
       if (typeof requestIdleCallback === "function") {
-        requestIdleCallback(saveNow, { timeout: 2000 });
+        requestIdleCallback(saveNow, { timeout: 1000 });
       } else {
         saveNow();
       }
-    }, 2000);
-    return () => window.clearTimeout(timer);
+    }, 1000);
+    // Closing or switching away from the tab within the debounce window would otherwise
+    // lose the latest edits: save straight away when the page is hidden.
+    const flush = () => {
+      if (document.visibilityState === "hidden") saveNow();
+    };
+    document.addEventListener("visibilitychange", flush);
+    window.addEventListener("pagehide", saveNow);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", flush);
+      window.removeEventListener("pagehide", saveNow);
+    };
   }, [
     autosaveEnabled,
     autosaveLockedByOtherTab,
@@ -426,6 +460,25 @@ export default function App() {
     if (!peekPageId) return -1;
     return flatPages.findIndex((p) => p.page.id === peekPageId);
   }, [flatPages, peekPageId]);
+
+  // Page tools (Magic Copy, Smart Crop, Redact, Clean Scan) act on the given page, else
+  // the first selected page, else the first page of the workspace.
+  const pageToolTargetId = state.selectedIds[0] ?? flatPages[0]?.page.id;
+  const pageToolsTarget = useMemo(() => {
+    const fp = flatPages.find((p) => p.page.id === pageToolTargetId);
+    if (!fp) return undefined;
+    return `p. ${fp.indexInGroup + 1} of ${fp.groupName}`;
+  }, [flatPages, pageToolTargetId]);
+
+  const openPageTool = useCallback(
+    (mode: StudioMode, pageId?: string) => {
+      const target = pageId ?? pageToolTargetId;
+      if (!target) return;
+      setStudioMode(mode);
+      setPeekPageId(target);
+    },
+    [pageToolTargetId]
+  );
 
   const searchOutput = useMemo(
     () => searchIndexRef.current.search(searchQuery, state.groups, state.sources),
@@ -747,6 +800,24 @@ export default function App() {
     [ingestPdfFile, pushToast]
   );
 
+  // Sample PDFs shipped with the app (public/samples): a contract, an edited version of it
+  // for Compare, and a report with a chart, a table and equations for Magic Copy.
+  const handleTrySamples = useCallback(async () => {
+    const names = ["Sample lease.pdf", "Sample lease (revised).pdf", "Sample report.pdf"];
+    try {
+      const files = await Promise.all(
+        names.map(async (name) => {
+          const res = await fetch(`${import.meta.env.BASE_URL}samples/${encodeURIComponent(name)}`);
+          if (!res.ok) throw new Error(`${name}: ${res.status}`);
+          return new File([await res.blob()], name, { type: "application/pdf" });
+        })
+      );
+      await handleFiles(files);
+    } catch {
+      pushToast("Couldn't load the sample files. Check your connection and try again.", "error");
+    }
+  }, [handleFiles, pushToast]);
+
   // Lazily parse active PDF sources when the user starts typing a search query
   useEffect(() => {
     if (!searchQuery.trim()) return;
@@ -801,7 +872,7 @@ export default function App() {
   // Global keyboard shortcuts (Ctrl/Cmd+K or /, Space peek, M Magic Copy, Undo/Redo, Delete, Esc)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (pendingPassword) return;
+      if (pendingPassword || isNativeDialogOpen()) return;
       const mod = e.metaKey || e.ctrlKey;
 
       if (mod && e.key.toLowerCase() === "k" && flatPages.length > 0 && !peekPageId) {
@@ -839,10 +910,17 @@ export default function App() {
         dispatch({ type: "REDO" });
         return;
       }
-      if (e.key.toLowerCase() === "m" && !peekPageId && flatPages.length > 0) {
+      if (!mod && !e.altKey && e.key.toLowerCase() === "m" && !peekPageId && flatPages.length > 0) {
         e.preventDefault();
         const target = state.selectedIds[0] ?? flatPages[0].page.id;
         setStudioMode("magic-copy");
+        setPeekPageId(target);
+        return;
+      }
+      if (!mod && !e.altKey && e.key.toLowerCase() === "c" && !peekPageId && flatPages.length > 0) {
+        e.preventDefault();
+        const target = state.selectedIds[0] ?? flatPages[0].page.id;
+        setStudioMode("crop");
         setPeekPageId(target);
         return;
       }
@@ -1532,6 +1610,9 @@ export default function App() {
         }}
       />
 
+      {/* While Page Studio is open everything behind it is inert: no stray clicks, and
+          keyboard focus stays inside the studio. */}
+      <div inert={peekIndex >= 0 || undefined}>
       <TopBar
         hasPages={hasPages}
         groupCount={state.groups.length}
@@ -1547,6 +1628,11 @@ export default function App() {
         autosaveEnabled={autosaveEnabled}
         autosaveLockedByOtherTab={autosaveLockedByOtherTab}
         theme={theme}
+        pageToolsTarget={pageToolsTarget}
+        onOpenPageTool={(mode) => {
+          setWorkspaceView("organize");
+          openPageTool(mode);
+        }}
         onChangeView={setWorkspaceView}
         onAddFiles={() => fileInputRef.current?.click()}
         onUndo={() => dispatch({ type: "UNDO" })}
@@ -1558,7 +1644,7 @@ export default function App() {
           setActiveToolSheet(tool);
         }}
         onToggleAutosave={handleToggleAutosave}
-        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onToggleTheme={toggleTheme}
         onOpenAbout={() => setShowAbout(true)}
         onExportMerged={handleExportMerged}
         onExportZip={() => void handleExportZip()}
@@ -1579,6 +1665,7 @@ export default function App() {
               : undefined
           }
           onBrowse={() => fileInputRef.current?.click()}
+          onTrySamples={handleTrySamples}
         />
       ) : workspaceView === "compare" ? (
         <ViewErrorBoundary label="Compare View" onClose={() => setWorkspaceView("organize")}>
@@ -1593,7 +1680,9 @@ export default function App() {
           </Suspense>
         </ViewErrorBoundary>
       ) : (
-        <>
+        // While a tool sheet is docked on the right (380 px from sm up), keep the pages
+        // beside it on wide screens instead of hidden underneath.
+        <div className={activeToolSheet ? "lg:pr-[380px]" : undefined}>
           <SearchBar
             ref={searchInputRef}
             query={searchQuery}
@@ -1632,11 +1721,19 @@ export default function App() {
             stamps={state.stamps}
             xrayReports={xrayReports}
             onSelectPage={handleSelectPage}
-            onRotatePage={(pageId) => dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta: 90 })}
-            onPeekPage={(pageId) => {
-              setStudioMode("preview");
-              setPeekPageId(pageId);
-            }}
+            collapsedGroupIds={collapsedGroupIds}
+            onToggleCollapse={(groupId) =>
+              setCollapsedGroupIds((prev) =>
+                prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId]
+              )
+            }
+            onSetAllCollapsed={(collapsed) =>
+              setCollapsedGroupIds(collapsed ? state.groups.map((g) => g.id) : [])
+            }
+            onRotatePage={(pageId, delta) =>
+              dispatch({ type: "ROTATE_PAGES", pageIds: [pageId], delta })
+            }
+            onOpenPageTool={(pageId, mode) => openPageTool(mode, pageId)}
             onDeletePage={(pageId) => dispatch({ type: "DELETE_PAGES", pageIds: [pageId] })}
             onSplitGroup={(groupId, index) => dispatch({ type: "SPLIT_GROUP_AT", groupId, index })}
             onRenameGroup={(groupId, name) => dispatch({ type: "RENAME_GROUP", groupId, name })}
@@ -1667,8 +1764,10 @@ export default function App() {
             }
             onClearSelection={() => dispatch({ type: "CLEAR_SELECTION" })}
           />
-        </>
+        </div>
       )}
+
+      </div>
 
       {/* Full-window drag-over hint when files are already loaded */}
       {isDraggingOver && hasPages && (
@@ -1680,9 +1779,10 @@ export default function App() {
         </div>
       )}
 
-      {workspaceView === "organize" && (
+      {workspaceView === "organize" && peekIndex < 0 && (
         <SelectionBar
           count={state.selectedIds.length}
+          besideSheet={Boolean(activeToolSheet)}
           hasScans={selectedScanIds.length > 0}
           onRotateLeft={() =>
             dispatch({ type: "ROTATE_PAGES", pageIds: state.selectedIds, delta: -90 })
@@ -1690,10 +1790,9 @@ export default function App() {
           onRotateRight={() =>
             dispatch({ type: "ROTATE_PAGES", pageIds: state.selectedIds, delta: 90 })
           }
-          onCrop={() => {
-            setStudioMode("crop");
-            setPeekPageId(state.selectedIds[0]);
-          }}
+          onMagicCopy={() => openPageTool("magic-copy", state.selectedIds[0])}
+          onCrop={() => openPageTool("crop", state.selectedIds[0])}
+          onRedact={() => openPageTool("redact", state.selectedIds[0])}
           onCleanScan={() => {
             setStudioMode("clean-scan");
             setPeekPageId(selectedScanIds[0] ?? state.selectedIds[0]);
@@ -1803,9 +1902,14 @@ export default function App() {
               );
             }}
             onScrollToPage={(pageId) => {
-              document
-                .querySelector(`[data-page-id="${pageId}"]`)
-                ?.scrollIntoView({ behavior: "smooth", block: "center" });
+              const owner = state.groups.find((g) => g.pages.some((p) => p.id === pageId));
+              if (owner) setCollapsedGroupIds((prev) => prev.filter((id) => id !== owner.id));
+              // Wait a frame so an expanded group has rendered its pages.
+              window.requestAnimationFrame(() =>
+                document
+                  .querySelector(`[data-page-id="${pageId}"]`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "center" })
+              );
             }}
             onClose={() => setActiveToolSheet(null)}
           />

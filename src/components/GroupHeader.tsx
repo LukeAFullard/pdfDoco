@@ -1,5 +1,14 @@
 import { useState, useRef, useEffect } from "react";
-import { BookOpen, Download, GripVertical, ScanText, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
+import {
+  BookOpen,
+  ChevronDown,
+  Download,
+  GripVertical,
+  ScanText,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import type { DocGroup } from "../state/types";
 
 interface GroupHeaderProps {
@@ -12,6 +21,10 @@ interface GroupHeaderProps {
   xrayBadgeLabel?: string;
   xrayBadgeTone?: "amber" | "neutral";
   dragHandleProps?: Record<string, unknown>;
+  collapsed?: boolean;
+  selectedCount?: number;
+  searchHitCount?: number;
+  onToggleCollapse?: () => void;
   onRename: (name: string) => void;
   onDownload: () => void;
   onOpenFlipbook: () => void;
@@ -31,6 +44,10 @@ export function GroupHeader({
   xrayBadgeLabel,
   xrayBadgeTone = "amber",
   dragHandleProps,
+  collapsed = false,
+  selectedCount = 0,
+  searchHitCount = 0,
+  onToggleCollapse,
   onRename,
   onDownload,
   onOpenFlipbook,
@@ -65,8 +82,26 @@ export function GroupHeader({
   };
 
   return (
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-      <div className="flex min-w-0 items-center gap-2">
+    <div
+      className={`flex flex-wrap items-center justify-between gap-2 ${
+        collapsed ? "" : "mb-3 border-b border-line pb-2"
+      }`}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        {onToggleCollapse && (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-expanded={!collapsed}
+            aria-label={`${collapsed ? "Expand" : "Collapse"} ${group.name}`}
+            title={collapsed ? "Show pages" : "Hide pages"}
+            className="rounded-control p-0.5 text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+          >
+            <ChevronDown
+              className={`h-4 w-4 transition-transform ${collapsed ? "-rotate-90" : ""}`}
+            />
+          </button>
+        )}
         <button
           type="button"
           {...dragHandleProps}
@@ -110,9 +145,24 @@ export function GroupHeader({
           </button>
         )}
 
-        <span className="tabular font-mono text-[11px] text-ink-soft">
+        <span className="tabular whitespace-nowrap font-mono text-[11px] text-ink-soft">
           {group.pages.length} {group.pages.length === 1 ? "page" : "pages"}
         </span>
+
+        {collapsed && selectedCount > 0 && (
+          <span className="tabular whitespace-nowrap rounded-control bg-cobalt-subtle px-1.5 py-0.5 font-mono text-[11px] text-cobalt">
+            {selectedCount} selected
+          </span>
+        )}
+        {collapsed && searchHitCount > 0 && (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className="tabular whitespace-nowrap rounded-control bg-near-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-near hover:bg-near/20"
+          >
+            {searchHitCount} {searchHitCount === 1 ? "page matches" : "pages match"}
+          </button>
+        )}
 
         {isSigned && (
           <span className="rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] text-near">
@@ -134,7 +184,7 @@ export function GroupHeader({
             type="button"
             onClick={onOpenCleanScan}
             title="Deskew and whiten scanned pages"
-            className="inline-flex items-center gap-1 rounded-control bg-cobalt-subtle px-1.5 py-0.5 text-[11px] font-medium text-cobalt hover:bg-cobalt/20"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-control bg-cobalt-subtle px-1.5 py-0.5 text-[11px] font-medium text-cobalt hover:bg-cobalt/20"
           >
             <Sparkles className="h-3 w-3" />
             Clean scans ({scanCount})
@@ -145,7 +195,7 @@ export function GroupHeader({
             type="button"
             onClick={onMakeSearchable}
             title="Run local OCR on scanned pages to add an invisible searchable text layer"
-            className="inline-flex items-center gap-1 rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] font-medium text-near hover:bg-near/20"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] font-medium text-near hover:bg-near/20"
           >
             <ScanText className="h-3 w-3" />
             Make searchable ({ocrPendingCount})

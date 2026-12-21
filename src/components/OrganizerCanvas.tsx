@@ -10,10 +10,12 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useState } from "react";
-import { Scissors } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ChevronsDownUp, ChevronsUpDown, Scissors, ZoomIn, ZoomOut } from "lucide-react";
 import { GroupHeader } from "./GroupHeader";
 import { PageCard } from "./PageCard";
+import { PageActionsMenu, type PageAction } from "./PageActionsMenu";
+import type { StudioMode } from "./QuickPeekModal";
 import type { DocGroup, SourceFile, StampSpec } from "../state/types";
 import type { PageSearchHit } from "../search/searchEngine";
 import type { XRayReport } from "../xray/types";
@@ -34,6 +36,21 @@ function formatStampPreview(spec: StampSpec, index: number, total: number): stri
   return `${spec.batesPrefix}${String(spec.batesStart + index).padStart(digits, "0")}${spec.batesSuffix}`;
 }
 
+const THUMB_SIZE_KEY = "pdfdoco-thumb-size";
+export const THUMB_MIN = 110;
+export const THUMB_MAX = 300;
+const THUMB_DEFAULT = 150;
+
+function getInitialThumbSize(): number {
+  try {
+    const n = Number(localStorage.getItem(THUMB_SIZE_KEY));
+    if (Number.isFinite(n) && n >= THUMB_MIN && n <= THUMB_MAX) return n;
+  } catch {
+    // ignore
+  }
+  return THUMB_DEFAULT;
+}
+
 interface OrganizerCanvasProps {
   groups: DocGroup[];
   sources: Record<string, SourceFile>;
@@ -43,9 +60,12 @@ interface OrganizerCanvasProps {
   blankBadges?: Record<string, "blank" | "nearly-blank">;
   stamps?: StampSpec;
   xrayReports?: Record<string, XRayReport>;
+  collapsedGroupIds: string[];
+  onToggleCollapse: (groupId: string) => void;
+  onSetAllCollapsed: (collapsed: boolean) => void;
   onSelectPage: (pageId: string, e: React.MouseEvent) => void;
-  onRotatePage: (pageId: string) => void;
-  onPeekPage: (pageId: string) => void;
+  onRotatePage: (pageId: string, delta: 90 | -90) => void;
+  onOpenPageTool: (pageId: string, mode: StudioMode) => void;
   onDeletePage: (pageId: string) => void;
   onSplitGroup: (groupId: string, index: number) => void;
   onRenameGroup: (groupId: string, name: string) => void;
@@ -71,10 +91,13 @@ function SortableGroup({
   xrayReports,
   stampGroupOffset,
   totalWorkspacePages,
+  thumbSize,
+  collapsed,
+  onToggleCollapse,
+  onOpenMenu,
   onSelectPage,
   onRotatePage,
-  onPeekPage,
-  onDeletePage,
+  onOpenPageTool,
   onSplitGroup,
   onRenameGroup,
   onRemoveGroup,
@@ -94,10 +117,13 @@ function SortableGroup({
   xrayReports?: Record<string, XRayReport>;
   stampGroupOffset: number;
   totalWorkspacePages: number;
+  thumbSize: number;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  onOpenMenu: (pageId: string, x: number, y: number) => void;
   onSelectPage: (pageId: string, e: React.MouseEvent) => void;
-  onRotatePage: (pageId: string) => void;
-  onPeekPage: (pageId: string) => void;
-  onDeletePage: (pageId: string) => void;
+  onRotatePage: (pageId: string, delta: 90 | -90) => void;
+  onOpenPageTool: (pageId: string, mode: StudioMode) => void;
   onSplitGroup: (groupId: string, index: number) => void;
   onRenameGroup: (groupId: string, name: string) => void;
   onRemoveGroup: (groupId: string) => void;
@@ -158,10 +184,16 @@ function SortableGroup({
         transition,
         opacity: isDragging ? 0.5 : 1,
       }}
-      className="rounded-panel border border-line bg-sheet/60 p-4"
+      className={`rounded-panel border border-line bg-sheet/60 ${collapsed ? "px-4 py-2.5" : "p-4"}`}
     >
       <GroupHeader
         group={group}
+        collapsed={collapsed}
+        onToggleCollapse={onToggleCollapse}
+        selectedCount={group.pages.filter((p) => selectedSet.has(p.id)).length}
+        searchHitCount={
+          hasActiveSearch ? group.pages.filter((p) => searchHits?.has(p.id)).length : 0
+        }
         isSigned={isSigned}
         hasForm={hasForm}
         isEncrypted={isEncrypted}
@@ -181,8 +213,14 @@ function SortableGroup({
         onRemove={() => onRemoveGroup(group.id)}
       />
 
+      {!collapsed && (
       <SortableContext items={group.pages.map((p) => p.id)} strategy={rectSortingStrategy}>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div
+          className="grid gap-3"
+          style={{
+            gridTemplateColumns: `repeat(auto-fill, minmax(min(${thumbSize}px, calc(50% - 6px)), 1fr))`,
+          }}
+        >
           {group.pages.map((page, idx) => {
             const source = sources[page.sourceId];
             if (!source) return null;
@@ -205,13 +243,15 @@ function SortableGroup({
                   stampLegend={stamps?.enabled && stamps.mode === "bates" ? stamps.legend.trim() || undefined : undefined}
                   stampPosition={stamps?.position}
                   stampWhiteBacking={stamps?.whiteBacking}
+                  thumbSize={thumbSize}
                   onSelect={(e) => {
                     e.stopPropagation();
                     onSelectPage(page.id, e);
                   }}
-                  onRotate={() => onRotatePage(page.id)}
-                  onPeek={() => onPeekPage(page.id)}
-                  onDelete={() => onDeletePage(page.id)}
+                  onRotate={() => onRotatePage(page.id, 90)}
+                  onPeek={() => onOpenPageTool(page.id, "preview")}
+                  onMagicCopy={() => onOpenPageTool(page.id, "magic-copy")}
+                  onOpenMenu={(x, y) => onOpenMenu(page.id, x, y)}
                 />
 
                 {/* Hover-between-pages scissors split divider */}
@@ -234,6 +274,7 @@ function SortableGroup({
           })}
         </div>
       </SortableContext>
+      )}
     </section>
   );
 }
@@ -247,9 +288,12 @@ export function OrganizerCanvas({
   blankBadges,
   stamps,
   xrayReports,
+  collapsedGroupIds,
+  onToggleCollapse,
+  onSetAllCollapsed,
   onSelectPage,
   onRotatePage,
-  onPeekPage,
+  onOpenPageTool,
   onDeletePage,
   onSplitGroup,
   onRenameGroup,
@@ -263,6 +307,36 @@ export function OrganizerCanvas({
   onReorderGroups,
   onClearSelection,
 }: OrganizerCanvasProps) {
+  const [thumbSize, setThumbSize] = useState<number>(getInitialThumbSize);
+  const [menu, setMenu] = useState<{ pageId: string; x: number; y: number } | null>(null);
+  const collapsedSet = new Set(collapsedGroupIds);
+  const totalPages = groups.reduce((n, g) => n + g.pages.length, 0);
+  const allCollapsed = groups.length > 0 && groups.every((g) => collapsedSet.has(g.id));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THUMB_SIZE_KEY, String(thumbSize));
+    } catch {
+      // ignore
+    }
+  }, [thumbSize]);
+
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const menuPage = menu
+    ? groups
+        .flatMap((g) => g.pages.map((p, i) => ({ p, i, g })))
+        .find((x) => x.p.id === menu.pageId)
+    : undefined;
+  const menuIsScan = Boolean(
+    menuPage &&
+      (sources[menuPage.p.sourceId]?.kind === "image" ||
+        sources[menuPage.p.sourceId]?.signals?.[menuPage.p.sourcePageIndex]?.fullPageImage)
+  );
+  const runMenuAction = (pageId: string, action: PageAction) => {
+    if (action.kind === "tool") onOpenPageTool(pageId, action.mode);
+    else if (action.kind === "rotate") onRotatePage(pageId, action.delta);
+    else onDeletePage(pageId);
+  };
   const [activeDrag, setActiveDrag] = useState<{ type: "page" | "group"; id: string; count: number } | null>(
     null
   );
@@ -333,8 +407,82 @@ export function OrganizerCanvas({
   return (
     <main
       onClick={() => onClearSelection()}
-      className="mx-auto max-w-[1440px] space-y-5 px-4 pb-28 pt-5"
+      className="mx-auto max-w-[1440px] space-y-4 px-3 pb-28 pt-3 sm:px-4"
     >
+      {/* View controls: collapse documents and size thumbnails */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 text-xs text-ink-soft"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <p className="tabular">
+          <span className="font-medium text-ink">
+            {groups.length} {groups.length === 1 ? "document" : "documents"}
+          </span>{" "}
+          · {totalPages} {totalPages === 1 ? "page" : "pages"}
+          <span className="hidden lg:inline">
+            {" "}
+            · Click a page for tools, double-click to open, right-click for everything
+          </span>
+        </p>
+        <div className="flex items-center gap-3">
+          {groups.length > 1 && (
+            <button
+              type="button"
+              onClick={() => onSetAllCollapsed(!allCollapsed)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-control px-2 font-medium text-ink-soft transition-colors hover:bg-cobalt-subtle hover:text-ink"
+            >
+              {allCollapsed ? (
+                <ChevronsUpDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronsDownUp className="h-3.5 w-3.5" />
+              )}
+              {allCollapsed ? "Expand all" : "Collapse all"}
+            </button>
+          )}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setThumbSize((v) => Math.max(THUMB_MIN, v - 30))}
+              aria-label="Smaller thumbnails"
+              title="Smaller thumbnails"
+              className="rounded-control p-1 hover:bg-cobalt-subtle hover:text-ink"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <input
+              type="range"
+              min={THUMB_MIN}
+              max={THUMB_MAX}
+              step={10}
+              value={thumbSize}
+              onChange={(e) => setThumbSize(Number(e.target.value))}
+              aria-label="Thumbnail size"
+              className="h-1 w-24 cursor-pointer accent-cobalt sm:w-32"
+            />
+            <button
+              type="button"
+              onClick={() => setThumbSize((v) => Math.min(THUMB_MAX, v + 30))}
+              aria-label="Larger thumbnails"
+              title="Larger thumbnails"
+              className="rounded-control p-1 hover:bg-cobalt-subtle hover:text-ink"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {menu && menuPage && (
+        <PageActionsMenu
+          x={menu.x}
+          y={menu.y}
+          title={`Page ${menuPage.i + 1} · ${menuPage.g.name}`}
+          isScan={menuIsScan}
+          onAction={(action) => runMenuAction(menu.pageId, action)}
+          onClose={closeMenu}
+        />
+      )}
+
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -361,10 +509,13 @@ export function OrganizerCanvas({
                   xrayReports={xrayReports}
                   stampGroupOffset={offset}
                   totalWorkspacePages={totalWorkspacePages}
+                  thumbSize={thumbSize}
+                  collapsed={collapsedSet.has(group.id)}
+                  onToggleCollapse={() => onToggleCollapse(group.id)}
+                  onOpenMenu={(pageId, x, y) => setMenu({ pageId, x, y })}
                   onSelectPage={onSelectPage}
                   onRotatePage={onRotatePage}
-                  onPeekPage={onPeekPage}
-                  onDeletePage={onDeletePage}
+                  onOpenPageTool={onOpenPageTool}
                   onSplitGroup={onSplitGroup}
                   onRenameGroup={onRenameGroup}
                   onRemoveGroup={onRemoveGroup}

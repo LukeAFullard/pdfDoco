@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, Maximize2, RotateCw, Trash2 } from "lucide-react";
+import { Check, Maximize2, MoreHorizontal, RotateCw, ScanText } from "lucide-react";
 import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
 import { srcToView, totalRotation, visiblePageSize } from "../pdf/coords";
 import type { PageRef, SourceFile, StampSpec } from "../state/types";
@@ -19,10 +19,21 @@ interface PageCardProps {
   stampLegend?: string;
   stampPosition?: StampSpec["position"];
   stampWhiteBacking?: boolean;
+  /** Minimum card width in CSS px, from the thumbnail size slider. */
+  thumbSize?: number;
   onSelect: (e: React.MouseEvent) => void;
   onRotate: () => void;
   onPeek: () => void;
-  onDelete: () => void;
+  onMagicCopy: () => void;
+  /** Opens the page actions menu at a viewport point. */
+  onOpenMenu: (x: number, y: number) => void;
+}
+
+/** Render widths are bucketed so dragging the size slider doesn't re-render every pixel. */
+function thumbRenderWidth(thumbSize: number): number {
+  if (thumbSize <= 150) return 180;
+  if (thumbSize <= 220) return 260;
+  return 380;
 }
 
 export function PageCard({
@@ -38,11 +49,18 @@ export function PageCard({
   stampLegend,
   stampPosition = "bottom-center",
   stampWhiteBacking,
+  thumbSize = 150,
   onSelect,
   onRotate,
   onPeek,
-  onDelete,
+  onMagicCopy,
+  onOpenMenu,
 }: PageCardProps) {
+  const renderWidth = thumbRenderWidth(thumbSize);
+  // Small cards keep only Magic Copy and ⋯ (which holds everything else).
+  // Below this width the full toolbar would cover the selection checkbox, so "Open" (also
+  // double-click, Enter or Space) moves into the ⋯ menu.
+  const compactActions = thumbSize < 180;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: page.id,
     data: { type: "page", pageId: page.id },
@@ -100,7 +118,7 @@ export function PageCard({
     if (!canvas) return;
     let cancelled = false;
     renderWorkspacePageToCanvas(page, source, canvas, {
-      targetWidth: 220,
+      targetWidth: renderWidth,
       background: "#ffffff",
     }).catch(() => {
       if (!cancelled) {
@@ -110,7 +128,7 @@ export function PageCard({
     return () => {
       cancelled = true;
     };
-  }, [source, page, inView]);
+  }, [source, page, inView, renderWidth]);
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -132,6 +150,25 @@ export function PageCard({
         e.stopPropagation();
         onPeek();
       }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!isSelected) onSelect(e);
+        onOpenMenu(e.clientX, e.clientY);
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          onPeek();
+        } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault();
+          const r = e.currentTarget.getBoundingClientRect();
+          onOpenMenu(r.left + 12, r.top + 12);
+        }
+      }}
+      aria-label={`Page ${pageNumberInGroup} of ${source.name}${isSelected ? ", selected" : ""}`}
       data-page-id={page.id}
       className={`group relative flex cursor-grab flex-col rounded-panel border bg-sheet p-2 transition-all select-none active:cursor-grabbing ${
         isSelected
@@ -144,7 +181,7 @@ export function PageCard({
       {/* Thumbnail surface */}
       <div
         className="relative flex w-full items-center justify-center overflow-hidden rounded-[4px] border border-line/70 bg-white"
-        style={{ aspectRatio, maxHeight: "230px" }}
+        style={{ aspectRatio, maxHeight: `${Math.round(thumbSize * 1.5)}px` }}
       >
         {source.kind === "pdf" || page.cleanScan ? (
           <canvas ref={canvasRef} className="h-full w-full object-contain" />
@@ -213,9 +250,7 @@ export function PageCard({
         {blankStatus && (
           <span
             className={`absolute left-1.5 bottom-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium shadow-sm ${
-              blankStatus === "blank"
-                ? "bg-over/90 text-white"
-                : "bg-near/90 text-white"
+              blankStatus === "blank" ? "bg-over/90 text-white" : "bg-near/90 text-white"
             }`}
           >
             {blankStatus === "blank" ? "Blank" : "Nearly blank"}
@@ -241,12 +276,22 @@ export function PageCard({
           </span>
         )}
 
-        {/* Hover quick actions */}
+        {/* Hover quick actions: the most-used tool, rotate, open, and every other tool in ⋯ */}
         <div
           className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-control border border-line bg-sheet/95 p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-within:opacity-100"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            onClick={onMagicCopy}
+            title="Magic Copy: copy text, tables, equations or images (M)"
+            aria-label={`Magic Copy on page ${pageNumberInGroup}`}
+            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+          >
+            <ScanText className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={onRotate}
@@ -256,23 +301,29 @@ export function PageCard({
           >
             <RotateCw className="h-3.5 w-3.5" />
           </button>
+          {!compactActions && (
+            <button
+              type="button"
+              onClick={onPeek}
+              title="Open in Page Studio (Space)"
+              aria-label={`Preview page ${pageNumberInGroup}`}
+              className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
-            onClick={onPeek}
-            title="Open Page Studio (Space)"
-            aria-label={`Preview page ${pageNumberInGroup}`}
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              onOpenMenu(r.left, r.bottom + 4);
+            }}
+            title="More actions"
+            aria-label={`More actions for page ${pageNumberInGroup}`}
             className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
           >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            title="Delete page"
-            aria-label={`Delete page ${pageNumberInGroup}`}
-            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-over-bg hover:text-over"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
+            <MoreHorizontal className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>

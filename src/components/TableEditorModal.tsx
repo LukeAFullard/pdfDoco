@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Columns2, Copy, Download, Plus, Rows2, Sparkles, Trash2, X } from "lucide-react";
 import {
   formatTable,
@@ -15,6 +15,7 @@ import { copyTextToClipboard, downloadRawBytes } from "../pdf/magicCopy";
 import { ModelConsentModal } from "./ModelConsentModal";
 import type { ModelPackId } from "../ml/modelRegistry";
 import type { ToastTone } from "../state/types";
+import { useNativeDialog } from "./useNativeDialog";
 
 interface TableEditorModalProps {
   initialTable: EditableTable;
@@ -51,19 +52,7 @@ export function TableEditorModal({
   const [isRunningAi, setIsRunningAi] = useState(false);
   const [pendingConsentPack, setPendingConsentPack] = useState<ModelPackId | null>(null);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (!dialog.open && typeof dialog.showModal === "function") {
-      dialog.showModal();
-    }
-    const onCloseEv = () => onClose();
-    dialog.addEventListener("close", onCloseEv);
-    return () => {
-      dialog.removeEventListener("close", onCloseEv);
-      if (dialog.open) dialog.close();
-    };
-  }, [onClose]);
+  useNativeDialog(dialogRef, onClose);
 
   const applySplits = (nextCols: number[], nextRows: number[], wordList = words, norm = normalizeBreaks) => {
     if (wordList.length > 0) {

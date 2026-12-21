@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Copy, Download, X } from "lucide-react";
 import {
   buildFlipbookBundle,
+  buildFlipbookContents,
   buildIframeSnippet,
   estimateFlipbookBytes,
   FLIPBOOK_QUALITY_PRESETS,
@@ -16,6 +17,7 @@ import { exportGroupsToPdfBytes, triggerDownload } from "../pdf/exportPdf";
 import { exportGroupWithRedactions } from "../pdf/exportRedacted";
 import { loadUnicodeFontBytes } from "../pdf/unicodeFont";
 import type { CleanOptions, DocGroup, SourceFile, StampSpec, ToastTone } from "../state/types";
+import { useNativeDialog } from "./useNativeDialog";
 
 interface FlipbookModalProps {
   group: DocGroup;
@@ -72,22 +74,20 @@ export function FlipbookModal({
   const [hostingUrl, setHostingUrl] = useState("");
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
-  const [previewPages, setPreviewPages] = useState<FlipbookPageAsset[]>([]);
+  // Preview images are rendered once per page; text and links (which arrive later, after
+  // text extraction) are merged in separately so they don't trigger a re-render.
+  const [previewImages, setPreviewImages] = useState<Map<string, string>>(() => new Map());
   const [copiedStatus, setCopiedStatus] = useState<"" | "Copied" | "Copy failed">("");
 
   const copyTimerRef = useRef<number | null>(null);
 
   // Open as native modal dialog (handles focus trap, top layer, Esc, and focus return)
+  useNativeDialog(dialogRef, onClose);
+
+  // Light-dismiss click-outside fallback where closedby="any" is unsupported
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (!dialog.open && typeof dialog.showModal === "function") {
-      dialog.showModal();
-    }
-    const onCloseEvent = () => onClose();
-    dialog.addEventListener("close", onCloseEvent);
-
-    // Light-dismiss click-outside fallback where closedby="any" is unsupported
     let pressedOutside = false;
     const isOutside = (e: PointerEvent) => {
       const r = dialog.getBoundingClientRect();
@@ -101,40 +101,49 @@ export function FlipbookModal({
     };
     dialog.addEventListener("pointerdown", onDown);
     dialog.addEventListener("pointerup", onUp);
-
     return () => {
-      dialog.removeEventListener("close", onCloseEvent);
       dialog.removeEventListener("pointerdown", onDown);
       dialog.removeEventListener("pointerup", onUp);
-      if (dialog.open) dialog.close();
     };
-  }, [onClose]);
+  }, []);
 
-  // Render lightweight preview pages (first 12 pages max for snappy live preview)
+  // Search and the Contents panel need each document's text. Extract it in the background
+  // so the live preview can search too; the preview re-renders when the text arrives.
+  const parseRequestedRef = useRef(false);
+  useEffect(() => {
+    if (parseRequestedRef.current || !onEnsureSourcesParsed) return;
+    const hasRedactions = group.pages.some((p) => p.redactions.length > 0);
+    if (!includeSearchText && !hasRedactions) return;
+    const ids = [...new Set(group.pages.map((p) => p.sourceId))];
+    const pending = ids.filter((id) => sources[id]?.kind === "pdf" && sources[id]?.parseStatus !== "done");
+    if (pending.length === 0) return;
+    parseRequestedRef.current = true;
+    void onEnsureSourcesParsed(pending).catch(() => {});
+  }, [includeSearchText, group.pages, sources, onEnsureSourcesParsed]);
+
+  // Render lightweight preview images (first 12 pages max for a snappy live preview)
+  const sourcesRef = useRef(sources);
+  useEffect(() => {
+    sourcesRef.current = sources;
+  }, [sources]);
   useEffect(() => {
     let cancelled = false;
-    const prepared = prepareFlipbookPages(group, sources).slice(0, 12);
+    const pages = group.pages.slice(0, 12);
     void (async () => {
-      const out: FlipbookPageAsset[] = [];
-      for (const p of prepared) {
+      const out = new Map<string, string>();
+      for (const page of pages) {
         if (cancelled) return;
-        const src = sources[p.page.sourceId];
+        const src = sourcesRef.current[page.sourceId];
         if (!src) continue;
         const c = document.createElement("canvas");
         try {
-          await renderWorkspacePageToCanvas(p.page, src, c, {
-            targetWidth: 560,
+          // Sharp enough that zooming in the preview looks like the exported book
+          await renderWorkspacePageToCanvas(page, src, c, {
+            targetWidth: 1000,
             background: "#ffffff",
             burnRedactions: true,
           });
-          const dataUrl = c.toDataURL("image/jpeg", 0.72);
-          out.push({
-            pageNumber: p.pageNumber,
-            aspectRatio: p.aspectRatio,
-            src: dataUrl,
-            links: p.links,
-            textSpans: p.textSpans,
-          });
+          out.set(page.id, c.toDataURL("image/jpeg", 0.8));
         } catch {
           // ignore
         } finally {
@@ -142,25 +151,64 @@ export function FlipbookModal({
           c.height = 0;
         }
       }
-      if (!cancelled) setPreviewPages(out);
+      if (!cancelled) setPreviewImages(out);
     })();
     return () => {
       cancelled = true;
     };
-  }, [group, sources]);
+  }, [group]);
 
-  const previewHtml = useMemo(() => {
-    if (previewPages.length === 0) return "";
-    return createFlipbookIndexHtml({
-      title,
-      bgColor,
-      isDark: isColorDark(bgColor),
-      pages: previewPages,
-      includeSearchText,
-      includeDownloadPdf: false,
-      inlineAssets: true,
-    });
-  }, [title, bgColor, previewPages, includeSearchText]);
+  const previewPages = useMemo<FlipbookPageAsset[]>(() => {
+    if (previewImages.size === 0) return [];
+    return prepareFlipbookPages(group, sources)
+      .slice(0, 12)
+      .flatMap((p) => {
+        const img = previewImages.get(p.page.id);
+        return img
+          ? [{ pageNumber: p.pageNumber, aspectRatio: p.aspectRatio, src: img, links: p.links, textSpans: p.textSpans }]
+          : [];
+      });
+  }, [group, sources, previewImages]);
+
+  const contents = useMemo(() => buildFlipbookContents(group, sources), [group, sources]);
+
+  // The live preview is written into the iframe from here rather than through a srcDoc prop:
+  // changes (a typed title, text arriving) are batched, and the book reopens at the page
+  // the user was reading instead of jumping back to the cover.
+  const previewFrameRef = useRef<HTMLIFrameElement>(null);
+  const previewPageRef = useRef(1);
+  const previewViewRef = useRef<"auto" | "single" | "double">("auto");
+  const previewWrittenRef = useRef(false);
+  useEffect(() => {
+    const frame = previewFrameRef.current;
+    if (!frame || previewPages.length === 0) return;
+    const lastPreviewPage = previewPages.length;
+    const prune = (items: typeof contents): typeof contents =>
+      items
+        .filter((it) => it.page <= lastPreviewPage)
+        .map((it) => ({ ...it, children: prune(it.children) }));
+    const write = () => {
+      frame.srcdoc = createFlipbookIndexHtml({
+        title,
+        bgColor,
+        isDark: isColorDark(bgColor),
+        pages: previewPages,
+        includeSearchText,
+        includeDownloadPdf: false,
+        inlineAssets: true,
+        contents: prune(contents),
+        startPage: Math.min(previewPageRef.current, lastPreviewPage),
+        startView: previewViewRef.current,
+      });
+      previewWrittenRef.current = true;
+    };
+    if (!previewWrittenRef.current) {
+      write();
+      return;
+    }
+    const timer = window.setTimeout(write, 350);
+    return () => window.clearTimeout(timer);
+  }, [title, bgColor, previewPages, includeSearchText, contents]);
 
   const estPdfBytes = useMemo(() => {
     if (!includeDownloadPdf) return 0;
@@ -192,7 +240,8 @@ export function FlipbookModal({
     try {
       const hasRedactions = group.pages.some((p) => p.redactions.length > 0);
       let latestSources = sources;
-      if (onEnsureSourcesParsed && (includeSearchText || (includeDownloadPdf && hasRedactions))) {
+      // Redacted pages need their text to keep redacted names out of the Contents panel
+      if (onEnsureSourcesParsed && (includeSearchText || hasRedactions)) {
         const ids = [...new Set(group.pages.map((p) => p.sourceId))];
         const parsed = await onEnsureSourcesParsed(ids);
         latestSources = parsed.sources;
@@ -312,14 +361,30 @@ export function FlipbookModal({
         <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
           {/* Live interactive preview (same page-flip player as exported bundle) */}
           <div className="relative flex-1 bg-page">
-            {previewHtml ? (
-              <iframe
-                title="Flipbook live preview"
-                srcDoc={previewHtml}
-                sandbox="allow-scripts allow-same-origin"
-                className="block h-full w-full border-0"
-              />
-            ) : (
+            <iframe
+              ref={previewFrameRef}
+              title="Flipbook live preview"
+              sandbox="allow-scripts allow-same-origin"
+              allow="fullscreen"
+              className={`block h-full w-full border-0 ${previewPages.length === 0 ? "hidden" : ""}`}
+              onLoad={(e) => {
+                const win = e.currentTarget.contentWindow;
+                // After a click in the preview, key presses go to the iframe; pass Esc
+                // back up so it still closes the builder, unless the player used it
+                // (closing a panel, clearing search, leaving zoom).
+                win?.addEventListener("keydown", (ev) => {
+                  if (ev.key === "Escape" && !ev.defaultPrevented) dialogRef.current?.close();
+                });
+                win?.addEventListener("flipbook:page", (ev) => {
+                  const detail = (ev as CustomEvent<{ page: number; view: string }>).detail;
+                  if (detail?.page) previewPageRef.current = detail.page;
+                  if (detail?.view === "single" || detail?.view === "double" || detail?.view === "auto") {
+                    previewViewRef.current = detail.view;
+                  }
+                });
+              }}
+            />
+            {previewPages.length === 0 && (
               <div className="flex h-full items-center justify-center text-xs text-ink-soft">
                 Rendering live preview...
               </div>
@@ -393,6 +458,13 @@ export function FlipbookModal({
                   </button>
                 ))}
               </div>
+              <p className="mt-1 text-[11px] text-ink-soft">
+                {quality === "sharp"
+                  ? "Small print stays crisp when readers zoom in."
+                  : quality === "small"
+                    ? "Fastest to load. Text blurs if readers zoom in."
+                    : "Good for reading. Pick Sharp if readers will zoom into small print."}
+              </p>
             </div>
 
             <div className="space-y-2 rounded-control border border-line bg-page p-3">

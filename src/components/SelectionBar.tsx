@@ -1,11 +1,25 @@
-import { Crop, FolderPlus, RotateCcw, RotateCw, Sparkles, Trash2, X } from "lucide-react";
+import {
+  Crop,
+  FolderPlus,
+  RotateCcw,
+  RotateCw,
+  ScanText,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
 
 interface SelectionBarProps {
   count: number;
+  /** A tool sheet is docked on the right: centre the bar in the space left of it. */
+  besideSheet?: boolean;
   hasScans: boolean;
   onRotateLeft: () => void;
   onRotateRight: () => void;
+  onMagicCopy: () => void;
   onCrop: () => void;
+  onRedact: () => void;
   onCleanScan: () => void;
   onExtract: () => void;
   onDelete: () => void;
@@ -14,10 +28,13 @@ interface SelectionBarProps {
 
 export function SelectionBar({
   count,
+  besideSheet = false,
   hasScans,
   onRotateLeft,
   onRotateRight,
+  onMagicCopy,
   onCrop,
+  onRedact,
   onCleanScan,
   onExtract,
   onDelete,
@@ -29,69 +46,99 @@ export function SelectionBar({
     <div
       role="toolbar"
       aria-label="Selected pages actions"
-      className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-panel border border-line bg-sheet px-2.5 py-1.5 shadow-lg"
+      className={`fixed bottom-4 z-40 flex max-w-[calc(100vw-16px)] -translate-x-1/2 ${
+        besideSheet ? "left-1/2 lg:left-[calc((100%-380px)/2)] lg:max-w-[calc(100vw-396px)]" : "left-1/2"
+      } items-center gap-0.5 rounded-panel border border-line bg-sheet px-1.5 py-1.5 shadow-lg sm:bottom-5 sm:gap-1 sm:px-2.5`}
     >
-      <span className="tabular px-2 font-mono text-xs font-semibold text-ink">
-        {count} selected
+      <span className="tabular whitespace-nowrap px-1.5 font-mono text-xs font-semibold text-ink sm:px-2">
+        {count}
+        <span className="hidden sm:inline"> selected</span>
       </span>
-      <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
+      <span className="mx-0.5 h-4 w-px bg-line sm:mx-1" aria-hidden="true" />
       <button
         type="button"
-        onClick={onRotateLeft}
-        title="Rotate left 90°"
-        className="inline-flex h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        onClick={onMagicCopy}
+        title="Magic Copy: copy text, tables, equations or images (M)"
+        aria-label="Magic Copy"
+        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
-        <RotateCcw className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Left</span>
-      </button>
-      <button
-        type="button"
-        onClick={onRotateRight}
-        title="Rotate right 90°"
-        className="inline-flex h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
-      >
-        <RotateCw className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Right</span>
+        <ScanText className="h-3.5 w-3.5" />
+        <span className="hidden md:inline">Magic Copy</span>
       </button>
       <button
         type="button"
         onClick={onCrop}
-        title="Smart crop selected pages"
-        className="inline-flex h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        title="Smart crop selected pages (C)"
+        aria-label="Crop"
+        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <Crop className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Crop</span>
+        <span className="hidden md:inline">Crop</span>
+      </button>
+      <button
+        type="button"
+        onClick={onRedact}
+        title="Black out text or areas for good"
+        aria-label="Redact"
+        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+      >
+        <Square className="h-3.5 w-3.5" />
+        <span className="hidden md:inline">Redact</span>
       </button>
       {hasScans && (
         <button
           type="button"
           onClick={onCleanScan}
           title="Deskew and whiten selected scanned pages"
-          className="inline-flex h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+          aria-label="Clean scan"
+          className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
         >
           <Sparkles className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Clean</span>
+          <span className="hidden md:inline">Clean</span>
         </button>
       )}
+      <span className="mx-0.5 h-4 w-px bg-line sm:mx-1" aria-hidden="true" />
+      <button
+        type="button"
+        onClick={onRotateLeft}
+        title="Rotate left 90°"
+        aria-label="Rotate left"
+        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+      >
+        <RotateCcw className="h-3.5 w-3.5" />
+        <span className="hidden lg:inline">Left</span>
+      </button>
+      <button
+        type="button"
+        onClick={onRotateRight}
+        title="Rotate right 90°"
+        aria-label="Rotate right"
+        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+      >
+        <RotateCw className="h-3.5 w-3.5" />
+        <span className="hidden lg:inline">Right</span>
+      </button>
       <button
         type="button"
         onClick={onExtract}
         title="Extract selected pages into a new document group"
-        className="inline-flex h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        aria-label="Extract"
+        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <FolderPlus className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Extract</span>
+        <span className="hidden lg:inline">Extract</span>
       </button>
       <button
         type="button"
         onClick={onDelete}
-        title="Delete selected pages"
-        className="inline-flex h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-over transition-colors hover:bg-over-bg"
+        title="Delete selected pages (Del)"
+        aria-label="Delete"
+        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-over transition-colors hover:bg-over-bg"
       >
         <Trash2 className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Delete</span>
+        <span className="hidden lg:inline">Delete</span>
       </button>
-      <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
+      <span className="mx-0.5 h-4 w-px bg-line sm:mx-1" aria-hidden="true" />
       <button
         type="button"
         onClick={onClear}

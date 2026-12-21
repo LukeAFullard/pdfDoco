@@ -116,8 +116,9 @@ test.describe("pdfDoco E2E smoke suite", () => {
     await consentDialog.getByRole("button", { name: "Cancel model download" }).click();
     await expect(consentDialog).toHaveCount(0);
 
-    // Open Page Studio and switch across modes
-    await page.getByRole("button", { name: "Preview page 1", exact: true }).first().click();
+    // Open Page Studio from the page's right-click menu and switch across modes
+    await page.locator("[data-page-id]").first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: /^Open/ }).click();
     const studio = page.getByRole("dialog", { name: "Page Studio" });
     await expect(studio).toBeVisible();
     for (const label of ["Magic Copy", "Smart Crop", "Redact", "Clean Scan"]) {

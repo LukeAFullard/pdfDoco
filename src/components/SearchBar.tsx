@@ -35,7 +35,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
   const hitCount = output.orderedHits.length;
 
   return (
-    <div className="mx-auto max-w-[1440px] px-4 pt-4">
+    <div className="mx-auto max-w-[1440px] px-3 pt-3 sm:px-4 sm:pt-4">
       <div className="rounded-panel border border-line bg-sheet">
         <div className="flex flex-wrap items-center gap-2 px-3 py-2">
           <Search className="h-4 w-4 shrink-0 text-ink-soft" aria-hidden="true" />

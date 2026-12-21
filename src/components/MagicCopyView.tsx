@@ -46,6 +46,7 @@ import { recognizeFormulaInWorker } from "../ml/mlClient";
 import { runRegionOcrOnCanvas } from "../pdf/ocrRunner";
 import { ModelConsentModal } from "./ModelConsentModal";
 import { TableEditorModal } from "./TableEditorModal";
+import { isNativeDialogOpen } from "./useNativeDialog";
 import type { ModelPackId } from "../ml/modelRegistry";
 import type { ExtractedPageImage, PageRef, SourceFile, SrcRect, ToastTone } from "../state/types";
 
@@ -107,6 +108,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
   const [equationWrap, setEquationWrap] = useState<LatexWrap>("plain");
   const [equationTruncated, setEquationTruncated] = useState(false);
   const [equationBusy, setEquationBusy] = useState(false);
+  const [equationConfidence, setEquationConfidence] = useState<number | null>(null);
 
   const [pendingConsent, setPendingConsent] = useState<{
     packId: ModelPackId;
@@ -214,6 +216,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
   useEffect(() => {
     if (!activeBox) return;
     const onKey = (e: KeyboardEvent) => {
+      if (isNativeDialogOpen()) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         setActiveBox(null);
@@ -415,8 +418,10 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
         if (res.truncated || !res.latex.trim()) {
           setEquationTruncated(true);
           setEquationLatex("");
+          setEquationConfidence(null);
         } else {
           setEquationLatex(res.latex);
+          setEquationConfidence(res.confidence);
         }
       } finally {
         c.width = 0;
@@ -443,6 +448,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
     setActiveBox({ srcRect, kind: "region" });
     setEquationLatex("");
     setEquationTruncated(false);
+    setEquationConfidence(null);
     const hasTable = Boolean(findOverlappingTableBlock(parsedPage, srcRect));
     setTab(hasTable ? "table" : "text");
     setImgRes("150");
@@ -491,8 +497,8 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
     : {};
 
   return (
-    <div className="flex flex-1 flex-col items-center gap-3 overflow-auto p-6">
-      <p className="text-xs text-ink-soft">
+    <div className="flex flex-1 flex-col gap-3 overflow-auto p-6">
+      <p className="mx-auto rounded-full border border-line bg-sheet px-3 py-1 text-center text-xs text-ink-soft shadow-sm">
         Drag a box to copy <strong className="text-ink">text, tables, equations, or images</strong>
         {embeddedImages.length > 0 ? " — or click any embedded image for original quality." : "."}
       </p>
@@ -502,7 +508,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
         onPointerDown={onStagePointerDown}
         onPointerMove={onStagePointerMove}
         onPointerUp={onStagePointerUp}
-        className="relative cursor-crosshair select-none rounded-panel border border-line bg-white shadow-lg"
+        className="relative mx-auto shrink-0 cursor-crosshair select-none rounded-panel border border-line bg-white shadow-lg"
         style={{ width: `${Math.round(760 * zoom)}px`, aspectRatio: `${visSize.width} / ${visSize.height}` }}
       >
         {source.kind === "pdf" || page.cleanScan ? (
@@ -625,7 +631,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
                   }`}
                 >
                   <Sigma className="h-3 w-3" />
-                  Eq
+                  Math
                 </button>
                 <button
                   type="button"
@@ -635,7 +641,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
                   }`}
                 >
                   <ImageIcon className="h-3 w-3" />
-                  Img
+                  Image
                 </button>
               </div>
               <button
@@ -788,10 +794,16 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
             {tab === "equation" && (
               <div className="space-y-2">
                 {equationBusy ? (
-                  <p className="py-3 text-center text-xs text-ink-soft">Reading equation locally...</p>
+                  <p className="py-3 text-center text-xs text-ink-soft">Reading the equation on this device...</p>
                 ) : equationTruncated ? (
                   <p className="rounded-control bg-near-bg px-2.5 py-2 text-[11px] text-near">
-                    Too long to read — select a smaller part.
+                    Couldn&apos;t read an equation here. Draw the box tightly around one equation,
+                    or type the LaTeX below.
+                  </p>
+                ) : equationConfidence !== null && equationConfidence < 0.75 ? (
+                  <p className="rounded-control bg-near-bg px-2.5 py-2 text-[11px] text-near">
+                    The reader wasn&apos;t sure about this one. Check it against the page before
+                    you copy.
                   </p>
                 ) : null}
 

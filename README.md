@@ -14,11 +14,11 @@ It is part of the **InYourOwnBrowser** family, alongside [TimeDoco](https://gith
 
 ## What it does
 
-Load your files once; every tool works on the same pages.
+Load your files once; every tool works on the same pages. No PDF handy? The app's start screen loads sample files that show off every tool.
 
 | | |
 |---|---|
-| **Organize** | Merge, reorder, rotate, split and delete pages across many files by dragging thumbnails. Drop PNG, JPG or WebP images and they become pages. |
+| **Organize** | Merge, reorder, rotate, split and delete pages across many files by dragging thumbnails. Drop PNG, JPG or WebP images and they become pages. Collapse documents you're not working on and resize thumbnails with the slider, so two 100-page files stay manageable. |
 | **Search** | Search every loaded document at once, with exact phrases (`"in quotes"`) and typo-tolerant matches. Scanned pages are flagged so you know what wasn't searched. |
 | **Compare** | Two documents side by side, by text or by pixels, with linked scrolling and a stepper through each change. |
 | **Magic Copy** | Draw a box to copy clean text, a table as rows and columns, an equation as LaTeX or MathML for Word, or an embedded image. |
@@ -27,16 +27,20 @@ Load your files once; every tool works on the same pages.
 | **Privacy X-Ray** | Shows the names, file paths, software, GPS locations, comments, attachments, hidden layers, scripts and earlier versions inside a PDF, removes what you choose, and re-checks the download. Also flags files changed after they were signed. |
 | **Make searchable** | On-device OCR adds an invisible text layer to scans. |
 | **Clean Scan** | Straightens and whitens scanned pages. |
-| **Tools menu** | Remove blank pages, Page numbers & Bates stamps (continued across files, with a CSV index), and *Keep my workspace* so a closed tab doesn't lose your work. |
-| **Download** | One merged PDF or a ZIP of separate files, with an optional *Smaller file* checkbox. Any document can also become a self-contained **Flipbook**. |
+| **Tools menu** | Page tools for the selected page (Magic Copy, Smart Crop, Redact, Clean Scan), plus Remove blank pages, Page numbers & Bates stamps (continued across files, with a CSV index), and *Keep my workspace* so a closed tab doesn't lose your work. Page tools are also on each page's hover bar, its right-click menu, and the selection bar. |
+| **Download** | One merged PDF or a ZIP of separate files, with an optional *Smaller file* checkbox. |
+| **Flipbook** | Turn any document into a self-contained flipbook (a folder or one HTML file) you can host anywhere. Readers get two-page spreads on wide screens, zoom (buttons, double-click, Ctrl+scroll, pinch, double-tap), swipe and tap to turn pages on phones, search, a contents list from the PDF's bookmarks, page thumbnails, go-to-page, full screen, and links that work. |
 
 ### Keyboard shortcuts
 
 | Key | Action |
 |---|---|
 | `/` or `Ctrl/Cmd+K` | Search across all documents |
-| `Space` | Quick Peek the focused page |
-| `M` | Magic Copy |
+| `Space` or `Enter` | Open the focused page in Page Studio |
+| `M` | Magic Copy on the selected page |
+| `C` | Smart Crop on the selected page |
+| `Delete` | Delete the selected pages |
+| Right-click or `Shift+F10` | All actions for a page |
 | `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` | Undo, redo |
 | `Esc` | Close a popover, leave a tool, clear the selection |
 | Arrow keys | Step pages, changes and flipbook spreads |

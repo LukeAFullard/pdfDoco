@@ -9,15 +9,35 @@
   --line: #d5dbe2;
   --cobalt: #2a4bd7;
   --cobalt-hover: #1d3bb8;
-  --cobalt-subtle: rgba(42, 75, 215, 0.08);
   --brand-accent: #9a6e22;
-
   --fits: #1e7f57;
-  --fits-bg: rgba(30, 127, 87, 0.1);
   --near: #975a16;
-  --near-bg: rgba(183, 121, 31, 0.12);
   --over: #b93a2b;
+  --cobalt-subtle: rgba(42, 75, 215, 0.08);
+  --fits-bg: rgba(30, 127, 87, 0.1);
+  --near-bg: rgba(183, 121, 31, 0.12);
   --over-bg: rgba(185, 58, 43, 0.1);
+
+  /* The same colours as RGB channels, so Tailwind opacity modifiers (bg-ink/50) work. */
+  --page-rgb: 242 244 247;
+  --sheet-rgb: 255 255 255;
+  --ink-rgb: 22 32 43;
+  --ink-soft-rgb: 90 104 119;
+  --line-rgb: 213 219 226;
+  --cobalt-rgb: 42 75 215;
+  --cobalt-hover-rgb: 29 59 184;
+  --brand-accent-rgb: 154 110 34;
+  --fits-rgb: 30 127 87;
+  --near-rgb: 151 90 22;
+  --over-rgb: 185 58 43;
+  --cobalt-subtle-rgb: 42 75 215;
+  --cobalt-subtle-a: 0.08;
+  --fits-bg-rgb: 30 127 87;
+  --fits-bg-a: 0.1;
+  --near-bg-rgb: 183 121 31;
+  --near-bg-a: 0.12;
+  --over-bg-rgb: 185 58 43;
+  --over-bg-a: 0.1;
 
   --radius-control: 4px;
   --radius-panel: 8px;
@@ -32,15 +52,35 @@
     --line: #2a343f;
     --cobalt: #7c95ff;
     --cobalt-hover: #9bb0ff;
-    --cobalt-subtle: rgba(124, 149, 255, 0.12);
     --brand-accent: #d9a54a;
-
     --fits: #4ade80;
-    --fits-bg: rgba(74, 222, 128, 0.12);
     --near: #fcd34d;
-    --near-bg: rgba(252, 211, 77, 0.12);
     --over: #f87171;
+    --cobalt-subtle: rgba(124, 149, 255, 0.12);
+    --fits-bg: rgba(74, 222, 128, 0.12);
+    --near-bg: rgba(252, 211, 77, 0.12);
     --over-bg: rgba(248, 113, 113, 0.14);
+
+    /* The same colours as RGB channels, so Tailwind opacity modifiers (bg-ink/50) work. */
+    --page-rgb: 15 20 26;
+    --sheet-rgb: 23 30 38;
+    --ink-rgb: 232 236 241;
+    --ink-soft-rgb: 154 167 180;
+    --line-rgb: 42 52 63;
+    --cobalt-rgb: 124 149 255;
+    --cobalt-hover-rgb: 155 176 255;
+    --brand-accent-rgb: 217 165 74;
+    --fits-rgb: 74 222 128;
+    --near-rgb: 252 211 77;
+    --over-rgb: 248 113 113;
+    --cobalt-subtle-rgb: 124 149 255;
+    --cobalt-subtle-a: 0.12;
+    --fits-bg-rgb: 74 222 128;
+    --fits-bg-a: 0.12;
+    --near-bg-rgb: 252 211 77;
+    --near-bg-a: 0.12;
+    --over-bg-rgb: 248 113 113;
+    --over-bg-a: 0.14;
   }
 }
 
@@ -52,13 +92,33 @@
   --line: #2a343f;
   --cobalt: #7c95ff;
   --cobalt-hover: #9bb0ff;
-  --cobalt-subtle: rgba(124, 149, 255, 0.12);
   --brand-accent: #d9a54a;
-
   --fits: #4ade80;
-  --fits-bg: rgba(74, 222, 128, 0.12);
   --near: #fcd34d;
-  --near-bg: rgba(252, 211, 77, 0.12);
   --over: #f87171;
+  --cobalt-subtle: rgba(124, 149, 255, 0.12);
+  --fits-bg: rgba(74, 222, 128, 0.12);
+  --near-bg: rgba(252, 211, 77, 0.12);
   --over-bg: rgba(248, 113, 113, 0.14);
+
+  /* The same colours as RGB channels, so Tailwind opacity modifiers (bg-ink/50) work. */
+  --page-rgb: 15 20 26;
+  --sheet-rgb: 23 30 38;
+  --ink-rgb: 232 236 241;
+  --ink-soft-rgb: 154 167 180;
+  --line-rgb: 42 52 63;
+  --cobalt-rgb: 124 149 255;
+  --cobalt-hover-rgb: 155 176 255;
+  --brand-accent-rgb: 217 165 74;
+  --fits-rgb: 74 222 128;
+  --near-rgb: 252 211 77;
+  --over-rgb: 248 113 113;
+  --cobalt-subtle-rgb: 124 149 255;
+  --cobalt-subtle-a: 0.12;
+  --fits-bg-rgb: 74 222 128;
+  --fits-bg-a: 0.12;
+  --near-bg-rgb: 252 211 77;
+  --near-bg-a: 0.12;
+  --over-bg-rgb: 248 113 113;
+  --over-bg-a: 0.14;
 }
