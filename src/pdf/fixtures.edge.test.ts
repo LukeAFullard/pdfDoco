@@ -449,6 +449,69 @@ describe("Expanded PDF edge fixtures & 500-page stress tests", () => {
     expect(convertComplexity({ ...base, textLength: 120 }).needsOcr).toBe(false);
   });
 
+  it("rewrites only field-accessor arguments in rewriteCalcJsFieldNames without altering labels or operators", async () => {
+    const { rewriteCalcJsFieldNames } = await import("./exportPdf");
+    const renameMap = new Map([
+      ["s2::qty", "qty_2"],
+      ["s2::price", "price_2"],
+    ]);
+    const js = [
+      'const label = "qty";',
+      'event.value = Number(this.getField("qty").value) * Number(this.getField(\'price\').value);',
+      'AFSimple_Calculate("PRD", new Array("qty", "price"));',
+    ].join("\n");
+    const out = rewriteCalcJsFieldNames(js, "s2", renameMap);
+    expect(out).toContain('const label = "qty";');
+    expect(out).toContain('this.getField("qty_2")');
+    expect(out).toContain("this.getField('price_2')");
+    expect(out).toContain('AFSimple_Calculate("PRD", new Array("qty_2", "price_2"))');
+  });
+
+  it("extracts non-background vectorBounds even when a full-page white background fill is present", async () => {
+    const { rgb } = await import("@cantoo/pdf-lib");
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([600, 800]);
+    // Full-page unstroked white background fill
+    page.drawRectangle({ x: 0, y: 0, width: 600, height: 800, color: rgb(1, 1, 1) });
+    // Narrower vector chart drawn outside centered text
+    page.drawRectangle({
+      x: 40,
+      y: 200,
+      width: 520,
+      height: 220,
+      borderColor: rgb(0.1, 0.2, 0.7),
+      borderWidth: 2,
+    });
+    page.drawLine({ start: { x: 40, y: 200 }, end: { x: 560, y: 420 }, thickness: 1.5 });
+    page.drawText("Centered title", { x: 240, y: 650, size: 14, font });
+    const bytes = await doc.save();
+
+    const parser = new LiteParse({
+      ocrEnabled: false,
+      outputFormat: "json",
+      extractBlocks: true,
+      extractContentBounds: true,
+      extractVectorGraphics: true,
+    });
+    try {
+      const parsed = await parser.parse(bytes);
+      const converted = convertLiteParsePage(parsed.pages[0], {
+        box: { x: 0, y: 0, width: 600, height: 800 },
+        intrinsicRotation: 0,
+      });
+      expect(converted.page.vectorBounds).toBeDefined();
+      const vb = converted.page.vectorBounds!;
+      // Full-page white background was excluded, chart bounds kept (~x=40..560 of 600 -> ~0.067..0.933)
+      expect(vb.x).toBeGreaterThan(0.03);
+      expect(vb.x).toBeLessThan(0.1);
+      expect(vb.x + vb.width).toBeGreaterThan(0.9);
+      expect(vb.x + vb.width).toBeLessThan(0.97);
+    } finally {
+      parser.free();
+    }
+  });
+
   it(
     "handles a programmatic 500-page PDF via batched export and LiteParse openBatchSession",
     async () => {

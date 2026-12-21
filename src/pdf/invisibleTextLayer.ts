@@ -154,6 +154,12 @@ export function buildMinimalGlyphlessTtf(): Uint8Array {
   headv.setUint32(12, 0x5f0f3cf5, false); // magicNumber
   headv.setUint16(16, 0x000b, false); // flags
   headv.setUint16(18, 1000, false); // unitsPerEm
+  // 2026-01-01T00:00:00Z in seconds since 1904-01-01 (OpenType LONGDATETIME)
+  const longDate2026 = 3849984000;
+  headv.setUint32(20, 0, false); // created high
+  headv.setUint32(24, longDate2026, false); // created low
+  headv.setUint32(28, 0, false); // modified high
+  headv.setUint32(32, longDate2026, false); // modified low
   headv.setUint16(44, 0, false); // macStyle
   headv.setUint16(46, 8, false); // lowestRecPPEM
   headv.setInt16(48, 2, false); // fontDirectionHint

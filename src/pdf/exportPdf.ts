@@ -118,6 +118,44 @@ export function writeOutlineBranch(
  *
  * Returns true if rebuilt cleanly, or false if the caller should flatten widgets instead.
  */
+/**
+ * Rewrites renamed field references inside Acrobat calculation JavaScript actions
+ * strictly inside field-accessor contexts (`getField("name")`, `AFSimple_Calculate` /
+ * `AFRange_Calculate` field arrays) without touching unrelated string labels or operators.
+ */
+export function rewriteCalcJsFieldNames(
+  js: string,
+  sourceId: string,
+  sourceRenameMap: Map<string, string>
+): string {
+  const mapName = (quote: string, name: string, full: string) => {
+    const mapped = sourceRenameMap.get(`${sourceId}::${name}`);
+    return mapped && mapped !== name ? `${quote}${mapped}${quote}` : full;
+  };
+
+  // 1. getField("name") / this.getField('name')
+  let out = js.replace(
+    /(\bgetField\s*\(\s*)(["'])([^"'\\]+)\2(\s*\))/g,
+    (full, pre: string, quote: string, name: string, post: string) => {
+      const mapped = sourceRenameMap.get(`${sourceId}::${name}`);
+      return mapped && mapped !== name ? `${pre}${quote}${mapped}${quote}${post}` : full;
+    }
+  );
+
+  // 2. AFSimple_Calculate("OP", new Array("a", "b")) or AFSimple_Calculate("OP", ["a", "b"])
+  out = out.replace(
+    /(\bAF(?:Simple|Range)_Calculate\s*\([^,]+,\s*(?:new\s+Array\s*\(|\[))([\s\S]*?)(\)|])/g,
+    (_full, pre: string, body: string, post: string) => {
+      const updatedBody = body.replace(/(["'])([^"'\\]+)\1/g, (f, q: string, name: string) =>
+        mapName(q, name, f)
+      );
+      return `${pre}${updatedBody}${post}`;
+    }
+  );
+
+  return out;
+}
+
 export function rebuildAcroFormFromWidgets(
   outDoc: PDFDocument,
   widgetMeta: Array<{ ref: PDFRef; sourceId: string; isMerged: boolean }>,
@@ -216,7 +254,7 @@ export function rebuildAcroFormFromWidgets(
       }
     }
 
-    // If any fields for a source were renamed during merge, rewrite quoted field names in /AA /C /JS actions.
+    // If any fields for a source were renamed during merge, rewrite field references in /AA /C /JS actions.
     for (const { sourceId, ref: fRef } of fieldSourceAndRefs) {
       const fDict = outDoc.context.lookupMaybe(fRef, PDFDict);
       const aa = fDict?.lookupMaybe(PDFName.of("AA"), PDFDict);
@@ -224,13 +262,7 @@ export function rebuildAcroFormFromWidgets(
       const jsObj = calc?.get(PDFName.of("JS"));
       if (!(jsObj instanceof PDFString || jsObj instanceof PDFHexString)) continue;
       const js = jsObj.decodeText();
-      const rewritten = js.replace(/(["'])([^"'\\]+)\1/g, (full, quote: string, name: string) => {
-        const mapped = sourceRenameMap.get(`${sourceId}::${name}`);
-        if (mapped && mapped !== name) {
-          return `${quote}${mapped}${quote}`;
-        }
-        return full;
-      });
+      const rewritten = rewriteCalcJsFieldNames(js, sourceId, sourceRenameMap);
       if (rewritten !== js) {
         calc!.set(PDFName.of("JS"), PDFString.of(rewritten));
       }

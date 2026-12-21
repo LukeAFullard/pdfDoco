@@ -414,50 +414,82 @@ export function findBoxesForElsewhereMatches(
       const targetSrc = sources[targetPage.sourceId];
       if (!targetSrc) continue;
 
-      const words = getPageWordsInSourceSpace(targetPage, targetSrc);
-      if (words.length === 0) continue;
+      const pushIfNew = (rect: SrcRect) => {
+        const finalRect = targetPage.cleanScan?.deskew
+          ? rotateRectAroundCenter(rect, targetPage.cleanScan.angleDeg ?? 0)
+          : rect;
+        if (targetPage.redactions.some((r) => touches(finalRect, r))) return;
+        if (additions.some((a) => a.pageId === targetPage.id && touches(finalRect, a.rect))) return;
+        additions.push({ pageId: targetPage.id, rect: finalRect });
+      };
 
-      if (words[0].isWholeOcrLine) {
+      const words = getPageWordsInSourceSpace(targetPage, targetSrc);
+      if (words.length > 0 && words[0].isWholeOcrLine) {
         for (const line of words) {
           const lineNorm = norm(line.text);
           if (
             lineNorm.includes(needle) ||
             (strippedNeedle.length >= 3 && lineNorm.includes(strippedNeedle))
           ) {
-            if (!targetPage.redactions.some((r) => touches(line.rect, r))) {
+            if (
+              !targetPage.redactions.some((r) => touches(line.rect, r)) &&
+              !additions.some((a) => a.pageId === targetPage.id && touches(line.rect, a.rect))
+            ) {
               additions.push({ pageId: targetPage.id, rect: line.rect });
             }
           }
         }
-        continue;
+      } else if (words.length >= parts.length) {
+        for (let i = 0; i <= words.length - parts.length; i++) {
+          let ok = true;
+          for (let k = 0; k < parts.length; k++) {
+            if (!tokensMatch(words[i + k].text, parts[k])) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ok) continue;
+
+          const slice = words.slice(i, i + parts.length);
+          const minX = Math.min(...slice.map((w) => w.rect.x));
+          const minY = Math.min(...slice.map((w) => w.rect.y));
+          const maxX = Math.max(...slice.map((w) => w.rect.x + w.rect.width));
+          const maxY = Math.max(...slice.map((w) => w.rect.y + w.rect.height));
+          const union: SrcRect = {
+            x: minX,
+            y: minY,
+            width: Math.max(0, maxX - minX),
+            height: Math.max(0, maxY - minY),
+          };
+          if (
+            !targetPage.redactions.some((r) => touches(union, r)) &&
+            !additions.some((a) => a.pageId === targetPage.id && touches(union, a.rect))
+          ) {
+            additions.push({ pageId: targetPage.id, rect: union });
+          }
+          i += parts.length - 1;
+        }
       }
 
-      if (words.length < parts.length) continue;
-      for (let i = 0; i <= words.length - parts.length; i++) {
-        let ok = true;
-        for (let k = 0; k < parts.length; k++) {
-          if (!tokensMatch(words[i + k].text, parts[k])) {
-            ok = false;
-            break;
-          }
+      // Also locate matching link URIs (e.g. mailto:alice@example.com) and form field values
+      for (const link of targetSrc.links?.[targetPage.sourcePageIndex] ?? []) {
+        if (!link.uri) continue;
+        const uriNorm = norm(link.uri);
+        if (
+          uriNorm.includes(needle) ||
+          (strippedNeedle.length >= 3 && uriNorm.includes(strippedNeedle))
+        ) {
+          pushIfNew(link.rect);
         }
-        if (!ok) continue;
-
-        const slice = words.slice(i, i + parts.length);
-        const minX = Math.min(...slice.map((w) => w.rect.x));
-        const minY = Math.min(...slice.map((w) => w.rect.y));
-        const maxX = Math.max(...slice.map((w) => w.rect.x + w.rect.width));
-        const maxY = Math.max(...slice.map((w) => w.rect.y + w.rect.height));
-        const union: SrcRect = {
-          x: minX,
-          y: minY,
-          width: Math.max(0, maxX - minX),
-          height: Math.max(0, maxY - minY),
-        };
-        if (!targetPage.redactions.some((r) => touches(union, r))) {
-          additions.push({ pageId: targetPage.id, rect: union });
+      }
+      for (const widget of targetSrc.formWidgets?.[targetPage.sourcePageIndex] ?? []) {
+        const valNorm = norm(widget.value);
+        if (
+          valNorm.includes(needle) ||
+          (strippedNeedle.length >= 3 && valNorm.includes(strippedNeedle))
+        ) {
+          pushIfNew(widget.rect);
         }
-        i += parts.length - 1;
       }
     }
   }

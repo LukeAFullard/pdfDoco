@@ -152,6 +152,42 @@ export function convertLiteParsePage(
     });
   }
 
+  // Union bbox of vector shapes (excluding unstroked full-page background fills) and vector lines
+  let vectorBounds: SrcRect | undefined;
+  if (lpPage.vectorGraphics) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const includeRect = (r: SrcRect) => {
+      if (r.width <= 0 && r.height <= 0) return;
+      minX = Math.min(minX, r.x);
+      minY = Math.min(minY, r.y);
+      maxX = Math.max(maxX, r.x + r.width);
+      maxY = Math.max(maxY, r.y + r.height);
+    };
+    for (const shape of lpPage.vectorGraphics.shapes ?? []) {
+      const nr = clampRect01(liteParseToSrc(shape.bbox, pageW, pageH, intrinsic));
+      if (!nr) continue;
+      // Skip unstroked full-page background fills (e.g. solid white page background)
+      if (!shape.stroke && nr.width >= 0.95 && nr.height >= 0.95) continue;
+      includeRect(nr);
+    }
+    for (const line of lpPage.vectorGraphics.lines ?? []) {
+      const lx = Math.min(line.x1, line.x2);
+      const ly = Math.min(line.y1, line.y2);
+      const lw = Math.max(0.5, Math.abs(line.x2 - line.x1));
+      const lh = Math.max(0.5, Math.abs(line.y2 - line.y1));
+      const nr = clampRect01(
+        liteParseToSrc({ x: lx, y: ly, width: lw, height: lh }, pageW, pageH, intrinsic)
+      );
+      if (nr) includeRect(nr);
+    }
+    if (Number.isFinite(minX)) {
+      vectorBounds = clampRect01({ x: minX, y: minY, width: maxX - minX, height: maxY - minY });
+    }
+  }
+
   const signal = lpPage.complexity ? convertComplexity(lpPage.complexity) : undefined;
 
   return {
@@ -165,6 +201,7 @@ export function convertLiteParsePage(
       lines,
       blocks,
       contentBounds,
+      vectorBounds,
       figureBoxes,
     },
     signal,

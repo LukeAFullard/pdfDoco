@@ -102,6 +102,7 @@ self.onmessage = async (event: MessageEvent<LiteParseWorkerRequest>) => {
         emitWordBoxes: true,
         extractBlocks: true,
         extractContentBounds: true,
+        extractVectorGraphics: true,
         includeComplexity: true,
         password: msg.password || undefined,
       });

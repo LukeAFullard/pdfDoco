@@ -130,7 +130,16 @@ export interface ParsedLitePage {
   blocks: ParsedBlock[];
   /** Normalized [0..1] unrotated content bounds clamped to effective CropBox (Checkpoint #1). */
   contentBounds?: SrcRect;
+  /** Union bbox of non-background vector shapes/lines in canonical source space. */
+  vectorBounds?: SrcRect;
   figureBoxes: SrcRect[];
+}
+
+export interface FormWidgetInfo {
+  /** Location of the form widget on the unrotated source page. */
+  rect: SrcRect;
+  /** Non-empty string value (text value or joined selected options). */
+  value: string;
 }
 
 export interface ExtractedPageImage {
@@ -161,6 +170,8 @@ export interface SourceFile {
   pages: SourcePageGeom[];
   /** Per-page link annotations read via pdfjs-dist. Indexed by 0-based page. */
   links?: LinkAnnotationInfo[][];
+  /** Non-empty form field widget rects + values per 0-based page index (for "Redact these too"). */
+  formWidgets?: FormWidgetInfo[][];
   /** Background LiteParse lifecycle state for PDFs. */
   parseStatus?: "idle" | "parsing" | "done" | "error";
   parseError?: string;

@@ -58,7 +58,13 @@ function unionRects(rects: SrcRect[]): SrcRect | undefined {
 export function getPageVisualContentRects(
   page: PageRef,
   source: SourceFile
-): { body: SrcRect[]; bands: SrcRect[]; figures: SrcRect[]; fallbackBounds?: SrcRect } {
+): {
+  body: SrcRect[];
+  bands: SrcRect[];
+  figures: SrcRect[];
+  vectorBounds?: SrcRect;
+  fallbackBounds?: SrcRect;
+} {
   const geom = source.pages[page.sourcePageIndex];
   const parsed = source.liteParsePages.get(page.sourcePageIndex);
   const effRot = totalRotation(geom.intrinsicRotation, page.rotation);
@@ -76,11 +82,14 @@ export function getPageVisualContentRects(
   for (const fig of parsed.figureBoxes) {
     figures.push(srcToView(fig, geom.box, undefined, effRot));
   }
+  const vectorBounds = parsed.vectorBounds
+    ? srcToView(parsed.vectorBounds, geom.box, undefined, effRot)
+    : undefined;
   const fallbackBounds = parsed.contentBounds
     ? srcToView(parsed.contentBounds, geom.box, undefined, effRot)
     : undefined;
 
-  return { body, bands, figures, fallbackBounds };
+  return { body, bands, figures, vectorBounds, fallbackBounds };
 }
 
 /**
@@ -91,12 +100,16 @@ function shouldIncludeFallbackBounds(content: {
   body: SrcRect[];
   bands: SrcRect[];
   figures: SrcRect[];
+  vectorBounds?: SrcRect;
   fallbackBounds?: SrcRect;
 }): SrcRect | undefined {
   const fb = content.fallbackBounds;
   if (!fb) return undefined;
   const hasKnownBoxes =
-    content.body.length > 0 || content.bands.length > 0 || content.figures.length > 0;
+    content.body.length > 0 ||
+    content.bands.length > 0 ||
+    content.figures.length > 0 ||
+    Boolean(content.vectorBounds);
   if (hasKnownBoxes && fb.width >= 0.95 && fb.height >= 0.95) {
     return undefined;
   }
@@ -114,6 +127,7 @@ export function computeGhostUnionBounds(
     if (!src) continue;
     const content = getPageVisualContentRects(p, src);
     all.push(...content.body, ...content.bands, ...content.figures);
+    if (content.vectorBounds) all.push(content.vectorBounds);
     const fb = shouldIncludeFallbackBounds(content);
     if (fb) all.push(fb);
   }
@@ -122,7 +136,7 @@ export function computeGhostUnionBounds(
 
 /**
  * Computes safe visual crop insets in PDF points across target pages with breathing padding.
- * Includes non-full-page contentBounds so vector charts/diagrams without text or raster blocks are protected.
+ * Always protects non-background `vectorBounds` even when a full-page background fill is present.
  */
 export function computeAutoTrimVisualInsets(
   pages: PageRef[],
@@ -142,6 +156,7 @@ export function computeAutoTrimVisualInsets(
     const visSize = visiblePageSize(geom.box, undefined, effRot);
     const content = getPageVisualContentRects(p, src);
     const rects: SrcRect[] = [...content.body, ...content.bands, ...content.figures];
+    if (content.vectorBounds) rects.push(content.vectorBounds);
     const fb = shouldIncludeFallbackBounds(content);
     if (fb) rects.push(fb);
     const union = unionRects(rects);
@@ -243,10 +258,24 @@ export function evaluateCropCollisions(
       }
     }
 
+    if (
+      content.vectorBounds &&
+      isRectOutsideCrop(content.vectorBounds, cropRect) &&
+      rectsOverlap(content.vectorBounds, { x: 0, y: 0, width: 1, height: 1 })
+    ) {
+      imageClips++;
+      if (page.id === activePageId) redBoxes.push(content.vectorBounds);
+    }
+
     // Warn when vector/unclassified contentBounds extend outside crop beyond text/figure boxes
     const fb = shouldIncludeFallbackBounds(content);
     if (fb && isRectOutsideCrop(fb, cropRect)) {
-      const knownUnion = unionRects([...content.body, ...content.bands, ...content.figures]);
+      const knownUnion = unionRects([
+        ...content.body,
+        ...content.bands,
+        ...content.figures,
+        ...(content.vectorBounds ? [content.vectorBounds] : []),
+      ]);
       const eps = 0.005;
       const extendsBeyondKnown =
         !knownUnion ||

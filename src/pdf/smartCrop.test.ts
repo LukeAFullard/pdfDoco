@@ -164,4 +164,25 @@ describe("smartCrop", () => {
     expect(check.affectedBodyPages).toHaveLength(0);
     expect(check.redBoxes).toHaveLength(0);
   });
+
+  it("protects a vector chart via vectorBounds even when full-page background contentBounds is skipped", () => {
+    const { source, pages } = makeCropFixture();
+    // Both a full-page background fill AND a narrower vector chart extending wider than text
+    source.liteParsePages.get(0)!.contentBounds = { x: 0, y: 0, width: 1, height: 1 };
+    source.liteParsePages.get(0)!.vectorBounds = { x: 0.05, y: 0.1, width: 0.88, height: 0.75 };
+
+    const auto = computeAutoTrimVisualInsets([pages[0]], { s1: source }, 12);
+    // Trims past the full-page background, but stops at vectorBounds (0.05 * 600 - 12 = 18pt)
+    expect(auto.left).toBeCloseTo(0.05 * 600 - 12, 1);
+
+    const check = evaluateCropCollisions(
+      { top: 0, right: 0, bottom: 0, left: 45 },
+      [{ page: pages[0], pageNumber: 1 }],
+      "pg0",
+      { s1: source }
+    );
+    expect(check.affectedBodyPages).toHaveLength(1);
+    expect(check.totalImageClips).toBeGreaterThanOrEqual(1);
+    expect(check.redBoxes.length).toBeGreaterThanOrEqual(1);
+  });
 });

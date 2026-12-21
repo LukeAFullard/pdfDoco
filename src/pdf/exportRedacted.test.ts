@@ -752,4 +752,48 @@ describe("exportRedacted", () => {
     expect(boxes[0].rect.width).toBeCloseTo(expectedFirst.width, 5);
     expect(boxes[0].rect.height).toBeCloseTo(expectedFirst.height, 5);
   });
+
+  it("locates redaction boxes for matching link URIs and form field values on untouched pages", () => {
+    const linkRect = { x: 0.1, y: 0.3, width: 0.35, height: 0.04 };
+    const formRect = { x: 0.15, y: 0.5, width: 0.3, height: 0.05 };
+    const src: SourceFile = {
+      id: "s1",
+      name: "doc.pdf",
+      kind: "pdf",
+      bytes: new Uint8Array(),
+      pageCount: 2,
+      pages: [
+        { box: { x: 0, y: 0, width: 600, height: 800 }, intrinsicRotation: 0 },
+        { box: { x: 0, y: 0, width: 600, height: 800 }, intrinsicRotation: 0 },
+      ],
+      links: [[], [{ rect: linkRect, uri: "mailto:alice@example.com" }]],
+      formWidgets: [[], [{ rect: formRect, value: "Alice Smith" }]],
+      liteParsePages: new Map(),
+      outline: [],
+      hasForm: true,
+      signatureCount: 0,
+    };
+
+    const group: DocGroup = {
+      id: "g1",
+      name: "doc",
+      colorToken: "#2A4BD7",
+      pages: [
+        { id: "p1", sourceId: "s1", sourcePageIndex: 0, rotation: 0, redactions: [] },
+        { id: "p2", sourceId: "s1", sourcePageIndex: 1, rotation: 0, redactions: [] },
+      ],
+    };
+
+    const boxes = findBoxesForElsewhereMatches(
+      [
+        { text: "alice@example.com", pages: [2] },
+        { text: "Alice Smith", pages: [2] },
+      ],
+      group,
+      { s1: src }
+    );
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).toEqual({ pageId: "p2", rect: linkRect });
+    expect(boxes[1]).toEqual({ pageId: "p2", rect: formRect });
+  });
 });

@@ -3,11 +3,13 @@ import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist/types/src/display/
 import { normalizeRotation, pdfToSrc, totalRotation, insetsToCropBox } from "./coords";
 import type {
   CropInsetsPt,
+  FormWidgetInfo,
   LinkAnnotationInfo,
   OutlineNode,
   PdfBox,
   Rotation,
   SourcePageGeom,
+  SrcRect,
 } from "../state/types";
 
 // Configure worker for Vite bundling (no external CDN URL).
@@ -24,6 +26,7 @@ export type PdfLoadResult =
       pages: SourcePageGeom[];
       outline: OutlineNode[];
       links: LinkAnnotationInfo[][];
+      formWidgets: FormWidgetInfo[][];
       hasForm: boolean;
       signatureCount: number;
       wasEncrypted: boolean;
@@ -115,6 +118,7 @@ export async function loadPdfMetadata(
     const doc = await loadingTask.promise;
     const pages: SourcePageGeom[] = [];
     const links: LinkAnnotationInfo[][] = [];
+    const formWidgets: Array<Array<{ rect: SrcRect; value: string }>> = [];
     let hasForm = false;
     let signatureCount = 0;
 
@@ -127,11 +131,33 @@ export async function loadPdfMetadata(
 
       const annots = await page.getAnnotations();
       const pageLinks: LinkAnnotationInfo[] = [];
+      const pageWidgets: Array<{ rect: SrcRect; value: string }> = [];
       for (const annot of annots) {
         if (annot.subtype === "Widget") {
           hasForm = true;
           if (annot.fieldType === "Sig") {
             signatureCount++;
+          }
+          if (Array.isArray(annot.rect) && annot.rect.length === 4) {
+            const rawVal = annot.fieldValue;
+            const val = Array.isArray(rawVal)
+              ? rawVal.filter((v): v is string => typeof v === "string").join(" ").trim()
+              : typeof rawVal === "string"
+                ? rawVal.trim()
+                : "";
+            if (val) {
+              const [wx0, wy0, wx1, wy1] = annot.rect as number[];
+              const rect = pdfToSrc(
+                {
+                  x: Math.min(wx0, wx1),
+                  y: Math.min(wy0, wy1),
+                  width: Math.abs(wx1 - wx0),
+                  height: Math.abs(wy1 - wy0),
+                },
+                box
+              );
+              pageWidgets.push({ rect, value: val });
+            }
           }
         }
         if (annot.subtype === "Link" && Array.isArray(annot.rect) && annot.rect.length === 4) {
@@ -156,6 +182,7 @@ export async function loadPdfMetadata(
         }
       }
       links.push(pageLinks);
+      formWidgets.push(pageWidgets);
       page.cleanup();
     }
 
@@ -177,6 +204,7 @@ export async function loadPdfMetadata(
       pages,
       outline,
       links,
+      formWidgets,
       hasForm,
       signatureCount,
       wasEncrypted,

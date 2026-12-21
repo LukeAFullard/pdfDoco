@@ -97,6 +97,18 @@ describe("embedInvisibleTextLayer", () => {
       expect(fkFont.numGlyphs).toBe(1);
       expect(fkFont.unitsPerEm).toBe(1000);
     }
+    // Verify head table has non-zero created (20..27) and modified (28..35) LONGDATETIME timestamps
+    const view = new DataView(ttf.buffer, ttf.byteOffset, ttf.byteLength);
+    const numTables = view.getUint16(4, false);
+    let headOff = 0;
+    for (let i = 0; i < numTables; i++) {
+      const rec = 12 + i * 16;
+      const tag = String.fromCharCode(ttf[rec], ttf[rec + 1], ttf[rec + 2], ttf[rec + 3]);
+      if (tag === "head") headOff = view.getUint32(rec + 8, false);
+    }
+    expect(headOff).toBeGreaterThan(0);
+    expect(view.getUint32(headOff + 24, false)).toBeGreaterThan(0);
+    expect(view.getUint32(headOff + 32, false)).toBeGreaterThan(0);
 
     const doc = await PDFDocument.create();
     doc.registerFontkit(fontkit);

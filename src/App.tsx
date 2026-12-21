@@ -46,7 +46,16 @@ import type { CleanScanExportRaster } from "./pdf/exportPdf";
 import type { ZipContinuationState } from "./pdf/zipContinuation";
 import type { DocGroup, PageRef, SourceFile, ToastMessage, ToastTone } from "./state/types";
 
-const MAX_SOFT_BYTES = 500 * 1024 * 1024; // 500 MB soft browser memory warning
+const MAX_SOFT_BYTES = 500 * 1024 * 1024; // 500 MB soft browser memory warning (desktop)
+const MAX_SOFT_BYTES_MOBILE = 50 * 1024 * 1024; // 50 MB soft warning (iOS/iPadOS/Android)
+
+function isMobileDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
 
 interface PendingPassword {
   fileName: string;
@@ -266,7 +275,12 @@ export default function App() {
 
   const ingestPdfFile = useCallback(
     async (file: File): Promise<SourceFile | null> => {
-      if (file.size > MAX_SOFT_BYTES) {
+      if (isMobileDevice() && file.size > MAX_SOFT_BYTES_MOBILE) {
+        pushToast(
+          `"${file.name}" is over 50 MB — exporting very large PDFs may run out of memory on mobile devices.`,
+          "warning"
+        );
+      } else if (file.size > MAX_SOFT_BYTES) {
         pushToast(
           `"${file.name}" is over 500 MB — large files may exceed browser memory limits.`,
           "warning"
@@ -291,6 +305,7 @@ export default function App() {
             pageCount: result.pageCount,
             pages: result.pages,
             links: result.links,
+            formWidgets: result.formWidgets,
             liteParsePages: new Map(),
             outline: result.outline,
             hasForm: result.hasForm,
