@@ -13,6 +13,7 @@ import {
   Sparkles,
   Trash2,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
 import { srcToView, totalRotation, visiblePageSize } from "../pdf/coords";
@@ -21,6 +22,7 @@ import { SmartCropView } from "./SmartCropView";
 import { RedactView } from "./RedactView";
 import { CleanScanView } from "./CleanScanView";
 import { isNativeDialogOpen } from "./useNativeDialog";
+import { usePinchZoom } from "./usePinchZoom";
 import type {
   CleanOptions,
   CleanScanSpec,
@@ -34,6 +36,30 @@ import type {
 } from "../state/types";
 
 export type StudioMode = "preview" | "magic-copy" | "crop" | "redact" | "clean-scan";
+
+const MODES: Array<{ id: StudioMode; label: string; short: string; Icon: LucideIcon; title?: string }> = [
+  { id: "preview", label: "Preview", short: "Preview", Icon: Eye },
+  { id: "magic-copy", label: "Magic Copy", short: "Copy", Icon: ScanText, title: "Magic Copy (M)" },
+  { id: "crop", label: "Smart Crop", short: "Crop", Icon: Crop },
+  { id: "redact", label: "Redact", short: "Redact", Icon: Square },
+  { id: "clean-scan", label: "Clean Scan", short: "Clean", Icon: Sparkles },
+];
+
+/** Page width at zoom 1, in CSS pixels. */
+const BASE_WIDTH = 760;
+const MAX_ZOOM = 2.5;
+
+/** The zoom at which a page fits the screen's width: 1 on screens wide enough for 760 px. */
+function fitWidthZoom(): number {
+  if (typeof window === "undefined") return 1;
+  const padding = window.innerWidth < 640 ? 24 : 48; // p-3 on phones, p-6 from sm up
+  return Math.max(0.3, Math.min(1, (window.innerWidth - padding - 2) / BASE_WIDTH));
+}
+
+const clampZoom = (z: number, min: number) => Math.min(MAX_ZOOM, Math.max(min, Number(z.toFixed(3))));
+
+const iconBtn =
+  "inline-flex h-9 w-8 items-center justify-center rounded-control text-ink-soft sm:h-8 sm:w-8";
 
 interface QuickPeekModalProps {
   pages: Array<{ page: PageRef; groupId: string; groupName: string; indexInGroup: number }>;
@@ -95,9 +121,16 @@ export function QuickPeekModal({
   onToast,
   onClose,
 }: QuickPeekModalProps) {
-  const [zoom, setZoom] = useState(1);
+  // On phones pages open fitted to the screen's width; zooming out stops there.
+  const [fitZoom] = useState(fitWidthZoom);
+  const minZoom = Math.min(0.5, fitZoom);
+  const [zoom, setZoomRaw] = useState(fitZoom);
+  const setZoom = (next: number | ((z: number) => number)) =>
+    setZoomRaw((z) => clampZoom(typeof next === "function" ? next(z) : next, minZoom));
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  usePinchZoom(bodyEl, { zoom, minZoom, maxZoom: MAX_ZOOM, onZoom: setZoom });
 
   const entry = pages[activeIndex];
   const source = entry ? sources[entry.page.sourceId] : undefined;
@@ -141,9 +174,9 @@ export function QuickPeekModal({
       } else if (e.key === "ArrowRight" && activeIndex < pages.length - 1) {
         onChangeIndex(activeIndex + 1);
       } else if (e.key === "+" || e.key === "=") {
-        setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))));
+        setZoom((z) => z + 0.25);
       } else if (e.key === "-") {
-        setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))));
+        setZoom((z) => z - 0.25);
       } else if (e.key.toLowerCase() === "m") {
         onChangeMode(mode === "magic-copy" ? "preview" : "magic-copy");
       }
@@ -172,7 +205,7 @@ export function QuickPeekModal({
     if (!canvas) return;
     let cancelled = false;
     renderWorkspacePageToCanvas(entry.page, source, canvas, {
-      targetWidth: Math.round(760 * zoom),
+      targetWidth: Math.round(BASE_WIDTH * zoom),
       background: "#ffffff",
     }).catch(() => {
       if (!cancelled) {
@@ -198,88 +231,70 @@ export function QuickPeekModal({
       className="fixed inset-0 z-50 flex flex-col bg-ink/70 backdrop-blur-[2px]"
       onClick={onClose}
     >
-      {/* Top toolbar */}
+      {/* Top toolbar: one row from lg up; below that the tool switcher gets a row of its own */}
       <div
-        className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-sheet px-4"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line bg-sheet px-2 py-1.5 sm:px-4 lg:h-12 lg:flex-nowrap lg:py-0"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-semibold text-ink">{entry.groupName}</span>
-          <span className="tabular font-mono text-xs text-ink-soft">
-            p. {entry.indexInGroup + 1} · {activeIndex + 1}/{pages.length}
+        <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+          {/* On phones the page arrows live here rather than over the page */}
+          <button
+            type="button"
+            onClick={() => onChangeIndex(Math.max(0, activeIndex - 1))}
+            disabled={activeIndex === 0}
+            aria-label="Previous page"
+            className={`${iconBtn} hover:bg-cobalt-subtle hover:text-ink disabled:opacity-30 sm:hidden`}
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <span className="hidden truncate text-sm font-semibold text-ink sm:inline">
+            {entry.groupName}
           </span>
+          <span className="tabular font-mono text-xs text-ink-soft" title={entry.groupName}>
+            <span className="hidden sm:inline">p. {entry.indexInGroup + 1} · </span>
+            {activeIndex + 1}/{pages.length}
+          </span>
+          <button
+            type="button"
+            onClick={() => onChangeIndex(Math.min(pages.length - 1, activeIndex + 1))}
+            disabled={activeIndex >= pages.length - 1}
+            aria-label="Next page"
+            className={`${iconBtn} hover:bg-cobalt-subtle hover:text-ink disabled:opacity-30 sm:hidden`}
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
         </div>
 
         {/* Quiet mode switcher */}
-        <div className="flex items-center gap-0.5 rounded-control border border-line bg-page p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => onChangeMode("preview")}
-            aria-pressed={mode === "preview"}
-            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
-              mode === "preview" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
-            }`}
-          >
-            <Eye className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Preview</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeMode("magic-copy")}
-            aria-pressed={mode === "magic-copy"}
-            title="Magic Copy (M)"
-            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
-              mode === "magic-copy"
-                ? "bg-sheet text-ink shadow-sm"
-                : "text-ink-soft hover:text-ink"
-            }`}
-          >
-            <ScanText className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Magic Copy</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeMode("crop")}
-            aria-pressed={mode === "crop"}
-            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
-              mode === "crop" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
-            }`}
-          >
-            <Crop className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Smart Crop</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeMode("redact")}
-            aria-pressed={mode === "redact"}
-            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
-              mode === "redact" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
-            }`}
-          >
-            <Square className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Redact</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeMode("clean-scan")}
-            aria-pressed={mode === "clean-scan"}
-            className={`inline-flex h-7 items-center gap-1 rounded-[3px] px-2.5 font-medium transition-colors ${
-              mode === "clean-scan" ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Clean Scan</span>
-          </button>
+        <div className="order-last flex w-full items-center gap-0.5 rounded-control border border-line bg-page p-0.5 text-xs lg:order-none lg:w-auto">
+          {MODES.map(({ id, label, short, Icon, title }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onChangeMode(id)}
+              aria-pressed={mode === id}
+              aria-label={label}
+              title={title}
+              className={`inline-flex h-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-[3px] px-1 text-[11px] font-medium transition-colors sm:h-8 sm:flex-row sm:gap-1 sm:px-2.5 sm:text-xs lg:h-7 lg:flex-none ${
+                mode === id ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
+              }`}
+            >
+              <Icon className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              <span className="sm:hidden">{short}</span>
+              <span className="hidden sm:inline">{label}</span>
+            </button>
+          ))}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 sm:gap-1">
           {mode !== "crop" && mode !== "clean-scan" && (
             <>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                onClick={() => setZoom((z) => z - 0.25)}
+                disabled={zoom <= minZoom}
                 aria-label="Zoom out"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+                className={`${iconBtn} hover:bg-cobalt-subtle hover:text-ink disabled:opacity-40`}
               >
                 <Minus className="h-4 w-4" />
               </button>
@@ -288,13 +303,14 @@ export function QuickPeekModal({
               </span>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+                onClick={() => setZoom((z) => z + 0.25)}
+                disabled={zoom >= MAX_ZOOM}
                 aria-label="Zoom in"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+                className={`${iconBtn} hover:bg-cobalt-subtle hover:text-ink disabled:opacity-40`}
               >
                 <Plus className="h-4 w-4" />
               </button>
-              <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
+              <span className="mx-1 hidden h-4 w-px bg-line sm:block" aria-hidden="true" />
             </>
           )}
 
@@ -303,7 +319,7 @@ export function QuickPeekModal({
             onClick={() => onRotate(entry.page.id, -90)}
             title="Rotate left"
             aria-label="Rotate left"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+            className={`${iconBtn} hover:bg-cobalt-subtle hover:text-ink`}
           >
             <RotateCcw className="h-4 w-4" />
           </button>
@@ -312,7 +328,7 @@ export function QuickPeekModal({
             onClick={() => onRotate(entry.page.id, 90)}
             title="Rotate right"
             aria-label="Rotate right"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+            className={`${iconBtn} hover:bg-cobalt-subtle hover:text-ink`}
           >
             <RotateCw className="h-4 w-4" />
           </button>
@@ -321,19 +337,19 @@ export function QuickPeekModal({
             onClick={() => onDelete(entry.page.id)}
             title="Delete page"
             aria-label="Delete page"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-over-bg hover:text-over"
+            className={`${iconBtn} hover:bg-over-bg hover:text-over`}
           >
             <Trash2 className="h-4 w-4" />
           </button>
 
-          <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
+          <span className="mx-1 hidden h-4 w-px bg-line sm:block" aria-hidden="true" />
 
           <button
             type="button"
             onClick={onClose}
             title="Close (Esc)"
             aria-label="Close preview"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+            className={`${iconBtn} hover:bg-cobalt-subtle hover:text-ink`}
           >
             <X className="h-4 w-4" />
           </button>
@@ -342,6 +358,7 @@ export function QuickPeekModal({
 
       {/* Mode body */}
       <div
+        ref={setBodyEl}
         className="relative flex flex-1 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -350,17 +367,18 @@ export function QuickPeekModal({
           onClick={() => onChangeIndex(Math.max(0, activeIndex - 1))}
           disabled={activeIndex === 0}
           aria-label="Previous page"
-          className="fixed left-4 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-panel border border-line bg-sheet/95 text-ink shadow-sm hover:border-cobalt hover:text-cobalt disabled:opacity-30"
+          className="fixed left-4 top-1/2 z-10 hidden h-10 w-10 sm:flex -translate-y-1/2 items-center justify-center rounded-panel border border-line bg-sheet/95 text-ink shadow-sm hover:border-cobalt hover:text-cobalt disabled:opacity-30"
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
 
         {mode === "preview" && (
-          <div className="flex flex-1 overflow-auto p-6">
+          <div data-page-scroller className="flex flex-1 touch-pan-x touch-pan-y overflow-auto p-3 sm:p-6">
             <div
+              data-page-frame
               className="relative m-auto shrink-0 rounded-panel border border-line bg-white p-1 shadow-lg"
               style={{
-                width: `${Math.round(760 * zoom)}px`,
+                width: `${Math.round(BASE_WIDTH * zoom)}px`,
                 aspectRatio: `${visSize.width} / ${visSize.height}`,
               }}
             >
@@ -541,7 +559,7 @@ export function QuickPeekModal({
           className={`fixed top-1/2 z-10 ${
             // Clean Scan docks its settings panel on the right; sit just left of it.
             mode === "clean-scan" ? "right-4 lg:right-[19rem]" : "right-4"
-          } flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-panel border border-line bg-sheet/95 text-ink shadow-sm hover:border-cobalt hover:text-cobalt disabled:opacity-30`}
+          } hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-panel sm:flex border border-line bg-sheet/95 text-ink shadow-sm hover:border-cobalt hover:text-cobalt disabled:opacity-30`}
         >
           <ChevronRight className="h-5 w-5" />
         </button>

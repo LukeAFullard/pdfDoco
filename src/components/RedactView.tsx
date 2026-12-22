@@ -10,6 +10,12 @@ import {
 } from "../pdf/exportRedacted";
 import { loadUnicodeFontBytes } from "../pdf/unicodeFont";
 import { triggerDownload } from "../pdf/exportPdf";
+import {
+  DrawMoveToggle,
+  touchPointerCount,
+  useSecondTouchCancels,
+  useTouchScreen,
+} from "./TouchControls";
 import type {
   CleanOptions,
   DocGroup,
@@ -74,6 +80,9 @@ export function RedactView({
     index: number;
     orig: SrcRect;
   } | null>(null);
+  // Touch: one finger draws (or moves the page, in Move); two fingers move and zoom.
+  const touchScreen = useTouchScreen();
+  const [panMode, setPanMode] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [leakCheck, setLeakCheck] = useState<LeakCheck | null>(null);
   const [pendingExport, setPendingExport] = useState<{ bytes: Uint8Array; filename: string } | null>(
@@ -123,6 +132,21 @@ export function RedactView({
     () => group.pages.reduce((sum, p) => sum + p.redactions.length, 0),
     [group.pages]
   );
+
+  /** Drops a box being drawn, and puts one being moved or resized back where it was. */
+  const cancelInteraction = () => {
+    if (moveState) {
+      onUpdateRedaction(page.id, moveState.index, viewToSrc(moveState.orig, geom.box, page.crop, effRot));
+    }
+    if (resizeState) {
+      onUpdateRedaction(page.id, resizeState.index, viewToSrc(resizeState.orig, geom.box, page.crop, effRot));
+    }
+    setDrawStart(null);
+    setDraftRect(null);
+    setMoveState(null);
+    setResizeState(null);
+  };
+  useSecondTouchCancels(drawStart !== null || moveState !== null || resizeState !== null, cancelInteraction);
 
   const toNorm = (e: React.PointerEvent) => {
     const el = overlayRef.current;
@@ -219,10 +243,14 @@ export function RedactView({
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       {/* Contextual redaction bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-sheet/95 px-4 py-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-sheet/95 px-3 py-2 text-xs sm:px-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-ink-soft">
-            Drag boxes over text, images, or signatures to burn them out permanently on export.
+            {touchScreen && panMode
+              ? "One finger moves the page. Switch to Draw to add boxes."
+              : touchScreen
+                ? "Drag over text, images, or signatures to burn them out on export. Two fingers move and zoom."
+                : "Drag boxes over text, images, or signatures to burn them out permanently on export."}
           </span>
 
           {repeatInfo && repeatInfo.canSearch && repeatInfo.matches.length > 0 && (
@@ -253,17 +281,20 @@ export function RedactView({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleExportRedacted()}
-          disabled={totalRedactionBoxes === 0 || isExporting}
-          className="inline-flex h-8 items-center gap-1.5 rounded-control bg-ink px-3 text-xs font-medium text-white hover:bg-ink/90 disabled:opacity-40 dark:bg-accent dark:text-[#0F141A]"
-        >
-          <Download className="h-3.5 w-3.5" />
-          {isExporting
-            ? "Verifying & exporting..."
-            : `Export redacted PDF (${totalRedactionBoxes})`}
-        </button>
+        <div className="flex items-center gap-2">
+          {touchScreen && <DrawMoveToggle panMode={panMode} onChange={setPanMode} />}
+          <button
+            type="button"
+            onClick={() => void handleExportRedacted()}
+            disabled={totalRedactionBoxes === 0 || isExporting}
+            className="inline-flex h-8 items-center gap-1.5 rounded-control bg-ink px-3 text-xs font-medium text-white hover:bg-ink/90 disabled:opacity-40 coarse:h-10 dark:bg-accent dark:text-[#0F141A]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {isExporting
+              ? "Verifying & exporting..."
+              : `Export redacted PDF (${totalRedactionBoxes})`}
+          </button>
+        </div>
       </div>
 
       {/* 3-State Post-Export Redaction Proof Banner */}
@@ -332,8 +363,9 @@ export function RedactView({
       )}
 
       {/* Interactive Redaction Canvas */}
-      <div className="flex flex-1 overflow-auto p-6">
+      <div data-page-scroller className="flex flex-1 touch-pan-x touch-pan-y overflow-auto p-3 sm:p-6">
         <div
+          data-page-frame
           className="relative m-auto shrink-0 rounded-panel border border-line bg-white p-1 shadow-lg"
           style={{
             width: `${displayWidth}px`,
@@ -344,11 +376,20 @@ export function RedactView({
 
           <div
             ref={overlayRef}
-            className="absolute inset-1 cursor-crosshair select-none touch-none"
+            data-draw-surface={panMode ? undefined : ""}
+            className={`absolute inset-1 select-none ${panMode ? "" : "cursor-crosshair touch-none"}`}
+            onPointerDownCapture={(e) => {
+              if (e.pointerType !== "touch") return;
+              // A second finger moves or zooms (usePinchZoom); in Move, so does one. Either
+              // way no box is drawn, moved or resized.
+              if (touchPointerCount() > 1 || panMode) e.stopPropagation();
+            }}
+            onPointerCancel={cancelInteraction}
             onPointerDown={(e) => {
               if (e.target !== overlayRef.current) return;
+              // The selected box stays selected until this ends as a tap or a new box, so
+              // starting a two-finger zoom doesn't deselect it.
               const pt = toNorm(e);
-              setSelectedBoxIdx(null);
               setDrawStart(pt);
               setDraftRect({ x: pt.x, y: pt.y, width: 0, height: 0 });
               overlayRef.current?.setPointerCapture(e.pointerId);
@@ -398,6 +439,8 @@ export function RedactView({
                 const srcRect = viewToSrc(draftRect, geom.box, page.crop, effRot);
                 onAddRedaction(page.id, srcRect);
                 setSelectedBoxIdx(page.redactions.length);
+              } else if (drawStart) {
+                setSelectedBoxIdx(null); // a tap on the page
               }
               setDrawStart(null);
               setDraftRect(null);
@@ -444,9 +487,9 @@ export function RedactView({
                           setSelectedBoxIdx(null);
                         }}
                         aria-label="Remove redaction box"
-                        className="absolute -right-2.5 -top-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-over text-white shadow"
+                        className="absolute -right-2.5 -top-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-over text-white shadow coarse:-right-4 coarse:-top-4 coarse:h-8 coarse:w-8"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3 w-3 coarse:h-4 coarse:w-4" />
                       </button>
                       <div
                         role="presentation"
@@ -456,7 +499,7 @@ export function RedactView({
                           setResizeState({ index: idx, orig: vr });
                           overlayRef.current?.setPointerCapture(e.pointerId);
                         }}
-                        className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-[2px] border border-white bg-over shadow"
+                        className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-[2px] border border-white bg-over shadow after:absolute after:-inset-1.5 after:content-[''] coarse:-bottom-3 coarse:-right-3 coarse:h-6 coarse:w-6 coarse:after:-inset-3"
                       />
                     </>
                   )}

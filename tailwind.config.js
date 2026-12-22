@@ -1,3 +1,5 @@
+import plugin from "tailwindcss/plugin";
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: [
@@ -45,5 +47,11 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // `coarse:` styles apply where the main pointer is a finger (phones, tablets): larger
+    // handles and buttons there, unchanged for mouse and trackpad.
+    plugin(({ addVariant }) => {
+      addVariant("coarse", "@media (pointer: coarse)");
+    }),
+  ],
 };

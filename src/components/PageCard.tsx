@@ -153,6 +153,9 @@ export function PageCard({
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
+        // On touch screens a long press picks the page up to drag it; the ⋯ button opens
+        // the menu there.
+        if ((e.nativeEvent as PointerEvent).pointerType === "touch") return;
         if (!isSelected) onSelect(e);
         onOpenMenu(e.clientX, e.clientY);
       }}
@@ -170,7 +173,7 @@ export function PageCard({
       }}
       aria-label={`Page ${pageNumberInGroup} of ${source.name}${isSelected ? ", selected" : ""}`}
       data-page-id={page.id}
-      className={`group relative flex cursor-grab flex-col rounded-panel border bg-sheet p-2 transition-all select-none active:cursor-grabbing ${
+      className={`group relative flex cursor-grab flex-col rounded-panel border bg-sheet p-2 transition-all select-none [-webkit-touch-callout:none] active:cursor-grabbing ${
         isSelected
           ? "border-cobalt ring-2 ring-cobalt/30"
           : searchMatchCount
@@ -288,7 +291,7 @@ export function PageCard({
             onClick={onMagicCopy}
             title="Magic Copy: copy text, tables, equations or images (M)"
             aria-label={`Magic Copy on page ${pageNumberInGroup}`}
-            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:h-8 coarse:w-8"
           >
             <ScanText className="h-3.5 w-3.5" />
           </button>
@@ -297,7 +300,7 @@ export function PageCard({
             onClick={onRotate}
             title="Rotate right 90°"
             aria-label={`Rotate page ${pageNumberInGroup}`}
-            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:h-8 coarse:w-8"
           >
             <RotateCw className="h-3.5 w-3.5" />
           </button>
@@ -307,7 +310,7 @@ export function PageCard({
               onClick={onPeek}
               title="Open in Page Studio (Space)"
               aria-label={`Preview page ${pageNumberInGroup}`}
-              className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+              className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:h-8 coarse:w-8"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
@@ -321,7 +324,7 @@ export function PageCard({
             }}
             title="More actions"
             aria-label={`More actions for page ${pageNumberInGroup}`}
-            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink"
+            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:h-8 coarse:w-8"
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
           </button>

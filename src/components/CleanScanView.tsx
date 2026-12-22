@@ -158,7 +158,7 @@ export function CleanScanView({
   return (
     <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
       {/* Main interactive before/after split preview */}
-      <div className="flex flex-1 flex-col items-center overflow-auto p-6">
+      <div className="flex flex-1 flex-col items-center overflow-auto p-3 sm:p-6">
         <div
           className="relative mt-auto shrink-0 overflow-hidden rounded-panel border border-line bg-white shadow-lg"
           style={{

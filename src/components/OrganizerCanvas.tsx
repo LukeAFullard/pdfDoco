@@ -1,7 +1,8 @@
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   closestCenter,
   useSensor,
   useSensors,
@@ -14,6 +15,7 @@ import { useCallback, useState } from "react";
 import { ChevronsDownUp, ChevronsUpDown, Scissors, ZoomIn, ZoomOut } from "lucide-react";
 import { GroupHeader } from "./GroupHeader";
 import { PageCard } from "./PageCard";
+import { pageDropIndex } from "./dragDrop";
 import { PageActionsMenu, type PageAction } from "./PageActionsMenu";
 import type { StudioMode } from "./QuickPeekModal";
 import type { DocGroup, SourceFile, StampSpec } from "../state/types";
@@ -347,9 +349,14 @@ export function OrganizerCanvas({
   );
   const selectedSet = new Set(selectedIds);
 
+  // Mouse: drag after moving 6 px. Touch: press and hold, then drag, so a quick swipe still
+  // scrolls the page list.
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(MouseSensor, {
       activationConstraint: { distance: 6 },
+    }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 250, tolerance: 8 },
     })
   );
 
@@ -405,7 +412,7 @@ export function OrganizerCanvas({
 
     const overLoc = findPageLocation(String(over.id));
     if (overLoc) {
-      onMovePages(movingIds, overLoc.groupId, overLoc.index);
+      onMovePages(movingIds, overLoc.groupId, pageDropIndex(findPageLocation(activePageId), overLoc));
     }
   };
 

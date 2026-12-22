@@ -60,7 +60,7 @@ export function SelectionBar({
         onClick={onMagicCopy}
         title="Magic Copy: copy text, tables, equations or images (M)"
         aria-label="Magic Copy"
-        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <ScanText className="h-3.5 w-3.5" />
         <span className="hidden md:inline">Magic Copy</span>
@@ -70,7 +70,7 @@ export function SelectionBar({
         onClick={onCrop}
         title="Smart crop selected pages (C)"
         aria-label="Crop"
-        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <Crop className="h-3.5 w-3.5" />
         <span className="hidden md:inline">Crop</span>
@@ -80,7 +80,7 @@ export function SelectionBar({
         onClick={onRedact}
         title="Black out text or areas for good"
         aria-label="Redact"
-        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <Square className="h-3.5 w-3.5" />
         <span className="hidden md:inline">Redact</span>
@@ -91,7 +91,7 @@ export function SelectionBar({
           onClick={onCleanScan}
           title="Deskew and whiten selected scanned pages"
           aria-label="Clean scan"
-          className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+          className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
         >
           <Sparkles className="h-3.5 w-3.5" />
           <span className="hidden md:inline">Clean</span>
@@ -103,7 +103,7 @@ export function SelectionBar({
         onClick={onRotateLeft}
         title="Rotate left 90°"
         aria-label="Rotate left"
-        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <RotateCcw className="h-3.5 w-3.5" />
         <span className="hidden lg:inline">Left</span>
@@ -113,7 +113,7 @@ export function SelectionBar({
         onClick={onRotateRight}
         title="Rotate right 90°"
         aria-label="Rotate right"
-        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <RotateCw className="h-3.5 w-3.5" />
         <span className="hidden lg:inline">Right</span>
@@ -123,7 +123,7 @@ export function SelectionBar({
         onClick={onExtract}
         title="Extract selected pages into a new document group"
         aria-label="Extract"
-        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <FolderPlus className="h-3.5 w-3.5" />
         <span className="hidden lg:inline">Extract</span>
@@ -133,7 +133,7 @@ export function SelectionBar({
         onClick={onDelete}
         title="Delete selected pages (Del)"
         aria-label="Delete"
-        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-control px-2 text-xs font-medium text-over transition-colors hover:bg-over-bg"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-over transition-colors hover:bg-over-bg"
       >
         <Trash2 className="h-3.5 w-3.5" />
         <span className="hidden lg:inline">Delete</span>
@@ -144,7 +144,7 @@ export function SelectionBar({
         onClick={onClear}
         title="Clear selection (Esc)"
         aria-label="Clear selection"
-        className="inline-flex h-8 w-8 items-center justify-center rounded-control text-ink-soft transition-colors hover:bg-cobalt-subtle hover:text-ink"
+        className="inline-flex h-8 w-8 items-center coarse:h-10 coarse:w-10 justify-center rounded-control text-ink-soft transition-colors hover:bg-cobalt-subtle hover:text-ink"
       >
         <X className="h-4 w-4" />
       </button>
