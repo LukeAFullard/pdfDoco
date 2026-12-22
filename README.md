@@ -68,6 +68,7 @@ After the first visit, the app is cached by a service worker and opens without a
 index.html              Landing page (served at /)
 app/index.html          The app (served at /app/)
 privacy/, terms/        Privacy policy and terms of use pages
+blog/                   Blog index and posts (one folder per post; images in public/blog/)
 src/
   App.tsx, components/  React UI
   pdf/                  Export, redaction, compression, stamps, layers (pdf-lib)

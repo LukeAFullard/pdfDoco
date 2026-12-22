@@ -13,11 +13,14 @@ import { buildFlipbookJs } from "../flipbook/playerTemplate";
 const ROOT = join(__dirname, "../..");
 const sha = (text: string) => `'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
 
-function htmlEntries(): string[] {
-  const pages = ["index.html"];
-  for (const dir of readdirSync(ROOT, { withFileTypes: true })) {
-    if (!dir.isDirectory() || ["node_modules", "dist", "public", "src", "tests"].includes(dir.name)) continue;
-    if (existsSync(join(ROOT, dir.name, "index.html"))) pages.push(`${dir.name}/index.html`);
+const SKIP_DIRS = new Set(["node_modules", "dist", "public", "src", "tests", "scripts", "test-results", "playwright-report"]);
+
+/** Every page's index.html in the source tree (landing, app, privacy, terms, blog posts...). */
+function htmlEntries(dir = ""): string[] {
+  const pages = existsSync(join(ROOT, dir, "index.html")) ? [join(dir, "index.html")] : [];
+  for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
+    pages.push(...htmlEntries(join(dir, entry.name)));
   }
   return pages;
 }
@@ -45,6 +48,12 @@ describe("Content-Security-Policy", () => {
     expect(csp).not.toMatch(/script-src[^;]*'unsafe-(inline|eval)'/);
     // Models are self-hosted: no third party is ever contacted
     expect(csp.match(/connect-src([^;]*)/)?.[1].trim()).toBe("'self'");
+  });
+
+  it("finds every page, including nested blog posts", () => {
+    expect(htmlEntries()).toEqual(
+      expect.arrayContaining(["index.html", "app/index.html", "privacy/index.html", "blog/introducing-pdfdoco/index.html"])
+    );
   });
 
   it("allows exactly the inline scripts pdfDoco ships", () => {

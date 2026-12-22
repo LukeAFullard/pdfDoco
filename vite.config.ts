@@ -43,6 +43,8 @@ export default defineConfig({
         app: resolve(import.meta.dirname, "app/index.html"),
         privacy: resolve(import.meta.dirname, "privacy/index.html"),
         terms: resolve(import.meta.dirname, "terms/index.html"),
+        blog: resolve(import.meta.dirname, "blog/index.html"),
+        "blog-introducing-pdfdoco": resolve(import.meta.dirname, "blog/introducing-pdfdoco/index.html"),
       },
     },
   },
@@ -68,7 +70,17 @@ export default defineConfig({
         // Precache app shell, .mjs workers (pdf.worker/ort), bundled UI .woff2 fonts and the small
         // sample PDFs offline; keep large WASM and PDF embedding fonts lazy.
         globPatterns: ["**/*.{js,mjs,css,html,woff2,svg}", "samples/*.pdf"],
-        globIgnores: ["**/*.wasm", "fonts/**", "index.html", "landing/**", "assets/landing-*"],
+        // Only the app's own files: the landing, blog, privacy and terms pages aren't the worker's.
+        globIgnores: [
+          "**/*.wasm",
+          "fonts/**",
+          "index.html",
+          "landing/**",
+          "assets/landing-*",
+          "blog/**",
+          "privacy/**",
+          "terms/**",
+        ],
         runtimeCaching: [
           {
             urlPattern: /\.wasm(\?.*)?$/,

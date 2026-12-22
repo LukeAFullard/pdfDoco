@@ -119,6 +119,11 @@ if (!existsSync(swPath)) {
     if (manifest.includes("_headers")) {
       errors.push("dist/sw.js precache manifest must NOT include _headers");
     }
+    // The worker controls /app/ only: the landing, blog, privacy and terms pages are not its to cache
+    const extraPages = [...manifest.matchAll(/"([^"]+\.html)"/g)].map((m) => m[1]).filter((u) => u !== "app/index.html");
+    if (extraPages.length > 0) {
+      errors.push(`dist/sw.js precache manifest must only include app/index.html, not: ${extraPages.join(", ")}`);
+    }
     if (manifest.includes("models/")) {
       errors.push("dist/sw.js precache manifest must NOT include model files (they download on consent)");
     }

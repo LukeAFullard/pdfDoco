@@ -183,13 +183,23 @@ test.describe("pdfDoco organizer", () => {
     expect(tracked.errors).toEqual([]);
   });
 
-  test("privacy and terms pages are linked from the landing page and the app", async ({ page }) => {
+  test("privacy, terms and blog pages are linked from the landing page and the app", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("contentinfo").getByRole("link", { name: "Privacy" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible();
     await expect(page.getByRole("link", { name: "hello@timedoco.com" })).toBeVisible();
     await page.getByRole("contentinfo").getByRole("link", { name: "Terms" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Terms of use" })).toBeVisible();
+    await page.getByRole("contentinfo").getByRole("link", { name: "Blog" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Blog" })).toBeVisible();
+    await page.getByRole("link", { name: /Introducing pdfDoco/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: /Introducing pdfDoco/ })).toBeVisible();
+    for (const img of await page.locator("article img").all()) {
+      await img.scrollIntoViewIfNeeded();
+      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBeGreaterThan(0);
+    }
+    await page.getByRole("link", { name: "Open pdfDoco" }).last().click();
+    await expect(page).toHaveURL(/\/app\/$/);
     const licences = await page.request.get("/third-party-licenses.txt");
     expect(licences.ok()).toBe(true);
     expect(await licences.text()).toContain("pdfjs-dist");

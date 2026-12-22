@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try { var t = localStorage.getItem("pdfdoco-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+    <title>Introducing pdfDoco: PDF tools that never upload your files — pdfDoco Blog</title>
+    <meta name="description" content="pdfDoco is a free, open-source PDF toolkit that runs entirely in your browser. Merge, search, compare, redact and clean PDFs without sending them anywhere." />
+    <meta name="author" content="Luke Fullard" />
+    <meta name="theme-color" content="#16202B" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <meta property="og:title" content="Introducing pdfDoco: PDF tools that never upload your files" />
+    <meta property="og:description" content="A free, open-source PDF toolkit that runs entirely in your browser. Merge, search, compare, redact and clean PDFs without sending them anywhere." />
+    <meta property="og:type" content="article" />
+    <meta property="og:image" content="/landing/screenshot-organize.jpg" />
+    <meta property="article:published_time" content="2026-12-22" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BlogPosting",
+        "headline": "Introducing pdfDoco: PDF tools that never upload your files",
+        "description": "pdfDoco is a free, open-source PDF toolkit that runs entirely in your browser. Merge, search, compare, redact and clean PDFs without sending them anywhere.",
+        "datePublished": "2026-12-22",
+        "dateModified": "2026-12-22",
+        "author": { "@type": "Person", "name": "Luke Fullard" },
+        "publisher": { "@type": "Organization", "name": "InYourOwnBrowser" }
+      }
+    </script>
+    <script type="module" src="/src/landing/landing.ts"></script>
+  </head>
+  <body class="min-h-screen bg-page text-ink antialiased">
+    <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-sheet focus:px-3 focus:py-2">Skip to content</a>
+
+    <header class="sticky top-0 z-40 border-b border-line header-glass">
+      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+        <a href="../../" class="flex items-center gap-2 text-xl font-bold tracking-tight" aria-label="pdfDoco home">
+          <img src="/favicon.svg" width="32" height="32" alt="" class="brand-tile h-8 w-8" />
+          <span>pdf<span class="text-accent">Doco</span></span>
+        </a>
+        <nav class="flex items-center gap-1 text-sm font-medium sm:gap-5" aria-label="Site">
+          <a href="../../#tools" class="hidden text-ink-soft hover:text-ink sm:inline">Tools</a>
+          <a href="../../#faq" class="hidden text-ink-soft hover:text-ink sm:inline">FAQ</a>
+          <a href="../" class="hidden text-ink-soft hover:text-ink sm:inline">Blog</a>
+          <button id="theme-toggle" type="button" class="rounded-control p-2 text-ink-soft hover:bg-sheet hover:text-ink" aria-label="Switch theme">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </button>
+          <a href="../../app/" class="rounded-panel bg-ink px-4 py-2 font-semibold text-page shadow-sm hover:opacity-90">Open pdfDoco</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="mx-auto max-w-3xl px-4 pb-20 pt-10">
+      <a href="../" class="text-sm font-medium text-ink-soft hover:text-ink">&larr; All posts</a>
+      <article class="post">
+        <h1 class="mb-4 mt-6 text-3xl font-extrabold leading-tight tracking-tight sm:text-5xl">
+          Introducing pdfDoco: PDF tools that never upload your files
+        </h1>
+        <p class="mb-10 text-sm text-ink-soft">
+          Luke Fullard &middot; <time datetime="2026-12-22">22 December 2026</time> &middot; 5 min read
+        </p>
+
+        <p class="lead">
+          Most free PDF websites work the same way. You upload your file, their server does the work, and you
+          download the result. That's fine for a takeaway menu. It's a lot of trust to place in a stranger's
+          server when the file is a lease, a payslip, a medical letter or a client's contract.
+        </p>
+        <p>
+          pdfDoco does the same jobs without the upload. It's a free PDF toolkit that runs entirely in your web
+          browser. Your files are opened, changed and saved on your own device, and they never leave it.
+        </p>
+        <p>
+          <a href="../../app/" class="btn inline-block rounded-panel bg-cobalt px-6 py-3 font-bold text-white shadow-md hover:bg-cobalt-hover">Open pdfDoco &mdash; it's free</a>
+        </p>
+
+        <h2>Why build it this way?</h2>
+        <p>
+          Sending a document to a server means trusting that it's deleted afterwards, isn't logged, isn't used
+          for anything else, and isn't exposed if that company is ever breached. With pdfDoco there's nothing to
+          trust, because there's no server to send it to. pdfDoco has no back end: its host delivers the app's
+          code to your browser, like any web page, and that's the end of its involvement.
+        </p>
+        <p>That design brings a few other things with it:</p>
+        <ul>
+          <li><strong>No account.</strong> No sign-up, no email address, no daily limits.</li>
+          <li><strong>Works offline.</strong> Once it has loaded, it opens without a connection, and you can install it like an app.</li>
+          <li><strong>No tracking.</strong> No analytics, no cookies and no ads.</li>
+          <li><strong>Open source.</strong> The code is MIT licensed, so anyone can check what it does.</li>
+        </ul>
+
+        <h2>One workspace for everything</h2>
+        <p>
+          Drop in your PDFs and images and every page appears as a thumbnail. Every tool works on those same
+          pages, so you load your files once instead of uploading them again for each step. Every change can be
+          undone, and your original files are never touched.
+        </p>
+        <figure>
+          <img src="/landing/screenshot-organize.jpg" width="1440" height="900" loading="lazy" alt="pdfDoco's Organize view: a lease agreement and a quarterly report shown as page thumbnails, one page selected, with Rotate, Crop, Extract and Delete in a floating bar" />
+          <figcaption>Two documents loaded side by side. Select pages to rotate, crop, extract or delete them, or drag them into a new order.</figcaption>
+        </figure>
+
+        <h3>Organise</h3>
+        <p>
+          Merge files, then drag pages to reorder them. Rotate, split, extract and delete pages. Photos and
+          screenshots (PNG, JPG and WebP) become pages too. Remove the blank pages from a scan in one go, with a
+          preview first. And search every document at once, with exact phrases and typo-tolerant matches.
+        </p>
+
+        <h3>Compare and copy</h3>
+        <p>
+          Compare two versions of a document side by side, by text or by pixels, and step through each change.
+          Magic Copy lets you draw a box on a page to copy clean text, a table straight into a spreadsheet, an
+          equation for Word or LaTeX, or an embedded image. Smart Crop trims the margins without cutting into
+          the text.
+        </p>
+        <figure>
+          <img src="/blog/introducing-pdfdoco/compare.jpg" width="1440" height="900" loading="lazy" alt="Compare view showing two versions of a lease side by side, with the one sentence added to the revised version highlighted, and a counter reading 1 of 1 changes" />
+          <figcaption>Compare found the one sentence added to a revised lease and scrolled straight to it.</figcaption>
+        </figure>
+
+        <h3>Scan and share</h3>
+        <p>
+          Make scanned pages searchable with text recognition (OCR) that runs on your device, and use Clean Scan
+          to straighten and whiten them. Add page numbers, or Bates numbers for legal and records work,
+          continuing across files. Tick <em>Smaller file</em> to shrink the download. Or turn a document into a
+          flipbook: a self-contained web page with page turns, zoom, search and a table of contents, which you
+          can put on any website.
+        </p>
+        <figure>
+          <img src="/blog/introducing-pdfdoco/flipbook.jpg" width="1440" height="900" loading="lazy" alt="The Flipbook Builder showing a report as an open book with two pages side by side, and settings for title, background, quality and download" />
+          <figcaption>The flipbook builder. The preview is the finished book, ready to download as one HTML file or a ZIP.</figcaption>
+        </figure>
+
+        <h2>See what your PDF says about you</h2>
+        <p>
+          PDFs often carry more than the words on the page. A file exported from Word can include your
+          username, the folder it was saved in and the software you used. Some PDFs still contain earlier
+          versions of the document, which anyone can open and read. Photos inside them can carry the GPS
+          location where they were taken.
+        </p>
+        <p>
+          Privacy X-Ray lists all of it in plain language, removes what you choose, and checks the downloaded
+          file to confirm it's gone. You can also set the title, author and language that people see. And if a
+          PDF was digitally signed, pdfDoco flags it when the file was changed after it was signed.
+        </p>
+        <figure>
+          <img src="/landing/screenshot-xray.jpg" width="1440" height="900" loading="lazy" alt="Privacy X-Ray in dark mode listing findings for a lease: a local file path in the title, the author's name and software, and timestamps, with a button to remove all hidden data" />
+          <figcaption>Privacy X-Ray found a file path, a name and the software used, hiding in an ordinary-looking lease.</figcaption>
+        </figure>
+
+        <h2>Redaction you can check</h2>
+        <p>
+          In many editors, a black box drawn over text only hides it. The words are still in the file, and
+          copy and paste brings them back. pdfDoco rebuilds redacted pages as images, so the covered text is
+          really gone, while the text you kept stays searchable.
+        </p>
+        <p>
+          Then it checks its own work. Before the download finishes, pdfDoco reads the new file back. If a
+          redacted word can still be found in it, for example because the same name appears unredacted on
+          another page, it stops and asks you first, and it can redact the other matches for you. When there
+          was nothing it could check, such as on a scan without OCR, it says so plainly. No tool can promise to
+          catch everything, so it's still worth opening the result before you share it.
+        </p>
+
+        <h2>How it works</h2>
+        <p>Everything runs inside the browser tab, using well-known open-source engines:</p>
+        <ul>
+          <li><strong>pdf.js</strong>, Mozilla's PDF engine (the one built into Firefox), draws the pages.</li>
+          <li><strong>pdf-lib</strong> writes the new files.</li>
+          <li><strong>LiteParse</strong>, compiled to WebAssembly, reads each page's text and layout for search and Magic Copy.</li>
+          <li><strong>ONNX Runtime</strong> runs open-source PaddleOCR and pix2text models for text, tables and equations, on your device's own processor.</li>
+        </ul>
+        <p>
+          The AI models are the biggest pieces, so they download only when you first need them, after a prompt
+          that shows their size (about 6 MB for the main text model). They come from pdfDoco's own site, not
+          another company's, and then stay in your browser so they work offline. The full details are on the
+          <a href="../../privacy/">privacy page</a>.
+        </p>
+
+        <h2>What it doesn't do</h2>
+        <p>It's better to know the limits before you start:</p>
+        <ul>
+          <li><strong>It doesn't rewrite pages.</strong> pdfDoco organises, checks, cleans and shares PDFs. It doesn't edit the words on a page or fill in forms.</li>
+          <li><strong>Your device sets the size limit.</strong> It's tested with 500-page documents and 200 MB image-heavy files on an ordinary laptop. Phones manage smaller files.</li>
+          <li><strong>OCR takes longer than on a big server</strong>, especially on phones. The trade is that your scans stay with you.</li>
+          <li><strong>There's no cloud sync.</strong> Your work stays in the browser you used. It's gone when you close the tab, unless you turn on <em>Keep my workspace</em>.</li>
+        </ul>
+
+        <h2>Part of InYourOwnBrowser</h2>
+        <p>
+          pdfDoco joins <a href="https://timedoco.com/">TimeDoco</a>, for tracking time, billing clients and
+          exporting reports, and <a href="https://gitdoco.timedoco.com/">GitDoco</a>, for checking a GitHub
+          repo's licenses and security and triaging its issues with your AI. They share one idea: small, free
+          tools that do real work in your own browser, without an account or a server.
+        </p>
+
+        <h2>Try it</h2>
+        <p>
+          pdfDoco is free and there's nothing to sign up for. Open it, and if you don't have a PDF to hand, try
+          the sample files. If something doesn't work, or there's a feature you'd like, tell us on
+          <a href="https://discord.gg/p6XhpaDm4R" rel="noopener noreferrer">Discord</a> or at
+          <a href="mailto:hello@timedoco.com">hello@timedoco.com</a>. The code is on
+          <a href="https://github.com/LukeAFullard/pdfDoco" rel="noopener noreferrer">GitHub</a>.
+        </p>
+        <p>
+          <a href="../../app/" class="btn inline-block rounded-panel bg-cobalt px-6 py-3 font-bold text-white shadow-md hover:bg-cobalt-hover">Open pdfDoco</a>
+        </p>
+      </article>
+    </main>
+
+    <footer class="border-t border-line py-8 text-xs text-ink-soft">
+      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 sm:flex-row">
+        <div>&copy; <span id="year">2026</span> pdfDoco &mdash; PDF tools in your own browser.</div>
+        <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+          <a href="../../" class="hover:underline">Home</a>
+          <a href="../../app/" class="hover:underline">App</a>
+          <a href="../" class="hover:underline">Blog</a>
+          <a href="../../privacy/" class="hover:underline">Privacy</a>
+          <a href="../../terms/" class="hover:underline">Terms</a>
+          <a href="../../third-party-licenses.txt" class="hover:underline">Licences</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

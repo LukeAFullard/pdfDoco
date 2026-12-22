@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try { var t = localStorage.getItem("pdfdoco-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+    <title>Blog — pdfDoco Articles &amp; Guides</title>
+    <meta name="description" content="Articles and guides on working with PDFs privately: merging, comparing, redacting and cleaning documents in your own browser, without uploading them." />
+    <meta name="theme-color" content="#16202B" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <meta property="og:title" content="Blog — pdfDoco" />
+    <meta property="og:description" content="Articles and guides on working with PDFs privately, in your own browser." />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/landing/screenshot-organize.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="module" src="/src/landing/landing.ts"></script>
+  </head>
+  <body class="flex min-h-screen flex-col bg-page text-ink antialiased">
+    <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-sheet focus:px-3 focus:py-2">Skip to content</a>
+
+    <header class="sticky top-0 z-40 border-b border-line header-glass">
+      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+        <a href="../" class="flex items-center gap-2 text-xl font-bold tracking-tight" aria-label="pdfDoco home">
+          <img src="/favicon.svg" width="32" height="32" alt="" class="brand-tile h-8 w-8" />
+          <span>pdf<span class="text-accent">Doco</span></span>
+        </a>
+        <nav class="flex items-center gap-1 text-sm font-medium sm:gap-5" aria-label="Site">
+          <a href="../#tools" class="hidden text-ink-soft hover:text-ink sm:inline">Tools</a>
+          <a href="../#faq" class="hidden text-ink-soft hover:text-ink sm:inline">FAQ</a>
+          <a href="./" class="hidden font-semibold text-ink sm:inline" aria-current="page">Blog</a>
+          <button id="theme-toggle" type="button" class="rounded-control p-2 text-ink-soft hover:bg-sheet hover:text-ink" aria-label="Switch theme">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </button>
+          <a href="../app/" class="rounded-panel bg-ink px-4 py-2 font-semibold text-page shadow-sm hover:opacity-90">Open pdfDoco</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="mx-auto w-full max-w-4xl flex-1 px-4 pb-24 pt-12">
+      <h1 class="mb-3 text-3xl font-extrabold tracking-tight sm:text-4xl">Blog</h1>
+      <p class="mb-12 max-w-2xl text-lg leading-relaxed text-ink-soft">
+        Articles and guides on working with PDFs privately: merging, comparing, redacting and cleaning
+        documents in your own browser, without uploading them.
+      </p>
+
+      <!-- Newest first. Copy this <article> for each new post. -->
+      <div class="space-y-8">
+        <article class="group relative overflow-hidden rounded-panel border border-line bg-sheet shadow-sm transition-shadow hover:shadow-md md:grid md:grid-cols-5">
+          <div class="md:col-span-2">
+            <img src="/landing/screenshot-organize.jpg" width="1440" height="900" alt="" class="block h-full w-full object-cover object-left-top" />
+          </div>
+          <div class="p-6 md:col-span-3">
+            <p class="mb-2 text-xs font-medium text-ink-soft">
+              <time datetime="2026-12-22">22 December 2026</time> &middot; 5 min read
+            </p>
+            <h2 class="mb-3 text-xl font-bold leading-snug">
+              <a href="introducing-pdfdoco/" class="after:absolute after:inset-0 group-hover:underline">Introducing pdfDoco: PDF tools that never upload your files</a>
+            </h2>
+            <p class="mb-4 text-sm leading-relaxed text-ink-soft">
+              Most free PDF sites upload your file to their server. pdfDoco merges, searches, compares, redacts
+              and cleans PDFs entirely in your browser instead. Here's what it does, how it works, and what it
+              doesn't do.
+            </p>
+            <span class="text-sm font-semibold text-cobalt" aria-hidden="true">Read the post &rarr;</span>
+          </div>
+        </article>
+      </div>
+    </main>
+
+    <footer class="border-t border-line py-8 text-xs text-ink-soft">
+      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 sm:flex-row">
+        <div>&copy; <span id="year">2026</span> pdfDoco &mdash; PDF tools in your own browser.</div>
+        <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+          <a href="../" class="hover:underline">Home</a>
+          <a href="../app/" class="hover:underline">App</a>
+          <a href="./" class="hover:underline" aria-current="page">Blog</a>
+          <a href="../privacy/" class="hover:underline">Privacy</a>
+          <a href="../terms/" class="hover:underline">Terms</a>
+          <a href="../third-party-licenses.txt" class="hover:underline">Licences</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
