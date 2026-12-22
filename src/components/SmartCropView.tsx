@@ -158,6 +158,7 @@ export function SmartCropView({
     const stage = stageRef.current;
     if (!stage) return;
     const rect = stage.getBoundingClientRect();
+    const pointerId = e.pointerId;
     dragRef.current = {
       handle,
       startX: e.clientX,
@@ -169,7 +170,7 @@ export function SmartCropView({
 
     const onMove = (ev: PointerEvent) => {
       const d = dragRef.current;
-      if (!d) return;
+      if (!d || ev.pointerId !== pointerId) return; // ignore a second finger
       const dxPt = ((ev.clientX - d.startX) / d.stageW) * visSize.width;
       const dyPt = ((ev.clientY - d.startY) / d.stageH) * visSize.height;
       const s = d.startInsets;
@@ -203,14 +204,17 @@ export function SmartCropView({
       setInsets(clampInsets({ top, right, bottom, left }));
     };
 
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       dragRef.current = null;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   const updateEdgeInput = (edge: keyof CropInsetsPt, rawVal: string) => {
@@ -338,7 +342,7 @@ export function SmartCropView({
           {/* Interactive crop frame & 8 handles */}
           <div
             onPointerDown={beginDrag("move")}
-            className="absolute cursor-move border-2 border-cobalt"
+            className="absolute cursor-move touch-none border-2 border-cobalt"
             style={{
               left: `${cropPct.left}%`,
               top: `${cropPct.top}%`,
@@ -348,20 +352,20 @@ export function SmartCropView({
           >
             {(
               [
-                ["nw", "-left-1.5 -top-1.5 cursor-nwse-resize"],
-                ["ne", "-right-1.5 -top-1.5 cursor-nesw-resize"],
-                ["sw", "-bottom-1.5 -left-1.5 cursor-nesw-resize"],
-                ["se", "-bottom-1.5 -right-1.5 cursor-nwse-resize"],
-                ["n", "-top-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize"],
-                ["s", "-bottom-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize"],
-                ["w", "-left-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize"],
-                ["e", "-right-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize"],
+                ["nw", "-left-1.5 coarse:-left-2.5 -top-1.5 coarse:-top-2.5 cursor-nwse-resize"],
+                ["ne", "-right-1.5 coarse:-right-2.5 -top-1.5 coarse:-top-2.5 cursor-nesw-resize"],
+                ["sw", "-bottom-1.5 coarse:-bottom-2.5 -left-1.5 coarse:-left-2.5 cursor-nesw-resize"],
+                ["se", "-bottom-1.5 coarse:-bottom-2.5 -right-1.5 coarse:-right-2.5 cursor-nwse-resize"],
+                ["n", "-top-1.5 coarse:-top-2.5 left-1/2 -translate-x-1/2 cursor-ns-resize"],
+                ["s", "-bottom-1.5 coarse:-bottom-2.5 left-1/2 -translate-x-1/2 cursor-ns-resize"],
+                ["w", "-left-1.5 coarse:-left-2.5 top-1/2 -translate-y-1/2 cursor-ew-resize"],
+                ["e", "-right-1.5 coarse:-right-2.5 top-1/2 -translate-y-1/2 cursor-ew-resize"],
               ] as Array<[DragHandle, string]>
             ).map(([h, cls]) => (
               <div
                 key={h}
                 onPointerDown={beginDrag(h)}
-                className={`absolute h-3 w-3 rounded-[2px] border border-white bg-cobalt shadow-sm ${cls}`}
+                className={`absolute h-3 w-3 touch-none rounded-[2px] border border-white bg-cobalt shadow-sm after:absolute after:-inset-1.5 after:content-[''] coarse:h-5 coarse:w-5 coarse:after:-inset-3 ${cls}`}
               />
             ))}
           </div>

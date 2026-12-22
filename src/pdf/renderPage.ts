@@ -203,6 +203,9 @@ export async function ensureCleanedSourceCanvas(
  * Smart Crop, then total rotation (intrinsic + user), and optionally burns #000000
  * redaction boxes directly into the pixels.
  */
+/** Largest on-screen canvas: under iOS Safari's limit of 16,777,216 pixels per canvas. */
+const MAX_SCREEN_CANVAS_PIXELS = 16_000_000;
+
 /** Thrown to a render call that a newer render of the same canvas replaced before it began. */
 export class RenderSupersededError extends Error {
   constructor() {
@@ -281,6 +284,14 @@ async function renderUnqueued(
     const targetW = options.targetWidth ?? 760;
     outWidth = Math.max(1, Math.round(targetW * dpr));
     outHeight = Math.max(1, Math.round(outWidth * (vis.height / Math.max(1, vis.width))));
+    // iOS Safari draws nothing on a canvas over 16,777,216 pixels, which a zoomed-in page on
+    // a high-density screen can exceed. Past that size the page renders a little softer
+    // instead of blank.
+    if (outWidth * outHeight > MAX_SCREEN_CANVAS_PIXELS) {
+      const k = Math.sqrt(MAX_SCREEN_CANVAS_PIXELS / (outWidth * outHeight));
+      outWidth = Math.max(1, Math.floor(outWidth * k));
+      outHeight = Math.max(1, Math.floor(outHeight * k));
+    }
   }
 
   let angleDeg = 0;

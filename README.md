@@ -45,6 +45,16 @@ Load your files once; every tool works on the same pages. No PDF handy? The app'
 | `Esc` | Close a popover, leave a tool, clear the selection |
 | Arrow keys | Step pages, changes and flipbook spreads |
 
+### Touch screens
+
+| Gesture | Action |
+|---|---|
+| Tap, double-tap | Select a page, open it in Page Studio |
+| Press and hold, then drag | Move a page or a document (a quick swipe scrolls) |
+| One finger in Magic Copy or Redact | Draw a box (switch to **Move** to scroll with one finger instead) |
+| Two fingers in Page Studio | Pinch to zoom the page, drag to move it |
+| `⋯` on a page | All actions for a page |
+
 ---
 
 ## Privacy
