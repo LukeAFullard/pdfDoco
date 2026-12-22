@@ -57,12 +57,15 @@ describe("modelStore", () => {
     expect(await isModelPackCached("slanet-plus")).toBe(false);
   });
 
-  it("pins every MODEL_REGISTRY asset to an immutable commit URL and 64-hex SHA-256", async () => {
-    const { MODEL_REGISTRY, PINNED_MODEL_COMMIT } = await import("./modelRegistry");
+  it("serves every MODEL_REGISTRY asset from pdfDoco's own host at a pinned commit with a SHA-256", async () => {
+    const { MODEL_REGISTRY, PINNED_MODEL_COMMIT, UPSTREAM_MODEL_BASE_URL } = await import(
+      "./modelRegistry"
+    );
+    expect(UPSTREAM_MODEL_BASE_URL).toContain(`/resolve/${PINNED_MODEL_COMMIT}`);
     for (const pack of Object.values(MODEL_REGISTRY)) {
       for (const asset of pack.assets) {
-        expect(asset.url).not.toContain("/resolve/main");
-        expect(asset.url).toContain(`/resolve/${PINNED_MODEL_COMMIT}/`);
+        // Same-origin path: no third party sees the visitor's IP address
+        expect(asset.url).toMatch(new RegExp(`^/models/${PINNED_MODEL_COMMIT}/`));
         expect(asset.sha256).toMatch(/^[a-f0-9]{64}$/);
       }
     }

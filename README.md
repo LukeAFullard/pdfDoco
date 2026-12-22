@@ -50,9 +50,11 @@ Load your files once; every tool works on the same pages. No PDF handy? The app'
 ## Privacy
 
 - **No uploads.** PDFs are parsed, edited and saved inside the browser tab with WebAssembly and JavaScript. There is no pdfDoco server that receives files.
-- **No tracking inside the app.** No analytics, no third-party fonts, no external calls.
-- **One opt-in download.** OCR, table and equation recognition use open-source models (PaddleOCR family, pix2text). They are fetched the first time you use those features, after a prompt that shows their size, then cached locally. Your documents are never part of that request. Set `VITE_MODEL_MIRROR_URL` at build time to serve the models from your own host.
-- **Nothing kept by default.** Closing the tab discards your workspace unless you turn on *Keep my workspace*, which stores files and edits in this browser's IndexedDB for up to 7 days. Passwords are never stored.
+- **No tracking, no third parties.** No analytics, no cookies, no third-party fonts or scripts. The browser only ever talks to the site it was loaded from, which `public/_headers` enforces with a strict Content-Security-Policy (`connect-src 'self'`).
+- **Models from the same site.** OCR, table and equation recognition use open-source models (PaddleOCR family, pix2text). The build copies them into `dist/models/` (see below); the app downloads them only after a prompt that shows their size, then caches them locally. Your documents are never part of that request.
+- **Nothing kept by default.** Closing the tab discards your workspace unless you turn on *Keep my workspace*, which stores files and edits in this browser's IndexedDB until it is cleared, or until pdfDoco is next opened after 7 days. Passwords are never stored. A visit with the setting off stores nothing beyond the settings you change.
+- **Clean downloads on request.** Photos added as pages lose their EXIF/GPS data on import. Other hidden data (metadata, attachments, scripts and more) is removed when you choose it in Privacy X-Ray.
+- **Disclosures.** The site's [privacy page](privacy/index.html) and [terms](terms/index.html) describe all of this for visitors. Update the hosting section of the privacy page if you change host.
 
 ## Offline and installing
 
@@ -65,6 +67,7 @@ After the first visit, the app is cached by a service worker and opens without a
 ```
 index.html              Landing page (served at /)
 app/index.html          The app (served at /app/)
+privacy/, terms/        Privacy policy and terms of use pages
 src/
   App.tsx, components/  React UI
   pdf/                  Export, redaction, compression, stamps, layers (pdf-lib)
@@ -76,7 +79,7 @@ src/
   styles/tokens.css     Colour tokens shared by the app and the landing page
 public/                 Static files (favicon, PDF fonts, landing screenshots, _headers)
 tests/e2e/, tests/fixtures/  Playwright tests and the PDF fixture corpus
-scripts/                Bundle-size checks, fixture generator, 200 MB stress test
+scripts/                Model fetch, licence file, bundle/header checks, fixtures, stress test
 PLAN.md                 Product and architecture plan
 ```
 
@@ -109,7 +112,8 @@ The landing page is at http://localhost:5173/ and the app at http://localhost:51
 | `npm run dev` | Dev server with cross-origin isolation headers |
 | `npm run typecheck` | TypeScript project check |
 | `npm test` | Unit and component tests (Vitest) |
-| `npm run build` | Type-check, production build, then bundle-size and service-worker checks |
+| `npm run build` | Type-check, fetch the OCR models, production build, licence file, then bundle, header and service-worker checks |
+| `npm run models` | Download and verify the OCR models into `public/models/` |
 | `npm run preview` | Serve the production build locally |
 | `npm run test:e2e` | Playwright end-to-end tests against the preview server (run `npm run build` first) |
 | `npm run test:stress` | 200 MB file stress test |
@@ -121,10 +125,22 @@ The landing page is at http://localhost:5173/ and the app at http://localhost:51
 
 pdfDoco is a static site: `npm run build` writes everything to `dist/`.
 
+### OCR models
+
+`npm run build` runs `scripts/fetch-models.mjs`, which downloads the OCR, table and equation models (about 93 MiB) from the pinned commit of [snowfluke/ppu-paddle-ocr-models](https://huggingface.co/snowfluke/ppu-paddle-ocr-models), checks every file against the SHA-256 in `src/ml/modelRegistry.ts`, and stores them in `public/models/<commit>/` (git-ignored, reused by later builds; CI caches it). Visitors then download the models from your site, never from Hugging Face. The service worker does not precache them.
+
+- `PDFDOCO_SKIP_MODELS=1 npm run build` skips the download, for quick local builds. OCR will not work in that build.
+- `VITE_MODEL_MIRROR_URL=https://… npm run build` points the app at another host instead. That host must send CORS headers, and you must add it to `connect-src` in `public/_headers` and mention it on the privacy page.
+
+### Security headers
+
+`public/_headers` sets the Content-Security-Policy, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` and the cross-origin isolation headers. `npm run preview` serves the same headers, so the e2e tests run under the real policy. Inline scripts are allowed by hash: `src/security/csp.test.ts` and the build check fail, printing the line to paste, if a page's inline script or the flipbook player changes.
+
 ### Cloudflare Pages (production)
 
 - Build command `npm run build`, output directory `dist`.
-- `public/_headers` sets `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`. That makes the page cross-origin isolated, which lets OCR run on several threads.
+- `public/_headers` is applied, including cross-origin isolation, which lets OCR run on several threads.
+- Make sure Cloudflare Web Analytics stays **off** for the site (Cloudflare can turn it on automatically for some domains), or update the privacy page.
 - `scripts/check-bundle-limits.mjs` fails the build if any file exceeds Cloudflare's 25 MiB per-file limit.
 
 ### GitHub Pages (testing)
@@ -135,7 +151,7 @@ One-time setup: **Settings → Pages → Build and deployment → Source: GitHub
 
 The site is then at `https://<owner>.github.io/<repo>/`, with the app at `.../app/`.
 
-GitHub Pages cannot send custom headers, so `_headers` is ignored there. Everything works; OCR runs on one thread and is slower than on Cloudflare.
+GitHub Pages cannot send custom headers, so `_headers` is ignored there: there is no Content-Security-Policy, and OCR runs on one thread and is slower than on Cloudflare. Everything else works.
 
 To build for any subfolder yourself:
 
@@ -147,4 +163,4 @@ BASE_PATH=/pdfDoco/ npm run build
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Third-party packages, fonts and model weights are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); all are MIT, Apache-2.0, BSD, ISC or OFL-1.1.
+MIT, see [LICENSE](LICENSE). Third-party packages, fonts and model weights are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); all are MIT, Apache-2.0, BSD, ISC or OFL-1.1. The build writes their full licence texts to `dist/third-party-licenses.txt` (`scripts/generate-licenses.mjs`), linked from the site footer and the app's Privacy & licenses dialog.

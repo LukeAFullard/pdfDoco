@@ -1,10 +1,5 @@
 import type { BulkAuditRow, XRayReport } from "./types";
-
-function csvCell(v: string | number | boolean): string {
-  const s = String(v);
-  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
-}
+import { csvCell } from "../util/csv";
 
 export function buildBulkAuditRow(
   fileName: string,

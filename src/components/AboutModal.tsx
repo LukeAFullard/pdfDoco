@@ -74,9 +74,9 @@ export function AboutModal({ onClose, onSavedWorkspaceCleared }: AboutModalProps
             and stays on this device.
           </p>
           <p>
-            <strong className="text-ink">No tracking or external fonts:</strong> IBM Plex Sans and
-            IBM Plex Mono are bundled locally. Optional AI models download only after you confirm
-            and stay cached offline.
+            <strong className="text-ink">No tracking, no cookies, no other companies:</strong> fonts
+            are bundled, and optional AI models download from pdfDoco&rsquo;s own site only after
+            you confirm, then stay in your browser for offline use.
           </p>
 
           <div className="rounded-control border border-line bg-page p-3">
@@ -105,7 +105,8 @@ export function AboutModal({ onClose, onSavedWorkspaceCleared }: AboutModalProps
               )}
             </div>
             <p className="mt-1 text-[11px] text-ink-soft">
-              Off by default. Passwords are never saved. Workspaces older than 7 days are deleted automatically.
+              Off by default. Passwords are never saved. A saved workspace is deleted the next time
+              you open pdfDoco after 7 days, or now with the button above.
             </p>
           </div>
 
@@ -179,7 +180,40 @@ export function AboutModal({ onClose, onSavedWorkspaceCleared }: AboutModalProps
               <li>pix2text-mfr-int8 — MIT (Breezedeus / Microsoft TrOCR)</li>
               <li>IBM Plex Sans &amp; Mono, Liberation Sans — SIL OFL 1.1</li>
             </ul>
+            <a
+              href={`${import.meta.env.BASE_URL}third-party-licenses.txt`}
+              target="_blank"
+              rel="noopener"
+              className="mt-2 inline-block text-cobalt underline hover:no-underline"
+            >
+              Full licence texts
+            </a>
           </div>
+
+          <p className="flex flex-wrap gap-x-4 gap-y-1">
+            <a
+              href={`${import.meta.env.BASE_URL}privacy/`}
+              target="_blank"
+              rel="noopener"
+              className="text-cobalt underline hover:no-underline"
+            >
+              Privacy policy
+            </a>
+            <a
+              href={`${import.meta.env.BASE_URL}terms/`}
+              target="_blank"
+              rel="noopener"
+              className="text-cobalt underline hover:no-underline"
+            >
+              Terms of use
+            </a>
+            <a
+              href="mailto:hello@timedoco.com"
+              className="text-cobalt underline hover:no-underline"
+            >
+              hello@timedoco.com
+            </a>
+          </p>
         </div>
 
         <div className="mt-4 flex justify-end">

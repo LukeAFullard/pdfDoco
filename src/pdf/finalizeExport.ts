@@ -60,6 +60,10 @@ export async function finalizeAndSavePdf(
     report.stampedPages = await applyStamps(outDoc, opts, report);
   }
 
+  // pdf-lib only writes images, fonts and embedded pages into the document at save().
+  // Embed them now so hidden-data cleaning sees every image (e.g. photos added as pages).
+  await outDoc.flush();
+
   applyDocInfo(outDoc, opts.docInfo);
 
   if (hasAnyClean(opts.clean)) {

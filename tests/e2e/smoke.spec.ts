@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./csp-guard";
 
 const FIXTURES = join(process.cwd(), "tests", "fixtures");
 const MULTIPAGE_PDF = join(FIXTURES, "content-multipage-headers.pdf");

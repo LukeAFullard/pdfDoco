@@ -8,7 +8,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && node scripts/check-bundle-limits.mjs",
+    "build": "tsc -b && node scripts/fetch-models.mjs && vite build && node scripts/generate-licenses.mjs && node scripts/check-bundle-limits.mjs",
+    "models": "node scripts/fetch-models.mjs",
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:e2e": "playwright test",

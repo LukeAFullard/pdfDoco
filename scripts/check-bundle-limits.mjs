@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -77,6 +78,22 @@ if (!existsSync(headersPath)) {
   if (!/Cross-Origin-Embedder-Policy:\s*require-corp/i.test(headers)) {
     errors.push("dist/_headers is missing 'Cross-Origin-Embedder-Policy: require-corp'");
   }
+  // Every inline <script> in a built page must be allowed by hash, or the live site would
+  // block it (src/security/csp.test.ts also covers the flipbook preview's player script).
+  const csp = headers.match(/^\s+Content-Security-Policy:\s*(.+)$/m)?.[1];
+  if (!csp) {
+    errors.push("dist/_headers is missing a Content-Security-Policy");
+  } else {
+    for (const f of files.filter((x) => x.path.endsWith(".html") && !x.path.startsWith("models/"))) {
+      const html = readFileSync(join(DIST_DIR, f.path), "utf8");
+      for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+        const hash = `'sha256-${createHash("sha256").update(m[1], "utf8").digest("base64")}'`;
+        if (!csp.includes(hash)) {
+          errors.push(`CSP in dist/_headers does not allow the inline script in ${f.path} (add ${hash})`);
+        }
+      }
+    }
+  }
 }
 
 // Service Worker precache manifest checks
@@ -102,6 +119,36 @@ if (!existsSync(swPath)) {
     if (manifest.includes("_headers")) {
       errors.push("dist/sw.js precache manifest must NOT include _headers");
     }
+    if (manifest.includes("models/")) {
+      errors.push("dist/sw.js precache manifest must NOT include model files (they download on consent)");
+    }
+  }
+}
+
+// Licence notices that must accompany the shipped open-source code (scripts/generate-licenses.mjs)
+if (!existsSync(join(DIST_DIR, "third-party-licenses.txt"))) {
+  errors.push("dist/third-party-licenses.txt is missing (run scripts/generate-licenses.mjs after vite build)");
+}
+
+// Self-hosted model files (scripts/fetch-models.mjs): the site must serve every pinned file
+// itself, or OCR would fail and the privacy page's "no other company" promise would be untested.
+{
+  const registrySrc = readFileSync(join(process.cwd(), "src/ml/modelRegistry.ts"), "utf8");
+  const modelCommit = registrySrc.match(/PINNED_MODEL_COMMIT\s*=\s*"([0-9a-f]{40})"/)?.[1];
+  const modelPaths = [
+    ...new Set([...registrySrc.matchAll(/url:\s*`\$\{BASE_URL\}(\/[^`]+)`/g)].map((m) => m[1])),
+    "/LICENSE",
+    "/formula/LICENSE-pix2text-mfr",
+  ];
+  if (process.env.PDFDOCO_SKIP_MODELS === "1") {
+    console.warn("\nWARNING: built without model files (PDFDOCO_SKIP_MODELS=1); OCR downloads will fail.");
+  } else if (!modelCommit) {
+    errors.push("Could not read PINNED_MODEL_COMMIT from src/ml/modelRegistry.ts");
+  } else {
+    const missing = modelPaths.filter((p) => !existsSync(join(DIST_DIR, "models", modelCommit, p)));
+    if (missing.length > 0) {
+      errors.push(`dist/models/${modelCommit.slice(0, 7)}… is missing ${missing.length} file(s): ${missing.join(", ")}`);
+    }
   }
 }
 
@@ -111,4 +158,6 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log("\nOK: All dist/ files, main-chunk budgets, COOP/COEP _headers, and SW precache checks passed.");
+console.log(
+  "\nOK: All dist/ files, main-chunk budgets, _headers, SW precache and self-hosted model checks passed."
+);

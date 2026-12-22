@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try { var t = localStorage.getItem("pdfdoco-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+    <title>Privacy — pdfDoco</title>
+    <meta name="description" content="What happens to your information when you use pdfDoco: your files never leave your device, there is no tracking, and this page lists everything the site stores." />
+    <meta name="theme-color" content="#16202B" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script type="module" src="/src/landing/landing.ts"></script>
+  </head>
+  <body class="min-h-screen bg-page text-ink antialiased">
+    <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-sheet focus:px-3 focus:py-2">Skip to content</a>
+
+    <header class="sticky top-0 z-40 border-b border-line header-glass">
+      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+        <a href="../" class="flex items-center gap-2 text-xl font-bold tracking-tight" aria-label="pdfDoco home">
+          <img src="/favicon.svg" width="32" height="32" alt="" class="brand-tile h-8 w-8" />
+          <span>pdf<span class="text-accent">Doco</span></span>
+        </a>
+        <nav class="flex items-center gap-1 text-sm font-medium sm:gap-5" aria-label="Site">
+          <a href="../terms/" class="hidden text-ink-soft hover:text-ink sm:inline">Terms</a>
+          <button id="theme-toggle" type="button" class="rounded-control p-2 text-ink-soft hover:bg-sheet hover:text-ink" aria-label="Switch theme">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </button>
+          <a href="../app/" class="rounded-panel bg-ink px-4 py-2 font-semibold text-page shadow-sm hover:opacity-90">Open pdfDoco</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="mx-auto max-w-3xl px-4 pb-20 pt-12">
+      <article class="legal">
+        <h1 class="mb-3 text-3xl font-extrabold tracking-tight sm:text-4xl">Privacy</h1>
+        <p class="text-sm">Last updated: 22 December 2026</p>
+
+        <p>
+          pdfDoco is a set of PDF tools that runs in your web browser. This page explains exactly what happens
+          to your information when you use it. The short version: <strong>your files never leave your
+          device, there is no tracking, and pdfDoco keeps no records about you.</strong>
+        </p>
+
+        <h2>Who runs pdfDoco</h2>
+        <p>
+          pdfDoco is run by Luke Fullard as part of InYourOwnBrowser, a family of free tools that work in
+          your own browser. For anything about privacy, email
+          <a href="mailto:hello@timedoco.com">hello@timedoco.com</a>. We aim to reply within 30 days.
+        </p>
+
+        <h2>Your files</h2>
+        <p>
+          Your PDFs, images, passwords and everything you do to them stay on your device. They are opened,
+          edited and saved inside your browser and are never uploaded, so we cannot see them. Text
+          recognition (OCR), table and equation reading, search, comparison and redaction all run on your
+          device too.
+        </p>
+
+        <h2>When you visit the site</h2>
+        <!-- Update this section if the site moves host (e.g. to Cloudflare Pages). -->
+        <p>
+          Like every website, pdfDoco has to be delivered to your browser by a hosting company. It is
+          currently hosted on <strong>GitHub Pages</strong> by GitHub, Inc. To deliver the site and protect
+          it from abuse, GitHub receives your IP address, browser details, the page requested and the time
+          of the request. GitHub handles that information as its own data controller, under the
+          <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener noreferrer">GitHub Privacy Statement</a>,
+          and keeps it according to that policy. GitHub may process it in the United States; it is certified
+          under the EU–US Data Privacy Framework and also uses the European Commission's standard
+          contractual clauses.
+        </p>
+        <p>
+          pdfDoco does not receive these records or use them to identify or follow you. We rely on our
+          legitimate interest in running a working, secure website to use a hosting company at all.
+        </p>
+        <p>
+          pdfDoco uses <strong>no analytics, no advertising, no cookies and no tracking of any kind</strong>,
+          and it loads nothing from other companies' servers: no fonts, scripts or images.
+        </p>
+
+        <h2>Optional AI models (OCR, tables, equations)</h2>
+        <p>
+          These features use open-source models. They download only after you agree in a prompt that shows
+          their size, and they come from pdfDoco's own site, so no other company is involved. They then run
+          on your device. Your documents are never sent anywhere. If you never download the models,
+          everything else still works.
+        </p>
+
+        <h2>What pdfDoco stores on your device</h2>
+        <p>
+          pdfDoco stores a few things in your browser so it works the way you set it up. None of it is sent
+          anywhere, and none of it is used to track you. Nothing is stored for advertising or analytics, so
+          there is no cookie banner.
+        </p>
+        <table>
+          <thead>
+            <tr><th scope="col">What</th><th scope="col">When</th><th scope="col">How to remove it</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Your settings</strong>: light or dark mode, thumbnail size, <em>Smaller file</em>, Magic Copy format, and whether <em>Keep my workspace</em> is on (browser local storage)</td>
+              <td>Only when you change one of them</td>
+              <td>Clear this site's data in your browser</td>
+            </tr>
+            <tr>
+              <td><strong>The app itself</strong>, so pdfDoco opens without a connection, plus larger parts (the PDF text engine, the OCR engine and a font for searchable PDFs) the first time you use them (browser cache and a service worker)</td>
+              <td>When you open the app</td>
+              <td>Clear this site's data in your browser</td>
+            </tr>
+            <tr>
+              <td><strong>AI models</strong> you chose to download (browser cache)</td>
+              <td>Only after you agree</td>
+              <td><em>Delete</em> next to each model under <em>Privacy &amp; licenses</em> (the shield button in pdfDoco), or clear site data</td>
+            </tr>
+            <tr>
+              <td><strong>Your workspace</strong>: your files and edits, so you can carry on later (browser IndexedDB). Passwords are never saved.</td>
+              <td>Only if you turn on <em>Keep my workspace</em> in the Tools menu, which is off by default</td>
+              <td><em>Clear saved workspace</em> under <em>Privacy &amp; licenses</em>, or turn the setting off and choose <em>Delete saved data</em>. It is also deleted the next time you open pdfDoco after 7 days.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          On a shared computer, remember that a kept workspace stays in that browser until it is cleared.
+          Clearing this site's data in your browser's settings removes everything above at once.
+        </p>
+
+        <h2>Flipbooks you publish</h2>
+        <p>
+          Flipbooks you make with pdfDoco contain no tracking and load nothing from anyone else. If you put
+          one on your own website, you are responsible for that website, including telling its visitors
+          about any hosting or analytics you use there.
+        </p>
+
+        <h2>Links to other sites</h2>
+        <p>
+          pdfDoco links to its other InYourOwnBrowser tools and to our pages on X, Discord, Medium and
+          GitHub. These are plain links: nothing is shared with those sites unless you click one, and then
+          their own privacy policies apply.
+        </p>
+
+        <h2>Your rights</h2>
+        <p>
+          If you are in the European Union, the United Kingdom or a country with similar laws, you have the
+          right to ask what personal data we hold about you, to have it corrected or deleted, to object to
+          its use, and to complain to your data protection authority. We do not hold any personal data about
+          visitors ourselves. For the hosting records described above, contact GitHub directly, or email us
+          and we will help.
+        </p>
+
+        <h2>Changes to this page</h2>
+        <p>
+          If what pdfDoco does with information changes, this page changes first and the date at the top is
+          updated. pdfDoco is open source, so anyone can check how it works in its
+          <a href="https://github.com/LukeAFullard/pdfDoco" rel="noopener noreferrer">source code</a>.
+        </p>
+      </article>
+    </main>
+
+    <footer class="border-t border-line py-8 text-xs text-ink-soft">
+      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 sm:flex-row">
+        <div>&copy; <span id="year">2026</span> pdfDoco &mdash; PDF tools in your own browser.</div>
+        <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+          <a href="../" class="hover:underline">Home</a>
+          <a href="../app/" class="hover:underline">App</a>
+          <a href="../privacy/" class="hover:underline" aria-current="page">Privacy</a>
+          <a href="../terms/" class="hover:underline">Terms</a>
+          <a href="../third-party-licenses.txt" class="hover:underline">Licences</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

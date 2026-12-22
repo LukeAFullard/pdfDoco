@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try { var t = localStorage.getItem("pdfdoco-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+    <title>Terms of use — pdfDoco</title>
+    <meta name="description" content="The terms for using pdfDoco, the free PDF tools that run in your browser." />
+    <meta name="theme-color" content="#16202B" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script type="module" src="/src/landing/landing.ts"></script>
+  </head>
+  <body class="min-h-screen bg-page text-ink antialiased">
+    <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-sheet focus:px-3 focus:py-2">Skip to content</a>
+
+    <header class="sticky top-0 z-40 border-b border-line header-glass">
+      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+        <a href="../" class="flex items-center gap-2 text-xl font-bold tracking-tight" aria-label="pdfDoco home">
+          <img src="/favicon.svg" width="32" height="32" alt="" class="brand-tile h-8 w-8" />
+          <span>pdf<span class="text-accent">Doco</span></span>
+        </a>
+        <nav class="flex items-center gap-1 text-sm font-medium sm:gap-5" aria-label="Site">
+          <a href="../privacy/" class="hidden text-ink-soft hover:text-ink sm:inline">Privacy</a>
+          <button id="theme-toggle" type="button" class="rounded-control p-2 text-ink-soft hover:bg-sheet hover:text-ink" aria-label="Switch theme">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </button>
+          <a href="../app/" class="rounded-panel bg-ink px-4 py-2 font-semibold text-page shadow-sm hover:opacity-90">Open pdfDoco</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="mx-auto max-w-3xl px-4 pb-20 pt-12">
+      <article class="legal">
+        <h1 class="mb-3 text-3xl font-extrabold tracking-tight sm:text-4xl">Terms of use</h1>
+        <p class="text-sm">Last updated: 22 December 2026</p>
+
+        <p>
+          pdfDoco is free, open-source software run by Luke Fullard as part of InYourOwnBrowser. By using it
+          you agree to these terms. They are short because pdfDoco is simple: it runs in your browser and
+          never receives your files. How information is handled is explained on the
+          <a href="../privacy/">privacy page</a>.
+        </p>
+
+        <h2>1. Using pdfDoco</h2>
+        <p>
+          You may use pdfDoco for any lawful purpose, personal or commercial, at no cost. Only open files you
+          have the right to work with, and don't use pdfDoco to break the law or anyone else's rights.
+        </p>
+
+        <h2>2. Your files and backups</h2>
+        <p>
+          Everything happens on your device, so you stay in control of your files and are responsible for
+          keeping copies of them. pdfDoco never changes your original files, but its downloads are new files
+          you should check before relying on them. <em>Keep my workspace</em> is a convenience, not a backup:
+          your browser can clear it, and it is deleted after 7 days.
+        </p>
+
+        <h2>3. Redaction and hidden data</h2>
+        <p>
+          Redacted pages are rebuilt as images, and pdfDoco reads each redacted file back to check that the
+          covered words are gone before it saves. Privacy X-Ray removes the kinds of hidden data it lists.
+          Even so, no tool can promise to catch everything: for example, text that only appears inside a
+          picture cannot be checked unless it has been made searchable. <strong>Before you share a
+          sensitive document, open the downloaded file and check it yourself.</strong> You are responsible
+          for what you share.
+        </p>
+
+        <h2>4. Not professional advice</h2>
+        <p>
+          pdfDoco's results, including comparisons, hidden-data reports, recognised text, tables and
+          equations, page numbers and Bates numbers, are produced automatically and can be wrong. They are not
+          legal, financial or other professional advice. Check anything important against the original.
+        </p>
+
+        <h2>5. Flipbooks and other files you publish</h2>
+        <p>
+          You are responsible for the content of the files and flipbooks you make and publish, and for the
+          website you publish them on.
+        </p>
+
+        <h2>6. No warranty</h2>
+        <p>
+          pdfDoco is provided "as is" and "as available", without warranties of any kind, express or
+          implied, including fitness for a particular purpose, accuracy and uninterrupted availability. It
+          may change or stop being available at any time.
+        </p>
+
+        <h2>7. Limitation of liability</h2>
+        <p>
+          To the fullest extent the law allows, pdfDoco's authors and maintainers are not liable for any loss
+          or damage arising from using, or being unable to use, pdfDoco, including lost or exposed data and
+          files. Nothing in these terms limits any rights you have under consumer law that cannot be limited
+          or excluded.
+        </p>
+
+        <h2>8. Open-source licences</h2>
+        <p>
+          pdfDoco's source code is available under the
+          <a href="https://github.com/LukeAFullard/pdfDoco/blob/main/LICENSE" rel="noopener noreferrer">MIT License</a>.
+          It includes open-source components and models whose licences are listed in
+          <a href="../third-party-licenses.txt">third-party licences</a>.
+        </p>
+
+        <h2>9. Changes and contact</h2>
+        <p>
+          If these terms change, this page changes and the date at the top is updated. Questions? Email
+          <a href="mailto:hello@timedoco.com">hello@timedoco.com</a>.
+        </p>
+      </article>
+    </main>
+
+    <footer class="border-t border-line py-8 text-xs text-ink-soft">
+      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 sm:flex-row">
+        <div>&copy; <span id="year">2026</span> pdfDoco &mdash; PDF tools in your own browser.</div>
+        <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+          <a href="../" class="hover:underline">Home</a>
+          <a href="../app/" class="hover:underline">App</a>
+          <a href="../privacy/" class="hover:underline">Privacy</a>
+          <a href="../terms/" class="hover:underline" aria-current="page">Terms</a>
+          <a href="../third-party-licenses.txt" class="hover:underline">Licences</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

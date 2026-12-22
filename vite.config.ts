@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
@@ -8,6 +9,25 @@ const COI_HEADERS = {
   "Cross-Origin-Embedder-Policy": "require-corp",
   "Cross-Origin-Resource-Policy": "same-origin",
 };
+
+/**
+ * The production response headers from public/_headers (its "/*" block), so `vite preview`
+ * and the e2e tests run under the same Content-Security-Policy as the live site.
+ */
+function productionHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  let inRootBlock = false;
+  for (const line of readFileSync(resolve(import.meta.dirname, "public/_headers"), "utf8").split("\n")) {
+    if (!line.trim() || line.trim().startsWith("#")) continue;
+    if (!/^\s/.test(line)) {
+      inRootBlock = line.trim() === "/*";
+      continue;
+    }
+    const colon = line.indexOf(":");
+    if (inRootBlock && colon > 0) headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
+  }
+  return headers;
+}
 
 // Where the site is served from. "/" for Cloudflare Pages and local dev; the GitHub
 // Pages workflow sets BASE_PATH=/<repo>/ because a project site lives in a subfolder.
@@ -21,6 +41,8 @@ export default defineConfig({
       input: {
         landing: resolve(import.meta.dirname, "index.html"),
         app: resolve(import.meta.dirname, "app/index.html"),
+        privacy: resolve(import.meta.dirname, "privacy/index.html"),
+        terms: resolve(import.meta.dirname, "terms/index.html"),
       },
     },
   },
@@ -28,7 +50,7 @@ export default defineConfig({
     headers: COI_HEADERS,
   },
   preview: {
-    headers: COI_HEADERS,
+    headers: productionHeaders(),
   },
   plugins: [
     react(),

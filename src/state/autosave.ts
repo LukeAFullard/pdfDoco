@@ -48,6 +48,37 @@ export function setAutosavePreference(enabled: boolean): void {
   }
 }
 
+/**
+ * True when the workspace database already exists. Opening IndexedDB creates the database,
+ * so read-only checks call this first: nothing is stored unless the user turns saving on.
+ * Where the browser can't list databases, assume it exists only if saving is on.
+ */
+async function autosaveDbExists(): Promise<boolean> {
+  try {
+    if (typeof indexedDB !== "undefined" && typeof indexedDB.databases === "function") {
+      const dbs = await indexedDB.databases();
+      return dbs.some((d) => d.name === AUTOSAVE_DB_NAME);
+    }
+  } catch {
+    // fall through
+  }
+  return isAutosaveEnabled();
+}
+
+/** Removes the whole workspace database, leaving nothing behind in the browser. */
+function deleteAutosaveDb(): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.deleteDatabase(AUTOSAVE_DB_NAME);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export function openAutosaveDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(AUTOSAVE_DB_NAME, AUTOSAVE_DB_VERSION);
@@ -221,6 +252,7 @@ export async function saveWorkspaceSnapshot(
 export async function loadSavedWorkspaceSummary(
   now = Date.now()
 ): Promise<SavedWorkspaceSummary | null> {
+  if (!(await autosaveDbExists())) return null;
   let db: IDBDatabase | null = null;
   try {
     db = await openAutosaveDb();
@@ -229,6 +261,13 @@ export async function loadSavedWorkspaceSummary(
       | SavedWorkspaceRecord
       | undefined;
     if (!rec || rec.schema !== 1 || !Array.isArray(rec.groups) || rec.groups.length === 0) {
+      if (!isAutosaveEnabled()) {
+        // Nothing saved and saving is off (e.g. the empty database older versions created
+        // on every visit): remove it
+        db.close();
+        db = null;
+        await deleteAutosaveDb();
+      }
       return null;
     }
     if (now - rec.savedAt > AUTOSAVE_MAX_AGE_MS) {
@@ -270,6 +309,11 @@ export async function loadSavedSources(ids: string[]): Promise<SavedSourceRecord
 }
 
 export async function clearSavedWorkspace(): Promise<void> {
+  if (!(await autosaveDbExists())) return;
+  if (!isAutosaveEnabled()) {
+    await deleteAutosaveDb();
+    return;
+  }
   let db: IDBDatabase | null = null;
   try {
     db = await openAutosaveDb();
@@ -285,6 +329,7 @@ export async function clearSavedWorkspace(): Promise<void> {
 }
 
 export async function getSavedWorkspaceSizeBytes(): Promise<number> {
+  if (!(await autosaveDbExists())) return 0;
   let db: IDBDatabase | null = null;
   try {
     db = await openAutosaveDb();

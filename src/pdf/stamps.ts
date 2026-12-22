@@ -15,6 +15,7 @@ import type { DocGroup, PdfBox, Rotation, SourceFile, SrcRect, StampSpec } from 
 import { srcToView, totalRotation, visiblePageSize } from "./coords";
 import { detectRunningBands, type BandLine } from "./headerFooter";
 import type { FinalizeOptions, FinalizeReport } from "./finalizeExport";
+import { csvCell } from "../util/csv";
 
 export function defaultStampSpec(mode: StampSpec["mode"] = "pageNumbers"): StampSpec {
   return {
@@ -269,15 +270,10 @@ export interface BatesIndexEntry {
   pages: number;
 }
 
-function csvEscape(v: string): string {
-  if (/[",\r\n]/.test(v)) return `"${v.replace(/"/g, '""')}"`;
-  return v;
-}
-
 export function buildBatesIndexCsv(entries: BatesIndexEntry[]): string {
   const lines = ["file,first,last,pages"];
   for (const e of entries) {
-    lines.push([csvEscape(e.file), csvEscape(e.first), csvEscape(e.last), String(e.pages)].join(","));
+    lines.push([csvCell(e.file), csvCell(e.first), csvCell(e.last), String(e.pages)].join(","));
   }
   return lines.join("\n") + "\n";
 }
