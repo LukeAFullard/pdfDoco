@@ -160,3 +160,73 @@ details[open] .faq-chevron {
   font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 0.8125rem;
 }
+
+/* Blog posts: long-form reading with figures */
+.post {
+  font-size: 1.0625rem;
+}
+.post h2 {
+  margin-top: 3rem;
+  margin-bottom: 0.875rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.post h3 {
+  margin-top: 2rem;
+  margin-bottom: 0.5rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.post p,
+.post li {
+  line-height: 1.75;
+  color: var(--ink-soft);
+}
+.post p {
+  margin-bottom: 1.25rem;
+}
+.post ul {
+  margin-bottom: 1.25rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+.post li {
+  margin-bottom: 0.5rem;
+}
+.post strong {
+  color: var(--ink);
+}
+.post a:not(.btn) {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.post a:not(.btn):hover {
+  text-decoration: none;
+}
+.post .lead {
+  font-size: 1.25rem;
+  line-height: 1.7;
+  color: var(--ink);
+}
+.post figure {
+  margin: 2rem 0;
+}
+.post figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  box-shadow: 0 10px 30px -12px rgb(0 0 0 / 0.25);
+}
+.post figcaption {
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  text-align: center;
+}

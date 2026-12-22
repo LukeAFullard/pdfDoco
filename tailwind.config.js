@@ -5,6 +5,7 @@ export default {
     "./app/index.html",
     "./privacy/index.html",
     "./terms/index.html",
+    "./blog/**/*.html",
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
   darkMode: ["class", '[data-theme="dark"]'],
