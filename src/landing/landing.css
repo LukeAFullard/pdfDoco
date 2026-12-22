@@ -95,3 +95,68 @@ details[open] .faq-chevron {
     box-shadow: 0 0 0 1px rgb(255 255 255 / 0.25);
   }
 }
+
+/* Privacy and Terms pages: comfortable reading for long text */
+.legal h2 {
+  margin-top: 2.5rem;
+  margin-bottom: 0.75rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.legal h3 {
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.legal p,
+.legal li {
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+.legal p {
+  margin-bottom: 1rem;
+}
+.legal ul {
+  margin-bottom: 1rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+.legal li {
+  margin-bottom: 0.5rem;
+}
+.legal strong {
+  color: var(--ink);
+}
+.legal a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.legal a:hover {
+  text-decoration: none;
+}
+.legal table {
+  width: 100%;
+  margin-bottom: 1.25rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.legal th,
+.legal td {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  color: var(--ink-soft);
+}
+.legal th {
+  color: var(--ink);
+  font-weight: 600;
+  background-color: var(--sheet);
+}
+.legal code {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.8125rem;
+}

@@ -43,7 +43,7 @@
         </a>
         <nav class="flex items-center gap-1 text-sm font-medium sm:gap-5" aria-label="Site">
           <a href="#tools" class="hidden text-ink-soft hover:text-ink sm:inline">Tools</a>
-          <a href="#privacy" class="hidden text-ink-soft hover:text-ink sm:inline">Privacy</a>
+          <a href="#privacy" class="hidden text-ink-soft hover:text-ink sm:inline">X-Ray</a>
           <a href="#faq" class="hidden text-ink-soft hover:text-ink sm:inline">FAQ</a>
           <button id="theme-toggle" type="button" class="rounded-control p-2 text-ink-soft hover:bg-sheet hover:text-ink" aria-label="Switch theme">
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -65,7 +65,7 @@
             Merge, search, compare and redact PDFs without uploading them.
           </h1>
           <p class="mb-8 text-lg leading-relaxed text-ink-soft sm:text-xl">
-            pdfDoco is a free PDF toolkit that runs entirely on your device. Drop in contracts, scans and reports, organise every page in one place, find hidden personal data, and download a clean file. Nothing is sent to a server, because pdfDoco doesn't have one.
+            pdfDoco is a free PDF toolkit that runs entirely on your device. Drop in contracts, scans and reports, organise every page in one place, find hidden personal data, and download a clean file. Your files are never sent to a server: pdfDoco has no back end, and its host only delivers the app's code, like any website.
           </p>
           <div class="flex flex-col items-center justify-center gap-3 sm:flex-row">
             <a href="app/" class="w-full rounded-panel bg-cobalt px-8 py-3.5 text-center text-base font-bold text-white shadow-md hover:bg-cobalt-hover sm:w-auto">
@@ -215,7 +215,7 @@
           <li class="rounded-panel border border-line bg-sheet p-6">
             <span class="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-ink font-mono text-sm font-semibold text-page">3</span>
             <h3 class="mb-2 font-semibold">Download</h3>
-            <p class="text-sm leading-relaxed text-ink-soft">One merged PDF or a ZIP of separate files, optionally smaller, with hidden data removed and checked.</p>
+            <p class="text-sm leading-relaxed text-ink-soft">One merged PDF or a ZIP of separate files, optionally smaller. Privacy X-Ray can strip hidden data first, and redacted files are checked before they save.</p>
           </li>
         </ol>
       </section>
@@ -251,23 +251,23 @@
           <div class="divide-y divide-line rounded-panel border border-line bg-page">
             <details class="group p-5">
               <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">How can a website edit PDFs without uploading them?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Your browser downloads pdfDoco's code once, like any web page. After that, opening, editing and saving PDFs happens inside the browser tab with WebAssembly and JavaScript. There is no pdfDoco server that receives files, and the app sends no analytics or tracking.</p>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Your browser downloads pdfDoco's code once, like any web page. After that, opening, editing and saving PDFs happens inside the browser tab with WebAssembly and JavaScript. There is no pdfDoco server that receives files, and pdfDoco uses no analytics, cookies or tracking of any kind.</p>
             </details>
             <details class="group p-5">
               <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">Does anything ever go online?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Only one thing, and only when you ask for it: OCR, table and equation recognition use open-source models that are downloaded the first time you use those features, after a prompt that shows their size. They are cached on your device and run locally. Your documents are never part of that download.</p>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Your documents never do. Your browser downloads pdfDoco's code from the site, like any web page, plus larger parts such as its text and OCR engines the first time you use them. OCR, table and equation recognition use open-source models that download only after a prompt that shows their size, also from pdfDoco's own site: no other company is involved. Everything is kept on your device and runs locally. See the <a href="privacy/" class="underline hover:no-underline">privacy page</a> for the details.</p>
             </details>
             <details class="group p-5">
               <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">Can I use it offline?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Yes. After your first visit the app is stored by your browser and opens without a connection. You can also install it from the browser menu so it opens like a desktop app.</p>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Yes. After your first visit the app is stored by your browser and opens without a connection. Text tools and OCR download their engines the first time you use them; after that they work offline too. You can also install it from the browser menu so it opens like a desktop app.</p>
             </details>
             <details class="group p-5">
               <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">Is the redaction safe to rely on?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Redacted pages are rebuilt as images, so the covered text is gone rather than hidden, and the text you kept stays searchable. Before the download finishes, pdfDoco reads the new file back and refuses to save it if any redacted words can still be found. It tells you plainly when there was nothing it could check, for example on a scan without OCR.</p>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">Redacted pages are rebuilt as images, so the covered text is gone rather than hidden, and the text you kept stays searchable. Before the download finishes, pdfDoco reads the new file back. If redacted words can still be found anywhere in it, it stops and asks before saving. It tells you plainly when there was nothing it could check, for example on a scan without OCR.</p>
             </details>
             <details class="group p-5">
               <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">What happens to my work if I close the tab?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-              <p class="mt-3 text-sm leading-relaxed text-ink-soft">By default it's gone, which is the private choice. Turn on <em>Keep my workspace</em> in the Tools menu and pdfDoco saves your files and edits in your browser's own storage, on this device only, for up to 7 days. Passwords are never saved.</p>
+              <p class="mt-3 text-sm leading-relaxed text-ink-soft">By default it's gone, which is the private choice. Turn on <em>Keep my workspace</em> in the Tools menu and pdfDoco saves your files and edits in your browser's own storage, on this device only. Passwords are never saved. A saved workspace is deleted the next time you open pdfDoco after 7 days, or straight away with <em>Clear saved workspace</em> under <em>Privacy &amp; licenses</em>.</p>
             </details>
             <details class="group p-5">
               <summary class="flex cursor-pointer items-center justify-between gap-4 font-semibold">How big a file can it handle?<svg class="faq-chevron h-4 w-4 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
@@ -324,9 +324,12 @@
             <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" /></svg>
           </a>
         </div>
-        <div class="flex items-center gap-4">
+        <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
           <a href="app/" class="hover:underline">App</a>
           <a href="#faq" class="hover:underline">FAQ</a>
+          <a href="privacy/" class="hover:underline">Privacy</a>
+          <a href="terms/" class="hover:underline">Terms</a>
+          <a href="third-party-licenses.txt" class="hover:underline">Licences</a>
           <a href="https://timedoco.com/" class="hover:underline">TimeDoco</a>
           <a href="https://gitdoco.timedoco.com/" class="hover:underline">GitDoco</a>
         </div>

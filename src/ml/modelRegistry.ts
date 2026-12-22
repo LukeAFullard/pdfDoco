@@ -1,13 +1,18 @@
 /**
  * Exact pinned ML model packs matched to ppu-paddle-ocr@6.12.0 model-catalogue.js,
- * pinned to immutable Hugging Face commit b703cc4d45acb2fd6efa0f1de1abc2c6d2938730 with
+ * pinned to immutable upstream commit b703cc4d45acb2fd6efa0f1de1abc2c6d2938730 with
  * mandatory SHA-256 verification on every asset before committing to browser cache.
  *
- * Optional VITE_MODEL_MIRROR_URL overrides the default Hugging Face mirror base URL
- * so deployments can serve the exact same verified weights from an R2 / HF mirror.
+ * The files are served by pdfDoco's own host from `<base>/models/<commit>/`, so visitors'
+ * browsers never contact a third party. `scripts/fetch-models.mjs` copies them there from
+ * the upstream commit (verifying each digest) before every build.
+ * VITE_MODEL_MIRROR_URL can point somewhere else, e.g. an R2 bucket; update the CSP
+ * `connect-src` in public/_headers and the privacy page if you do.
  */
 export const PINNED_MODEL_COMMIT = "b703cc4d45acb2fd6efa0f1de1abc2c6d2938730";
-const DEFAULT_BASE_URL = `https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/${PINNED_MODEL_COMMIT}`;
+/** Where scripts/fetch-models.mjs downloads the pinned files from at build time. */
+export const UPSTREAM_MODEL_BASE_URL = `https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/${PINNED_MODEL_COMMIT}`;
+const DEFAULT_BASE_URL = `${import.meta.env.BASE_URL}models/${PINNED_MODEL_COMMIT}`;
 const BASE_URL = (import.meta.env.VITE_MODEL_MIRROR_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
 
 export type ModelPackId =

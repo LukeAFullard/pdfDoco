@@ -53,6 +53,10 @@ async function canvasToWebpOrJpeg(
   return { bytes: new Uint8Array(await jpg.arrayBuffer()), mime: "image/jpeg" };
 }
 
+
+/** Thrown when the user stops an export from the redaction leak prompt. */
+class ExportCancelled extends Error {}
+
 export function FlipbookModal({
   group,
   sources,
@@ -73,6 +77,12 @@ export function FlipbookModal({
   const [singleFile, setSingleFile] = useState(false);
   const [hostingUrl, setHostingUrl] = useState("");
   const [isExporting, setIsExporting] = useState(false);
+  // Set while an export waits for the user: the bundled PDF's redaction check found the
+  // redacted words still readable elsewhere in the document.
+  const [leakPrompt, setLeakPrompt] = useState<{
+    matches: Array<{ text: string; pages: number[] }>;
+    resolve: (includeAnyway: boolean) => void;
+  } | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   // Preview images are rendered once per page; text and links (which arrive later, after
   // text extraction) are merged in separately so they don't trigger a re-render.
@@ -178,6 +188,25 @@ export function FlipbookModal({
   const previewFrameRef = useRef<HTMLIFrameElement>(null);
   const previewPageRef = useRef(1);
   const previewViewRef = useRef<"auto" | "single" | "double">("auto");
+  // Messages from the isolated preview: the page being read (so an update reopens there)
+  // and any Esc the player didn't use, which closes the builder.
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.source !== previewFrameRef.current?.contentWindow) return;
+      const data = ev.data as { source?: string; type?: string; detail?: { page?: unknown; view?: unknown } };
+      if (data?.source !== "pdfdoco-flipbook") return;
+      if (data.type === "escape") {
+        dialogRef.current?.close();
+      } else if (data.type === "page") {
+        const page = data.detail?.page;
+        const view = data.detail?.view;
+        if (typeof page === "number" && page >= 1) previewPageRef.current = Math.floor(page);
+        if (view === "single" || view === "double" || view === "auto") previewViewRef.current = view;
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
   const previewWrittenRef = useRef(false);
   useEffect(() => {
     const frame = previewFrameRef.current;
@@ -307,8 +336,18 @@ export function FlipbookModal({
                   }
                 );
                 if (res.check.status === "elsewhere") {
+                  // Same rule as a normal redacted download: stop and ask before publishing it
+                  const matches = res.check.matches;
+                  setProgress("Waiting for your choice...");
+                  const includeAnyway = await new Promise<boolean>((resolve) =>
+                    setLeakPrompt({ matches, resolve })
+                  );
+                  setLeakPrompt(null);
+                  if (!includeAnyway) throw new ExportCancelled();
+                  setProgress("Building flipbook...");
+                } else if (res.check.status === "unverifiable") {
                   onToast(
-                    "Note: redacted text still appears unredacted on other pages inside the bundled PDF.",
+                    "The bundled PDF couldn't be checked for leftover redacted text (no readable text under the boxes, e.g. a scan without OCR).",
                     "warning"
                   );
                 }
@@ -328,7 +367,11 @@ export function FlipbookModal({
       onExported?.();
       onToast(`Exported ${bundle.filename}`, "success");
     } catch (err: unknown) {
-      onToast(`Flipbook export failed: ${(err as Error)?.message ?? "Unknown error"}`, "error");
+      if (err instanceof ExportCancelled) {
+        onToast("Flipbook not exported. Redact the remaining matches, or turn off the PDF button.", "info");
+      } else {
+        onToast(`Flipbook export failed: ${(err as Error)?.message ?? "Unknown error"}`, "error");
+      }
     } finally {
       setIsExporting(false);
       setProgress(null);
@@ -361,28 +404,14 @@ export function FlipbookModal({
         <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
           {/* Live interactive preview (same page-flip player as exported bundle) */}
           <div className="relative flex-1 bg-page">
+            {/* No allow-same-origin: the preview runs isolated from the app and its storage,
+                and talks back only through postMessage (see the effect above). */}
             <iframe
               ref={previewFrameRef}
               title="Flipbook live preview"
-              sandbox="allow-scripts allow-same-origin"
+              sandbox="allow-scripts"
               allow="fullscreen"
               className={`block h-full w-full border-0 ${previewPages.length === 0 ? "hidden" : ""}`}
-              onLoad={(e) => {
-                const win = e.currentTarget.contentWindow;
-                // After a click in the preview, key presses go to the iframe; pass Esc
-                // back up so it still closes the builder, unless the player used it
-                // (closing a panel, clearing search, leaving zoom).
-                win?.addEventListener("keydown", (ev) => {
-                  if (ev.key === "Escape" && !ev.defaultPrevented) dialogRef.current?.close();
-                });
-                win?.addEventListener("flipbook:page", (ev) => {
-                  const detail = (ev as CustomEvent<{ page: number; view: string }>).detail;
-                  if (detail?.page) previewPageRef.current = detail.page;
-                  if (detail?.view === "single" || detail?.view === "double" || detail?.view === "auto") {
-                    previewViewRef.current = detail.view;
-                  }
-                });
-              }}
             />
             {previewPages.length === 0 && (
               <div className="flex h-full items-center justify-center text-xs text-ink-soft">
@@ -503,6 +532,41 @@ export function FlipbookModal({
               </div>
             )}
 
+            {leakPrompt && (
+              <div
+                role="alert"
+                className="space-y-2 rounded-control border border-near/30 bg-near-bg px-2.5 py-2 text-[11px] text-near"
+              >
+                <p className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Redacted words are still readable elsewhere in this document, so the bundled PDF
+                    (and those pages of the flipbook) would show them:{" "}
+                    {leakPrompt.matches
+                      .map((m) => `“${m.text}” on p. ${m.pages.join(", ")}`)
+                      .join("; ")}
+                    .
+                  </span>
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => leakPrompt.resolve(false)}
+                    className="rounded-control border border-near/40 bg-sheet px-2 py-1 font-medium text-ink hover:bg-page"
+                  >
+                    Cancel export
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => leakPrompt.resolve(true)}
+                    className="rounded-control border border-near/40 px-2 py-1 font-medium hover:bg-near/10"
+                  >
+                    Include PDF anyway
+                  </button>
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => void handleExport()}
@@ -514,6 +578,9 @@ export function FlipbookModal({
                 ? progress
                 : `Download ${singleFile ? "HTML" : "ZIP"} (~${formatBytesCompact(estimate.bytes)})`}
             </button>
+            <p className="text-[11px] text-ink-soft">
+              The flipbook has no tracking and loads nothing from other sites.
+            </p>
 
             <div className="mt-auto space-y-2 border-t border-line pt-3">
               <div>

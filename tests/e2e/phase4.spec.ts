@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./csp-guard";
 
 const fixture = (name: string) => join(process.cwd(), "tests/fixtures", name);
 

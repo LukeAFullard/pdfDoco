@@ -1,5 +1,6 @@
 import type { OcrLine, ParsedBlock, ParsedLitePage, SrcRect } from "../state/types";
 import type { SlanetCellOut } from "../workers/ml.worker";
+import { csvCell } from "../util/csv";
 
 export type TableFormat = "csv" | "markdown" | "latex" | "html";
 
@@ -318,15 +319,8 @@ export function mergeSlanetCellsWithWords(
 // Strict formatters: CSV (RFC 4180), Markdown, LaTeX (booktabs), HTML
 // ---------------------------------------------------------------------------
 
-function csvEscape(cell: string): string {
-  if (/[",\r\n]/.test(cell)) {
-    return `"${cell.replace(/"/g, '""')}"`;
-  }
-  return cell;
-}
-
 export function formatTableCsv(table: EditableTable): string {
-  return table.rows.map((row) => row.map(csvEscape).join(",")).join("\n");
+  return table.rows.map((row) => row.map((cell) => csvCell(cell)).join(",")).join("\n");
 }
 
 function mdEscape(cell: string): string {

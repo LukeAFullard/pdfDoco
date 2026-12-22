@@ -92,9 +92,10 @@ export function ModelConsentModal({ packId, onReady, onCancel }: ModelConsentMod
           <p className="flex items-start gap-2 text-[11px]">
             <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fits" />
             <span>
-              Downloaded once and cached offline in your browser. Your PDFs and images{" "}
-              <strong className="text-ink">never leave your device</strong>. You can clear cached
-              models anytime in Privacy &amp; Licenses.
+              Downloaded once from pdfDoco&rsquo;s own site (no other company is involved) and
+              kept in your browser for offline use. Your PDFs and images{" "}
+              <strong className="text-ink">never leave your device</strong>. You can delete
+              downloaded models any time under Privacy &amp; licenses.
             </span>
           </p>
 

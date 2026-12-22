@@ -214,4 +214,19 @@ describe("autosave (4.4b Opt-in IndexedDB Persistence)", () => {
     await clearSavedWorkspace();
     expect(await loadSavedWorkspaceSummary()).toBeNull();
   });
+
+  it("stores nothing on a normal visit and removes an empty database left by older versions", async () => {
+    const names = async () => (await indexedDB.databases()).map((d) => d.name);
+    // Saving is off and nothing was saved: checking for a workspace must not create one
+    await clearSavedWorkspace();
+    expect(await names()).not.toContain("pdfdoco");
+    expect(await loadSavedWorkspaceSummary()).toBeNull();
+    expect(await names()).not.toContain("pdfdoco");
+
+    // An empty database from an earlier version is deleted on the next check
+    (await openAutosaveDb()).close();
+    expect(await names()).toContain("pdfdoco");
+    expect(await loadSavedWorkspaceSummary()).toBeNull();
+    expect(await names()).not.toContain("pdfdoco");
+  });
 });

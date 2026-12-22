@@ -10,7 +10,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { ChevronsDownUp, ChevronsUpDown, Scissors, ZoomIn, ZoomOut } from "lucide-react";
 import { GroupHeader } from "./GroupHeader";
 import { PageCard } from "./PageCard";
@@ -313,13 +313,18 @@ export function OrganizerCanvas({
   const totalPages = groups.reduce((n, g) => n + g.pages.length, 0);
   const allCollapsed = groups.length > 0 && groups.every((g) => collapsedSet.has(g.id));
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(THUMB_SIZE_KEY, String(thumbSize));
-    } catch {
-      // ignore
-    }
-  }, [thumbSize]);
+  // Remembered only when the user changes it, so nothing is stored by default
+  const changeThumbSize = useCallback((update: (v: number) => number) => {
+    setThumbSize((v) => {
+      const next = Math.min(THUMB_MAX, Math.max(THUMB_MIN, update(v)));
+      try {
+        localStorage.setItem(THUMB_SIZE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const closeMenu = useCallback(() => setMenu(null), []);
   const menuPage = menu
@@ -442,7 +447,7 @@ export function OrganizerCanvas({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setThumbSize((v) => Math.max(THUMB_MIN, v - 30))}
+              onClick={() => changeThumbSize((v) => v - 30)}
               aria-label="Smaller thumbnails"
               title="Smaller thumbnails"
               className="rounded-control p-1 hover:bg-cobalt-subtle hover:text-ink"
@@ -455,13 +460,16 @@ export function OrganizerCanvas({
               max={THUMB_MAX}
               step={10}
               value={thumbSize}
-              onChange={(e) => setThumbSize(Number(e.target.value))}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                changeThumbSize(() => n);
+              }}
               aria-label="Thumbnail size"
               className="h-1 w-24 cursor-pointer accent-cobalt sm:w-32"
             />
             <button
               type="button"
-              onClick={() => setThumbSize((v) => Math.min(THUMB_MAX, v + 30))}
+              onClick={() => changeThumbSize((v) => v + 30)}
               aria-label="Larger thumbnails"
               title="Larger thumbnails"
               className="rounded-control p-1 hover:bg-cobalt-subtle hover:text-ink"

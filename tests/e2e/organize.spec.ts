@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./csp-guard";
 
 function trackErrors(page: Page) {
   const errors: string[] = [];
@@ -169,6 +170,33 @@ test.describe("pdfDoco organizer", () => {
     await pageNumber.press("Enter");
     await expect(pageNumber).toHaveValue("4–5");
 
+    // The preview is sandboxed away from the app (no same-origin access), so it tells the
+    // builder about Esc by message: with nothing to undo inside the book, Esc closes it
+    await expect(page.locator('iframe[title="Flipbook live preview"]')).toHaveAttribute("sandbox", "allow-scripts");
+    await pageNumber.click();
+    await page.keyboard.press("Escape"); // first leaves the page box
+    await expect(pageNumber).not.toBeFocused();
+    await expect(page.locator("dialog[open]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+
     expect(tracked.errors).toEqual([]);
+  });
+
+  test("privacy and terms pages are linked from the landing page and the app", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("contentinfo").getByRole("link", { name: "Privacy" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "hello@timedoco.com" })).toBeVisible();
+    await page.getByRole("contentinfo").getByRole("link", { name: "Terms" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Terms of use" })).toBeVisible();
+    const licences = await page.request.get("/third-party-licenses.txt");
+    expect(licences.ok()).toBe(true);
+    expect(await licences.text()).toContain("pdfjs-dist");
+
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Privacy & licenses" }).first().click();
+    await expect(page.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy/");
+    await expect(page.getByRole("link", { name: "Full licence texts" })).toHaveAttribute("href", "/third-party-licenses.txt");
   });
 });

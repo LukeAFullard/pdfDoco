@@ -396,8 +396,18 @@ export function buildFlipbookJs(): string {
   // For pages that embed the book and want to follow along (pdfDoco's preview uses it to
   // reopen at the same place after an update)
   function announce() {
+    var detail = { page: current + 1, total: total, view: viewMode };
     try {
-      window.dispatchEvent(new CustomEvent("flipbook:page", { detail: { page: current + 1, total: total, view: viewMode } }));
+      window.dispatchEvent(new CustomEvent("flipbook:page", { detail: detail }));
+    } catch (_) {}
+    tellParent("page", detail);
+  }
+  // pdfDoco's preview runs the book in an isolated frame, so it can't listen to this window;
+  // tell the embedding page by message instead. Only page numbers and key presses are sent.
+  function tellParent(type, detail) {
+    if (window.parent === window) return;
+    try {
+      window.parent.postMessage({ source: "pdfdoco-flipbook", type: type, detail: detail }, "*");
     } catch (_) {}
   }
   function scrollThumbIntoView(btn) {
@@ -966,6 +976,11 @@ export function buildFlipbookJs(): string {
       else handled = false;
     } else handled = false;
     if (handled) e.preventDefault();
+  });
+  // An Esc the book didn't use (no panel to close, zoom or search to clear) is the embedding
+  // page's to handle, e.g. closing pdfDoco's builder
+  window.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !e.defaultPrevented) tellParent("escape", null);
   });
 
   window.addEventListener("hashchange", function () {

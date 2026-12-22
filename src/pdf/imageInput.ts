@@ -1,5 +1,6 @@
 import type { SourceFile } from "../state/types";
 import { makeId } from "../state/workspaceReducer";
+import { stripJpegMetadata } from "../xray/jpegSegments";
 
 const MAX_PAGE_WIDTH_PT = 595.28; // A4 width in points
 
@@ -167,6 +168,9 @@ export async function ingestImageFile(file: File): Promise<ImageIngestResult> {
     }
 
     bitmap.close();
+    // Photos carry camera make, time and often GPS position in EXIF/XMP/IPTC segments.
+    // Drop them losslessly so they never reach a download (orientation was applied above).
+    if (isJpeg && outBytes === rawBytes) outBytes = stripJpegMetadata(rawBytes);
     const size = computePageSizePt(pixelW, pixelH);
     return {
       status: "ok",
