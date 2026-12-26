@@ -98,9 +98,16 @@ export function PageCard({
     return () => observer.disconnect();
   }, []);
 
-  // Image source URL (for dropped PNG/JPG/WebP pages when not using Clean Scan)
+  const hasFillSignOverlay =
+    (page.fillItems?.length ?? 0) > 0 ||
+    Boolean(page.formValues && Object.keys(page.formValues).length > 0);
+  const isSigned = Boolean(
+    page.fillItems?.some((it) => it.kind === "signature-vector" || it.kind === "signature-image")
+  );
+
+  // Image source URL (for dropped PNG/JPG/WebP pages when not using Clean Scan or Fill & Sign)
   useEffect(() => {
-    if (source.kind !== "image" || page.cleanScan || !inView) {
+    if (source.kind !== "image" || page.cleanScan || hasFillSignOverlay || !inView) {
       setImgUrl(null);
       return;
     }
@@ -110,11 +117,11 @@ export function PageCard({
     const url = URL.createObjectURL(blob);
     setImgUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [source, page.cleanScan, inView]);
+  }, [source, page.cleanScan, hasFillSignOverlay, inView]);
 
-  // Unified thumbnail rendering (applies Clean Scan, Smart Crop, and Rotation)
+  // Unified thumbnail rendering (applies Clean Scan, Smart Crop, Rotation, and Fill & Sign)
   useEffect(() => {
-    if ((source.kind !== "pdf" && !page.cleanScan) || !inView) return;
+    if ((source.kind !== "pdf" && !page.cleanScan && !hasFillSignOverlay) || !inView) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
@@ -129,7 +136,7 @@ export function PageCard({
     return () => {
       cancelled = true;
     };
-  }, [source, page, inView, renderWidth]);
+  }, [source, page, hasFillSignOverlay, inView, renderWidth]);
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -187,7 +194,7 @@ export function PageCard({
         className="relative flex w-full items-center justify-center overflow-hidden rounded-[4px] border border-line/70 bg-white"
         style={{ aspectRatio, maxHeight: `${Math.round(thumbSize * 1.5)}px` }}
       >
-        {source.kind === "pdf" || page.cleanScan ? (
+        {source.kind === "pdf" || page.cleanScan || hasFillSignOverlay ? (
           <canvas ref={canvasRef} className="h-full w-full object-contain" />
         ) : imgUrl ? (
           <img
@@ -345,6 +352,7 @@ export function PageCard({
           </span>
         </div>
         <span className="tabular truncate font-mono text-[10px] text-ink-soft" title={source.name}>
+          {isSigned ? "signed " : hasFillSignOverlay ? "filled " : ""}
           {page.redactions.length > 0 ? "redact " : ""}
           {page.cleanScan ? "clean " : ""}
           {page.crop ? "cropped " : ""}

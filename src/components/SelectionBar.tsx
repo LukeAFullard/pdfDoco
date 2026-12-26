@@ -1,6 +1,7 @@
 import {
   Crop,
   FolderPlus,
+  PenTool,
   RotateCcw,
   RotateCw,
   ScanText,
@@ -17,6 +18,7 @@ interface SelectionBarProps {
   hasScans: boolean;
   onRotateLeft: () => void;
   onRotateRight: () => void;
+  onFillSign: () => void;
   onMagicCopy: () => void;
   onCrop: () => void;
   onRedact: () => void;
@@ -32,6 +34,7 @@ export function SelectionBar({
   hasScans,
   onRotateLeft,
   onRotateRight,
+  onFillSign,
   onMagicCopy,
   onCrop,
   onRedact,
@@ -48,7 +51,7 @@ export function SelectionBar({
       aria-label="Selected pages actions"
       className={`fixed bottom-4 z-40 flex max-w-[calc(100vw-16px)] -translate-x-1/2 ${
         besideSheet ? "left-1/2 lg:left-[calc((100%-380px)/2)] lg:max-w-[calc(100vw-396px)]" : "left-1/2"
-      } items-center gap-0.5 rounded-panel border border-line bg-sheet px-1.5 py-1.5 shadow-lg sm:bottom-5 sm:gap-1 sm:px-2.5`}
+      } items-center gap-0.5 rounded-panel border border-line bg-sheet px-1 py-1.5 shadow-lg sm:bottom-5 sm:gap-1 sm:px-2.5`}
     >
       <span className="tabular whitespace-nowrap px-1.5 font-mono text-xs font-semibold text-ink sm:px-2">
         {count}
@@ -57,10 +60,20 @@ export function SelectionBar({
       <span className="mx-0.5 h-4 w-px bg-line sm:mx-1" aria-hidden="true" />
       <button
         type="button"
+        onClick={onFillSign}
+        title="Fill forms and sign page (S)"
+        aria-label="Fill & Sign"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-1.5 sm:px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+      >
+        <PenTool className="h-3.5 w-3.5" />
+        <span className="hidden md:inline">Sign</span>
+      </button>
+      <button
+        type="button"
         onClick={onMagicCopy}
         title="Magic Copy: copy text, tables, equations or images (M)"
         aria-label="Magic Copy"
-        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-1.5 sm:px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <ScanText className="h-3.5 w-3.5" />
         <span className="hidden md:inline">Magic Copy</span>
@@ -70,7 +83,7 @@ export function SelectionBar({
         onClick={onCrop}
         title="Smart crop selected pages (C)"
         aria-label="Crop"
-        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-1.5 sm:px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <Crop className="h-3.5 w-3.5" />
         <span className="hidden md:inline">Crop</span>
@@ -80,7 +93,7 @@ export function SelectionBar({
         onClick={onRedact}
         title="Black out text or areas for good"
         aria-label="Redact"
-        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-1.5 sm:px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
       >
         <Square className="h-3.5 w-3.5" />
         <span className="hidden md:inline">Redact</span>

@@ -5,6 +5,7 @@ import {
   Crop,
   Eye,
   Minus,
+  PenTool,
   Plus,
   RotateCcw,
   RotateCw,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
 import { srcToView, totalRotation, visiblePageSize } from "../pdf/coords";
+import { FillSignView } from "./FillSignView";
 import { MagicCopyView } from "./MagicCopyView";
 import { SmartCropView } from "./SmartCropView";
 import { RedactView } from "./RedactView";
@@ -25,11 +27,13 @@ import { isNativeDialogOpen } from "./useNativeDialog";
 import { usePinchZoom } from "./usePinchZoom";
 import { toExactArrayBuffer } from "../util/bytes";
 import type { CleanScanExportRaster } from "../pdf/exportPdf";
+import type { SavedSignature } from "../state/signatureStore";
 import type {
   CleanOptions,
   CleanScanSpec,
   CropInsetsPt,
   DocGroup,
+  FillSignItem,
   PageRef,
   SourceFile,
   SrcRect,
@@ -37,10 +41,11 @@ import type {
   ToastTone,
 } from "../state/types";
 
-export type StudioMode = "preview" | "magic-copy" | "crop" | "redact" | "clean-scan";
+export type StudioMode = "preview" | "fill-sign" | "magic-copy" | "crop" | "redact" | "clean-scan";
 
 const MODES: Array<{ id: StudioMode; label: string; short: string; Icon: LucideIcon; title?: string }> = [
-  { id: "preview", label: "Preview", short: "Preview", Icon: Eye },
+  { id: "preview", label: "Preview", short: "View", Icon: Eye },
+  { id: "fill-sign", label: "Fill & Sign", short: "Sign", Icon: PenTool, title: "Fill & Sign (S)" },
   { id: "magic-copy", label: "Magic Copy", short: "Copy", Icon: ScanText, title: "Magic Copy (M)" },
   { id: "crop", label: "Smart Crop", short: "Crop", Icon: Crop },
   { id: "redact", label: "Redact", short: "Redact", Icon: Square },
@@ -70,6 +75,7 @@ interface QuickPeekModalProps {
   mode: StudioMode;
   sources: Record<string, SourceFile>;
   selectedIds: string[];
+  signatures: SavedSignature[];
   highlightRects?: SrcRect[];
   stamps?: StampSpec;
   smallerFile?: boolean;
@@ -84,6 +90,19 @@ interface QuickPeekModalProps {
   onAddRedactionsBatch: (items: Array<{ pageId: string; rect: SrcRect }>) => void;
   onUpdateRedaction: (pageId: string, index: number, rect: SrcRect) => void;
   onDeleteRedaction: (pageId: string, index: number) => void;
+  onSaveSignature: (sig: SavedSignature, remember: boolean) => void;
+  onDeleteSignature: (id: string) => void;
+  onAddFillItem: (pageId: string, item: FillSignItem) => void;
+  onUpdateFillItem: (
+    pageId: string,
+    itemId: string,
+    patch: Partial<FillSignItem>,
+    recordHistory?: boolean
+  ) => void;
+  onDeleteFillItem: (pageId: string, itemId: string) => void;
+  onSetFormValue: (groupId: string, sourceId: string, fieldName: string, value: string | boolean) => void;
+  onSetKeepFormFieldsEditable: (groupId: string, keepEditable: boolean) => void;
+  onDownloadGroup?: (group: DocGroup, filename: string) => void;
   onApplyCleanScan: (
     pageIds: string[],
     opts: { preset: CleanScanSpec["preset"]; deskew: boolean; angleByPageId?: Record<string, number>; clear?: boolean }
@@ -104,6 +123,7 @@ export function QuickPeekModal({
   mode,
   sources,
   selectedIds,
+  signatures,
   highlightRects,
   stamps,
   smallerFile,
@@ -118,6 +138,14 @@ export function QuickPeekModal({
   onAddRedactionsBatch,
   onUpdateRedaction,
   onDeleteRedaction,
+  onSaveSignature,
+  onDeleteSignature,
+  onAddFillItem,
+  onUpdateFillItem,
+  onDeleteFillItem,
+  onSetFormValue,
+  onSetKeepFormFieldsEditable,
+  onDownloadGroup,
   onApplyCleanScan,
   onMakeSearchable,
   onEnsureSourcesParsed,
@@ -139,6 +167,11 @@ export function QuickPeekModal({
   const entry = pages[activeIndex];
   const source = entry ? sources[entry.page.sourceId] : undefined;
   const activeGroup = entry ? groups.find((g) => g.id === entry.groupId) : undefined;
+  const hasFillSignOverlay = Boolean(
+    entry &&
+      ((entry.page.fillItems?.length ?? 0) > 0 ||
+        (entry.page.formValues && Object.keys(entry.page.formValues).length > 0))
+  );
 
   const groupPages = useMemo(() => {
     if (!entry) return [];
@@ -183,6 +216,8 @@ export function QuickPeekModal({
         setZoom((z) => z - 0.25);
       } else if (e.key.toLowerCase() === "m") {
         onChangeMode(mode === "magic-copy" ? "preview" : "magic-copy");
+      } else if (e.key.toLowerCase() === "s") {
+        onChangeMode(mode === "fill-sign" ? "preview" : "fill-sign");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -190,7 +225,14 @@ export function QuickPeekModal({
   }, [activeIndex, pages.length, mode, onChangeIndex, onChangeMode]);
 
   useEffect(() => {
-    if (mode !== "preview" || !entry || !source || source.kind !== "image" || entry.page.cleanScan) {
+    if (
+      mode !== "preview" ||
+      !entry ||
+      !source ||
+      source.kind !== "image" ||
+      entry.page.cleanScan ||
+      hasFillSignOverlay
+    ) {
       setImgUrl(null);
       return;
     }
@@ -200,11 +242,11 @@ export function QuickPeekModal({
     const url = URL.createObjectURL(blob);
     setImgUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [mode, entry, source]);
+  }, [mode, entry, source, hasFillSignOverlay]);
 
   useEffect(() => {
     if (mode !== "preview" || !entry || !source) return;
-    if (source.kind !== "pdf" && !entry.page.cleanScan) return;
+    if (source.kind !== "pdf" && !entry.page.cleanScan && !hasFillSignOverlay) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
@@ -219,7 +261,7 @@ export function QuickPeekModal({
     return () => {
       cancelled = true;
     };
-  }, [mode, entry, source, zoom]);
+  }, [mode, entry, source, zoom, hasFillSignOverlay]);
 
   if (!entry || !source) return null;
 
@@ -279,12 +321,12 @@ export function QuickPeekModal({
               aria-pressed={mode === id}
               aria-label={label}
               title={title}
-              className={`inline-flex h-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-[3px] px-1 text-[11px] font-medium transition-colors sm:h-8 sm:flex-row sm:gap-1 sm:px-2.5 sm:text-xs lg:h-7 lg:flex-none ${
+              className={`inline-flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[3px] px-0.5 text-[10px] font-medium transition-colors sm:h-8 sm:flex-row sm:gap-1 sm:px-2.5 sm:text-xs lg:h-7 lg:flex-none ${
                 mode === id ? "bg-sheet text-ink shadow-sm" : "text-ink-soft hover:text-ink"
               }`}
             >
-              <Icon className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-              <span className="sm:hidden">{short}</span>
+              <Icon className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
+              <span className="truncate sm:hidden">{short}</span>
               <span className="hidden sm:inline">{label}</span>
             </button>
           ))}
@@ -386,7 +428,7 @@ export function QuickPeekModal({
                 aspectRatio: `${visSize.width} / ${visSize.height}`,
               }}
             >
-              {source.kind === "pdf" || entry.page.cleanScan ? (
+              {source.kind === "pdf" || entry.page.cleanScan || hasFillSignOverlay ? (
                 <canvas ref={canvasRef} className="block h-full w-full" />
               ) : imgUrl ? (
                 <img
@@ -490,6 +532,31 @@ export function QuickPeekModal({
               })()}
             </div>
           </div>
+        )}
+
+        {mode === "fill-sign" && activeGroup && (
+          <FillSignView
+            page={entry.page}
+            group={activeGroup}
+            sources={sources}
+            zoom={zoom}
+            signatures={signatures}
+            stamps={stamps}
+            smallerFile={smallerFile}
+            cleanOnExport={cleanOnExport}
+            onExported={onExported}
+            onRenderCleanScan={onRenderCleanScan}
+            onEnsureSourcesParsed={onEnsureSourcesParsed}
+            onSaveSignature={onSaveSignature}
+            onDeleteSignature={onDeleteSignature}
+            onAddFillItem={onAddFillItem}
+            onUpdateFillItem={onUpdateFillItem}
+            onDeleteFillItem={onDeleteFillItem}
+            onSetFormValue={onSetFormValue}
+            onSetKeepFormFieldsEditable={onSetKeepFormFieldsEditable}
+            onDownloadGroup={onDownloadGroup}
+            onToast={onToast}
+          />
         )}
 
         {mode === "magic-copy" && (

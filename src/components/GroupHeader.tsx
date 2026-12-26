@@ -31,6 +31,7 @@ interface GroupHeaderProps {
   onOpenCleanScan: () => void;
   onMakeSearchable: () => void;
   onOpenXRay: () => void;
+  onOpenFillSign?: () => void;
   onRemove: () => void;
 }
 
@@ -54,6 +55,7 @@ export function GroupHeader({
   onOpenCleanScan,
   onMakeSearchable,
   onOpenXRay,
+  onOpenFillSign,
   onRemove,
 }: GroupHeaderProps) {
   const [editing, setEditing] = useState(false);
@@ -169,11 +171,21 @@ export function GroupHeader({
             Signed PDF. Editing will invalidate the signature.
           </span>
         )}
-        {hasForm && (
-          <span className="rounded-control bg-cobalt-subtle px-1.5 py-0.5 text-[11px] text-cobalt">
-            Fillable form
-          </span>
-        )}
+        {hasForm &&
+          (onOpenFillSign ? (
+            <button
+              type="button"
+              onClick={onOpenFillSign}
+              title="Open Fill & Sign to complete this form"
+              className="rounded-control bg-cobalt-subtle px-1.5 py-0.5 text-[11px] font-medium text-cobalt hover:bg-cobalt/20"
+            >
+              Fillable form
+            </button>
+          ) : (
+            <span className="rounded-control bg-cobalt-subtle px-1.5 py-0.5 text-[11px] text-cobalt">
+              Fillable form
+            </span>
+          ))}
         {isEncrypted && (
           <span className="rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] text-near">
             Unlocked

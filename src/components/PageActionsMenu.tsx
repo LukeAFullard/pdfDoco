@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   Crop,
   Eye,
+  PenTool,
   RotateCcw,
   RotateCw,
   ScanText,
@@ -57,6 +58,7 @@ export function PageActionsMenu({
   const groups: Item[][] = [
     [
       { label: "Open", hint: "Space", icon: Eye, action: { kind: "tool", mode: "preview" } },
+      { label: "Fill & Sign", hint: "S", icon: PenTool, action: { kind: "tool", mode: "fill-sign" } },
       { label: "Magic Copy", hint: "M", icon: ScanText, action: { kind: "tool", mode: "magic-copy" } },
       { label: "Smart Crop", hint: "C", icon: Crop, action: { kind: "tool", mode: "crop" } },
       { label: "Redact", icon: Square, action: { kind: "tool", mode: "redact" } },

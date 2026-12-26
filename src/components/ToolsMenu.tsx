@@ -5,6 +5,7 @@ import {
   Crop,
   FileMinus2,
   Hash,
+  PenTool,
   Save,
   ScanText,
   ShieldAlert,
@@ -41,6 +42,7 @@ const PAGE_TOOLS: Array<{
   hint: string;
   icon: ComponentType<{ className?: string }>;
 }> = [
+  { mode: "fill-sign", label: "Fill & Sign", hint: "S", icon: PenTool },
   { mode: "magic-copy", label: "Magic Copy", hint: "M", icon: ScanText },
   { mode: "crop", label: "Smart Crop", hint: "C", icon: Crop },
   { mode: "redact", label: "Redact", hint: "", icon: Square },

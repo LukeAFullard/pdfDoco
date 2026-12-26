@@ -8,6 +8,7 @@ import {
   PDFString,
   degrees,
   type PDFFont,
+  type PDFImage,
 } from "@cantoo/pdf-lib";
 import fontkit from "@cantoo/fontkit";
 import type {
@@ -26,6 +27,12 @@ import { safeDpiForSize } from "./renderPage";
 import { verifyRedactionInWorker } from "./liteparseClient";
 import { preserveOcProperties, tagSourceOcgs } from "./ocProperties";
 import { finalizeAndSavePdf, type FinalizeReport } from "./finalizeExport";
+import {
+  applyFormValuesToPdfDoc,
+  drawPageFillSignItems,
+  groupHasFillSignEdits,
+  type FillSignPdfCaches,
+} from "./fillSignPdf";
 import {
   collectOutlineItems,
   flattenWidgetAnnotations,
@@ -608,7 +615,11 @@ export async function exportGroupWithRedactions(
   const isMultiPdfMerge = distinctPdfSources.size > 1;
 
   // Pre-batch copyPages() per PDF source for all UNTOUCHED lossless PDF pages
+  const groupHasEdits = groupHasFillSignEdits(group);
+  const shouldFlattenForms = groupHasEdits && !group.keepFormFieldsEditable;
+  const fillSignCaches: FillSignPdfCaches = { images: new Map<Uint8Array, PDFImage>() };
   const untouchedIndicesBySource = new Map<string, number[]>();
+  const formValuesBySource = new Map<string, Record<string, string | boolean>>();
   for (const pageRef of group.pages) {
     const src = sources[pageRef.sourceId];
     if (!src) continue;
@@ -622,6 +633,11 @@ export async function exportGroupWithRedactions(
     const list = untouchedIndicesBySource.get(src.id) ?? [];
     list.push(pageRef.sourcePageIndex);
     untouchedIndicesBySource.set(src.id, list);
+    if (pageRef.formValues) {
+      const merged = formValuesBySource.get(src.id) ?? {};
+      Object.assign(merged, pageRef.formValues);
+      formValuesBySource.set(src.id, merged);
+    }
   }
 
   const copiedQueues = new Map<string, ReturnType<PDFDocument["getPages"]>>();
@@ -633,6 +649,10 @@ export async function exportGroupWithRedactions(
       ignoreEncryption: false,
       updateMetadata: false,
     });
+    const fv = formValuesBySource.get(sourceId) ?? {};
+    if (Object.keys(fv).length > 0 || shouldFlattenForms) {
+      await applyFormValuesToPdfDoc(srcDoc, fv, shouldFlattenForms, unicodeFontBytes);
+    }
     loadedPdfs.set(sourceId, srcDoc);
     tagSourceOcgs(srcDoc, sourceId);
     copiedQueues.set(sourceId, await out.copyPages(srcDoc, indices));
@@ -762,6 +782,14 @@ export async function exportGroupWithRedactions(
       }
       const finalRot = totalRotation(geom.intrinsicRotation, pageRef.rotation);
       if (finalRot !== 0) outPage.setRotation(degrees(finalRot));
+      await drawPageFillSignItems(
+        out,
+        outPage,
+        pageRef,
+        { ...geom, box: { x: 0, y: 0, width: geom.box.width, height: geom.box.height } },
+        fillSignCaches,
+        unicodeFontBytes
+      );
       continue;
     }
 
@@ -792,6 +820,7 @@ export async function exportGroupWithRedactions(
         outPage.setCropBox(cropBox.x, cropBox.y, cropBox.width, cropBox.height);
       }
       if (pageRef.rotation !== 0) outPage.setRotation(degrees(pageRef.rotation));
+      await drawPageFillSignItems(out, outPage, pageRef, geom, fillSignCaches, unicodeFontBytes);
       continue;
     }
 
@@ -824,6 +853,7 @@ export async function exportGroupWithRedactions(
     }
     const finalRot = totalRotation(geom.intrinsicRotation, pageRef.rotation);
     copied.setRotation(degrees(finalRot));
+    await drawPageFillSignItems(out, copied, pageRef, geom, fillSignCaches, unicodeFontBytes);
   }
 
   // Rebuild AcroForms on untouched pages (with /DA, /DR, /CO & nested /Parent chains)

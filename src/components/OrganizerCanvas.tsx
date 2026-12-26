@@ -212,6 +212,9 @@ function SortableGroup({
         }}
         onMakeSearchable={() => onMakeSearchable(group.id)}
         onOpenXRay={() => onOpenXRay(group.id)}
+        onOpenFillSign={() => {
+          if (group.pages[0]) onOpenPageTool(group.pages[0].id, "fill-sign");
+        }}
         onRemove={() => onRemoveGroup(group.id)}
       />
 

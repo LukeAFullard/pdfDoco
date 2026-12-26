@@ -215,11 +215,28 @@ export async function saveWorkspaceSnapshot(
     groups: groups.map((g) => ({
       ...g,
       docInfo: g.docInfo ? { ...g.docInfo } : undefined,
+      keepFormFieldsEditable: g.keepFormFieldsEditable,
       pages: g.pages.map((p) => ({
         ...p,
         cleanScan: p.cleanScan ? { ...p.cleanScan } : undefined,
         redactions: p.redactions.map((r) => ({ ...r })),
         ocrOverlay: p.ocrOverlay ? p.ocrOverlay.map((l) => ({ ...l, bbox: { ...l.bbox } })) : undefined,
+        fillItems: p.fillItems
+          ? p.fillItems.map((it) =>
+              it.kind === "signature-vector"
+                ? {
+                    ...it,
+                    rect: { ...it.rect },
+                    strokes: it.strokes.map((s) => ({
+                      points: s.points.map((pt) => ({ ...pt })),
+                    })),
+                  }
+                : it.kind === "signature-image"
+                  ? { ...it, rect: { ...it.rect }, pngBytes: it.pngBytes.slice() }
+                  : { ...it, rect: { ...it.rect } }
+            )
+          : undefined,
+        formValues: p.formValues ? { ...p.formValues } : undefined,
       })),
     })),
     stamps: stamps ? { ...stamps } : undefined,

@@ -6,6 +6,7 @@ import { normalizeRotation, pdfToSrc, totalRotation, insetsToCropBox } from "./c
 import type {
   CropInsetsPt,
   FormWidgetInfo,
+  InteractiveFormWidget,
   LinkAnnotationInfo,
   OutlineNode,
   PdfBox,
@@ -30,6 +31,7 @@ export type PdfLoadResult =
       outline: OutlineNode[];
       links: LinkAnnotationInfo[][];
       formWidgets: FormWidgetInfo[][];
+      formFields: InteractiveFormWidget[][];
       docInfo?: SourceDocInfo;
       hasForm: boolean;
       signatureCount: number;
@@ -123,6 +125,7 @@ export async function loadPdfMetadata(
     const pages: SourcePageGeom[] = [];
     const links: LinkAnnotationInfo[][] = [];
     const formWidgets: Array<Array<{ rect: SrcRect; value: string }>> = [];
+    const formFields: InteractiveFormWidget[][] = [];
     let hasForm = false;
     let signatureCount = 0;
 
@@ -136,6 +139,7 @@ export async function loadPdfMetadata(
       const annots = await page.getAnnotations();
       const pageLinks: LinkAnnotationInfo[] = [];
       const pageWidgets: Array<{ rect: SrcRect; value: string }> = [];
+      const pageFields: InteractiveFormWidget[] = [];
       for (const annot of annots) {
         if (annot.subtype === "Widget") {
           hasForm = true;
@@ -143,6 +147,16 @@ export async function loadPdfMetadata(
             signatureCount++;
           }
           if (Array.isArray(annot.rect) && annot.rect.length === 4) {
+            const [wx0, wy0, wx1, wy1] = annot.rect as number[];
+            const rect = pdfToSrc(
+              {
+                x: Math.min(wx0, wx1),
+                y: Math.min(wy0, wy1),
+                width: Math.abs(wx1 - wx0),
+                height: Math.abs(wy1 - wy0),
+              },
+              box
+            );
             const rawVal = annot.fieldValue;
             const val = Array.isArray(rawVal)
               ? rawVal.filter((v): v is string => typeof v === "string").join(" ").trim()
@@ -150,17 +164,109 @@ export async function loadPdfMetadata(
                 ? rawVal.trim()
                 : "";
             if (val) {
-              const [wx0, wy0, wx1, wy1] = annot.rect as number[];
-              const rect = pdfToSrc(
-                {
-                  x: Math.min(wx0, wx1),
-                  y: Math.min(wy0, wy1),
-                  width: Math.abs(wx1 - wx0),
-                  height: Math.abs(wy1 - wy0),
-                },
-                box
-              );
               pageWidgets.push({ rect, value: val });
+            }
+
+            const fieldName =
+              typeof annot.fieldName === "string" && annot.fieldName.trim()
+                ? annot.fieldName.trim()
+                : typeof annot.id === "string"
+                  ? annot.id
+                  : `field-${i}-${pageFields.length}`;
+            const widgetId =
+              typeof annot.id === "string" && annot.id ? annot.id : `${fieldName}-${i}-${pageFields.length}`;
+            const label =
+              typeof annot.alternativeText === "string" && annot.alternativeText.trim()
+                ? annot.alternativeText.trim()
+                : undefined;
+            const readOnly = Boolean(annot.readOnly);
+
+            if (annot.fieldType === "Tx") {
+              pageFields.push({
+                id: widgetId,
+                fieldName,
+                label,
+                kind: "text",
+                rect,
+                initialValue: typeof rawVal === "string" ? rawVal : "",
+                multiLine: Boolean(annot.multiLine),
+                maxLen:
+                  typeof annot.maxLen === "number" && annot.maxLen > 0 ? annot.maxLen : undefined,
+                readOnly,
+              });
+            } else if (annot.fieldType === "Btn" && !annot.pushButton) {
+              if (annot.checkBox) {
+                const onValue =
+                  typeof annot.exportValue === "string" && annot.exportValue
+                    ? annot.exportValue
+                    : "Yes";
+                pageFields.push({
+                  id: widgetId,
+                  fieldName,
+                  label,
+                  kind: "checkbox",
+                  rect,
+                  initialValue: Boolean(rawVal && rawVal !== "Off"),
+                  onValue,
+                  readOnly,
+                });
+              } else if (annot.radioButton) {
+                const onValue =
+                  typeof annot.buttonValue === "string" ? annot.buttonValue : "";
+                pageFields.push({
+                  id: widgetId,
+                  fieldName,
+                  label,
+                  kind: "radio",
+                  rect,
+                  initialValue:
+                    typeof rawVal === "string" && rawVal !== "Off" ? rawVal : "",
+                  onValue,
+                  readOnly,
+                });
+              }
+            } else if (annot.fieldType === "Ch") {
+              const opts = Array.isArray(annot.options)
+                ? (annot.options as Array<{ exportValue?: unknown; displayValue?: unknown }>)
+                    .map((o) => {
+                      const v =
+                        typeof o?.exportValue === "string"
+                          ? o.exportValue
+                          : typeof o?.displayValue === "string"
+                            ? o.displayValue
+                            : "";
+                      const l = typeof o?.displayValue === "string" ? o.displayValue : v;
+                      return { value: v, label: l };
+                    })
+                    .filter((o) => o.value !== "" || o.label !== "")
+                : [];
+              const initial = Array.isArray(rawVal)
+                ? typeof rawVal[0] === "string"
+                  ? rawVal[0]
+                  : ""
+                : typeof rawVal === "string"
+                  ? rawVal
+                  : "";
+              pageFields.push({
+                id: widgetId,
+                fieldName,
+                label,
+                kind: "select",
+                rect,
+                initialValue: initial,
+                options: opts,
+                readOnly,
+              });
+            } else if (annot.fieldType === "Sig") {
+              pageFields.push({
+                id: widgetId,
+                fieldName,
+                label,
+                kind: "signature",
+                rect,
+                initialValue: "",
+                readOnly: readOnly || Boolean(rawVal),
+              });
             }
           }
         }
@@ -187,6 +293,7 @@ export async function loadPdfMetadata(
       }
       links.push(pageLinks);
       formWidgets.push(pageWidgets);
+      formFields.push(pageFields);
       page.cleanup();
     }
 
@@ -232,6 +339,7 @@ export async function loadPdfMetadata(
       outline,
       links,
       formWidgets,
+      formFields,
       docInfo,
       hasForm,
       signatureCount,

@@ -4,6 +4,7 @@ import type {
   CropInsetsPt,
   DocGroup,
   DocInfoEdits,
+  FillSignItem,
   OcrLine,
   PageRef,
   PageSignals,
@@ -78,6 +79,17 @@ export type WorkspaceAction =
   | { type: "ADD_REDACTIONS_BATCH"; items: Array<{ pageId: string; rect: SrcRect }> }
   | { type: "UPDATE_REDACTION"; pageId: string; index: number; rect: SrcRect }
   | { type: "DELETE_REDACTION"; pageId: string; index: number }
+  | { type: "ADD_FILL_ITEM"; pageId: string; item: FillSignItem }
+  | { type: "UPDATE_FILL_ITEM"; pageId: string; itemId: string; patch: Partial<FillSignItem>; recordHistory?: boolean }
+  | { type: "DELETE_FILL_ITEM"; pageId: string; itemId: string }
+  | {
+      type: "SET_FORM_VALUE";
+      groupId: string;
+      sourceId: string;
+      fieldName: string;
+      value: string | boolean;
+    }
+  | { type: "SET_KEEP_FORM_FIELDS_EDITABLE"; groupId: string; keepEditable: boolean }
   | {
       type: "SET_CLEAN_SCAN";
       pageIds: string[];
@@ -131,14 +143,32 @@ export function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${(idCounter++).toString(36)}`;
 }
 
+function cloneFillItem(item: FillSignItem): FillSignItem {
+  if (item.kind === "signature-vector") {
+    return {
+      ...item,
+      rect: { ...item.rect },
+      strokes: item.strokes.map((s) => ({ points: s.points.map((pt) => ({ ...pt })) })),
+    };
+  }
+  if (item.kind === "signature-image") {
+    // Keep immutable pngBytes reference so undo snapshots do not duplicate image buffers in RAM.
+    return { ...item, rect: { ...item.rect } };
+  }
+  return { ...item, rect: { ...item.rect } };
+}
+
 function cloneGroups(groups: DocGroup[]): DocGroup[] {
   return groups.map((g) => ({
     ...g,
     docInfo: g.docInfo ? { ...g.docInfo } : undefined,
+    keepFormFieldsEditable: g.keepFormFieldsEditable,
     pages: g.pages.map((p) => ({
       ...p,
       cleanScan: p.cleanScan ? { ...p.cleanScan } : undefined,
       redactions: p.redactions.map((r) => ({ ...r })),
+      fillItems: p.fillItems ? p.fillItems.map(cloneFillItem) : undefined,
+      formValues: p.formValues ? { ...p.formValues } : undefined,
     })),
   }));
 }
@@ -507,6 +537,93 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           return { ...p, redactions: p.redactions.filter((_, i) => i !== action.index) };
         }),
       }));
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "ADD_FILL_ITEM": {
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (p.id !== action.pageId) return p;
+          changed = true;
+          return { ...p, fillItems: [...(p.fillItems ?? []), cloneFillItem(action.item)] };
+        }),
+      }));
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "UPDATE_FILL_ITEM": {
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (p.id !== action.pageId || !p.fillItems) return p;
+          const idx = p.fillItems.findIndex((it) => it.id === action.itemId);
+          if (idx === -1) return p;
+          changed = true;
+          const nextItems = p.fillItems.map((it) => {
+            if (it.id !== action.itemId) return it;
+            const merged = {
+              ...it,
+              ...action.patch,
+              rect: action.patch.rect ? { ...action.patch.rect } : { ...it.rect },
+            } as FillSignItem;
+            return cloneFillItem(merged);
+          });
+          return { ...p, fillItems: nextItems };
+        }),
+      }));
+      if (!changed) return state;
+      if (action.recordHistory === false) {
+        return { ...state, groups: nextGroups, editRevision: state.editRevision + 1 };
+      }
+      return pushHistory(state, nextGroups);
+    }
+
+    case "DELETE_FILL_ITEM": {
+      let changed = false;
+      const nextGroups = state.groups.map((g) => ({
+        ...g,
+        pages: g.pages.map((p) => {
+          if (p.id !== action.pageId || !p.fillItems) return p;
+          const nextItems = p.fillItems.filter((it) => it.id !== action.itemId);
+          if (nextItems.length === p.fillItems.length) return p;
+          changed = true;
+          return { ...p, fillItems: nextItems.length > 0 ? nextItems : undefined };
+        }),
+      }));
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "SET_FORM_VALUE": {
+      let changed = false;
+      const nextGroups = state.groups.map((g) => {
+        if (g.id !== action.groupId) return g;
+        return {
+          ...g,
+          pages: g.pages.map((p) => {
+            if (p.sourceId !== action.sourceId) return p;
+            if (p.formValues?.[action.fieldName] === action.value) return p;
+            changed = true;
+            return {
+              ...p,
+              formValues: { ...(p.formValues ?? {}), [action.fieldName]: action.value },
+            };
+          }),
+        };
+      });
+      return changed ? pushHistory(state, nextGroups) : state;
+    }
+
+    case "SET_KEEP_FORM_FIELDS_EDITABLE": {
+      let changed = false;
+      const nextGroups = state.groups.map((g) => {
+        if (g.id !== action.groupId) return g;
+        if (Boolean(g.keepFormFieldsEditable) === action.keepEditable) return g;
+        changed = true;
+        return { ...g, keepFormFieldsEditable: action.keepEditable };
+      });
       return changed ? pushHistory(state, nextGroups) : state;
     }
 
