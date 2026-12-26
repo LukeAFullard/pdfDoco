@@ -266,7 +266,7 @@ function SortableGroup({
                     }}
                     title="Split document here"
                     aria-label={`Split ${group.name} after page ${idx + 1}`}
-                    className="group/split absolute -right-3 top-1/2 z-10 flex h-8 w-3 -translate-y-1/2 items-center justify-center rounded-control text-transparent transition-all hover:w-7 hover:border hover:border-cobalt hover:bg-sheet hover:text-cobalt hover:shadow-sm focus:w-7 focus:border focus:border-cobalt focus:bg-sheet focus:text-cobalt"
+                    className="group/split absolute -right-3 top-1/2 z-10 flex h-8 w-3 -translate-y-1/2 items-center justify-center rounded-control text-transparent transition-all hover:w-7 hover:border hover:border-cobalt hover:bg-sheet hover:text-cobalt hover:shadow-sm focus:w-7 focus:border focus:border-cobalt focus:bg-sheet focus:text-cobalt coarse:hidden"
                   >
                     <Scissors className="h-3.5 w-3.5 opacity-0 transition-opacity group-hover/split:opacity-100 group-focus/split:opacity-100" />
                   </button>
@@ -342,7 +342,9 @@ export function OrganizerCanvas({
   const runMenuAction = (pageId: string, action: PageAction) => {
     if (action.kind === "tool") onOpenPageTool(pageId, action.mode);
     else if (action.kind === "rotate") onRotatePage(pageId, action.delta);
-    else onDeletePage(pageId);
+    else if (action.kind === "splitAfter") {
+      if (menuPage) onSplitGroup(menuPage.g.id, menuPage.i + 1);
+    } else onDeletePage(pageId);
   };
   const [activeDrag, setActiveDrag] = useState<{ type: "page" | "group"; id: string; count: number } | null>(
     null
@@ -493,6 +495,7 @@ export function OrganizerCanvas({
           y={menu.y}
           title={`Page ${menuPage.i + 1} · ${menuPage.g.name}`}
           isScan={menuIsScan}
+          canSplitAfter={menuPage.i < menuPage.g.pages.length - 1}
           onAction={(action) => runMenuAction(menu.pageId, action)}
           onClose={closeMenu}
         />

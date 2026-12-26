@@ -114,7 +114,13 @@ function reqPromise<T>(req: IDBRequest<T>): Promise<T> {
 function isQuotaError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const e = err as { name?: string; code?: number };
-  return e.name === "QuotaExceededError" || e.code === 22 || e.code === 1014;
+  return (
+    e.name === "QuotaExceededError" ||
+    e.name === "SecurityError" ||
+    e.name === "InvalidStateError" ||
+    e.code === 22 ||
+    e.code === 1014
+  );
 }
 
 export async function requestPersistentStorage(): Promise<boolean> {

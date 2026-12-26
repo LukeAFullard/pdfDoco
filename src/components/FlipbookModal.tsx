@@ -13,10 +13,10 @@ import {
 } from "../flipbook/flipbookBuilder";
 import { createFlipbookIndexHtml, type FlipbookPageAsset } from "../flipbook/playerTemplate";
 import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
-import { exportGroupsToPdfBytes, triggerDownload } from "../pdf/exportPdf";
+import { exportGroupsToPdfBytes, triggerDownload, type CleanScanExportRaster } from "../pdf/exportPdf";
 import { exportGroupWithRedactions } from "../pdf/exportRedacted";
 import { loadUnicodeFontBytes } from "../pdf/unicodeFont";
-import type { CleanOptions, DocGroup, SourceFile, StampSpec, ToastTone } from "../state/types";
+import type { CleanOptions, DocGroup, PageRef, SourceFile, StampSpec, ToastTone } from "../state/types";
 import { useNativeDialog } from "./useNativeDialog";
 
 interface FlipbookModalProps {
@@ -26,6 +26,7 @@ interface FlipbookModalProps {
   stamps?: StampSpec;
   cleanOnExport?: CleanOptions;
   onExported?: () => void;
+  onRenderCleanScan?: (page: PageRef, source: SourceFile) => Promise<CleanScanExportRaster>;
   onEnsureSourcesParsed?: (
     sourceIds: string[]
   ) => Promise<{ sources: Record<string, SourceFile>; failed: Array<{ name: string; error: string }> }>;
@@ -64,6 +65,7 @@ export function FlipbookModal({
   stamps,
   cleanOnExport,
   onExported,
+  onRenderCleanScan,
   onEnsureSourcesParsed,
   onClose,
   onToast,
@@ -268,9 +270,11 @@ export function FlipbookModal({
     setProgress("Preparing pages...");
     try {
       const hasRedactions = group.pages.some((p) => p.redactions.length > 0);
+      const hasCleanScans = group.pages.some((p) => Boolean(p.cleanScan));
+      const hasOcrOverlays = group.pages.some((p) => Boolean(p.ocrOverlay?.length));
       let latestSources = sources;
       // Redacted pages need their text to keep redacted names out of the Contents panel
-      if (onEnsureSourcesParsed && (includeSearchText || hasRedactions)) {
+      if (onEnsureSourcesParsed && (includeSearchText || hasRedactions || (includeDownloadPdf && hasCleanScans))) {
         const ids = [...new Set(group.pages.map((p) => p.sourceId))];
         const parsed = await onEnsureSourcesParsed(ids);
         latestSources = parsed.sources;
@@ -326,7 +330,7 @@ export function FlipbookModal({
                     return c;
                   },
                   undefined,
-                  undefined,
+                  hasCleanScans ? onRenderCleanScan : undefined,
                   undefined,
                   {
                     stamps,
@@ -353,7 +357,13 @@ export function FlipbookModal({
                 }
                 return res.bytes;
               }
+              const fontBytes =
+                hasCleanScans || hasOcrOverlays || stamps?.enabled
+                  ? await loadUnicodeFontBytes()
+                  : undefined;
               const res = await exportGroupsToPdfBytes([group], latestSources, {
+                renderCleanScan: hasCleanScans ? onRenderCleanScan : undefined,
+                unicodeFontBytes: fontBytes,
                 stamps,
                 clean: cleanOnExport,
                 smallerFile,

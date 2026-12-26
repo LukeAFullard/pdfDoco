@@ -24,8 +24,21 @@ export interface CachedModelSummary {
 const memoryStore = new Map<string, ArrayBuffer>();
 const memoryMeta = new Map<string, CachedAssetMeta>();
 
+const blockedCaches = new WeakSet<object>();
+
 function hasCacheApi(): boolean {
   return typeof caches !== "undefined" && typeof caches.open === "function";
+}
+
+async function tryOpenCache(): Promise<Cache | null> {
+  if (!hasCacheApi()) return null;
+  if (blockedCaches.has(caches)) return null;
+  try {
+    return await caches.open(CACHE_NAME);
+  } catch {
+    blockedCaches.add(caches);
+    return null;
+  }
 }
 
 function assetCacheUrl(packId: ModelPackId, key: string): string {
@@ -47,27 +60,35 @@ export async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
 }
 
 async function putEntry(url: string, buffer: ArrayBuffer): Promise<void> {
-  if (hasCacheApi()) {
-    const cache = await caches.open(CACHE_NAME);
-    await cache.put(
-      url,
-      new Response(buffer.slice(0), {
-        headers: {
-          "content-type": "application/octet-stream",
-          "content-length": String(buffer.byteLength),
-        },
-      })
-    );
-  } else {
-    memoryStore.set(url, buffer.slice(0));
+  const cache = await tryOpenCache();
+  if (cache) {
+    try {
+      await cache.put(
+        url,
+        new Response(buffer.slice(0), {
+          headers: {
+            "content-type": "application/octet-stream",
+            "content-length": String(buffer.byteLength),
+          },
+        })
+      );
+      return;
+    } catch {
+      // fall through to in-memory store (e.g. quota exceeded or private browsing)
+    }
   }
+  memoryStore.set(url, buffer.slice(0));
 }
 
 async function getEntry(url: string): Promise<ArrayBuffer | null> {
-  if (hasCacheApi()) {
-    const cache = await caches.open(CACHE_NAME);
-    const res = await cache.match(url);
-    return res ? await res.arrayBuffer() : null;
+  const cache = await tryOpenCache();
+  if (cache) {
+    try {
+      const res = await cache.match(url);
+      if (res) return await res.arrayBuffer();
+    } catch {
+      // fall through to in-memory store
+    }
   }
   const hit = memoryStore.get(url);
   return hit ? hit.slice(0) : null;
@@ -75,35 +96,46 @@ async function getEntry(url: string): Promise<ArrayBuffer | null> {
 
 async function putMeta(meta: CachedAssetMeta): Promise<void> {
   const url = metaCacheUrl(meta.packId, meta.key);
-  if (hasCacheApi()) {
-    const cache = await caches.open(CACHE_NAME);
-    await cache.put(
-      url,
-      new Response(JSON.stringify(meta), { headers: { "content-type": "application/json" } })
-    );
-  } else {
-    memoryMeta.set(url, meta);
+  const cache = await tryOpenCache();
+  if (cache) {
+    try {
+      await cache.put(
+        url,
+        new Response(JSON.stringify(meta), { headers: { "content-type": "application/json" } })
+      );
+      return;
+    } catch {
+      // fall through to in-memory store
+    }
   }
+  memoryMeta.set(url, meta);
 }
 
 async function getMeta(packId: ModelPackId, key: string): Promise<CachedAssetMeta | null> {
   const url = metaCacheUrl(packId, key);
-  if (hasCacheApi()) {
-    const cache = await caches.open(CACHE_NAME);
-    const res = await cache.match(url);
-    return res ? ((await res.json()) as CachedAssetMeta) : null;
+  const cache = await tryOpenCache();
+  if (cache) {
+    try {
+      const res = await cache.match(url);
+      if (res) return (await res.json()) as CachedAssetMeta;
+    } catch {
+      // fall through to in-memory store
+    }
   }
   return memoryMeta.get(url) ?? null;
 }
 
 async function deleteEntry(url: string): Promise<void> {
-  if (hasCacheApi()) {
-    const cache = await caches.open(CACHE_NAME);
-    await cache.delete(url);
-  } else {
-    memoryStore.delete(url);
-    memoryMeta.delete(url);
+  const cache = await tryOpenCache();
+  if (cache) {
+    try {
+      await cache.delete(url);
+    } catch {
+      // ignore cache delete errors and still clear in-memory fallback
+    }
   }
+  memoryStore.delete(url);
+  memoryMeta.delete(url);
 }
 
 async function fetchWithProgress(

@@ -423,4 +423,16 @@ describe("exportPdf", () => {
     expect(extracted).toContain("नमस्ते");
     expect(extracted).toContain("영수증");
   });
+
+  it("toExactArrayBuffer returns only the subarray slice bytes", async () => {
+    const { toExactArrayBuffer } = await import("../util/bytes");
+    const full = new Uint8Array(24);
+    for (let i = 0; i < full.length; i++) full[i] = i + 1;
+    const sub = full.subarray(4, 12);
+    const exact = toExactArrayBuffer(sub);
+    expect(exact.byteLength).toBe(8);
+    expect([...new Uint8Array(exact)]).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
+    // Full-buffer view returns the same backing buffer without copying
+    expect(toExactArrayBuffer(full)).toBe(full.buffer);
+  });
 });

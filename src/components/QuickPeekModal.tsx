@@ -23,6 +23,8 @@ import { RedactView } from "./RedactView";
 import { CleanScanView } from "./CleanScanView";
 import { isNativeDialogOpen } from "./useNativeDialog";
 import { usePinchZoom } from "./usePinchZoom";
+import { toExactArrayBuffer } from "../util/bytes";
+import type { CleanScanExportRaster } from "../pdf/exportPdf";
 import type {
   CleanOptions,
   CleanScanSpec,
@@ -73,6 +75,7 @@ interface QuickPeekModalProps {
   smallerFile?: boolean;
   cleanOnExport?: CleanOptions;
   onExported?: () => void;
+  onRenderCleanScan?: (page: PageRef, source: SourceFile) => Promise<CleanScanExportRaster>;
   onChangeMode: (mode: StudioMode) => void;
   onChangeIndex: (idx: number) => void;
   onRotate: (pageId: string, delta: 90 | -90) => void;
@@ -106,6 +109,7 @@ export function QuickPeekModal({
   smallerFile,
   cleanOnExport,
   onExported,
+  onRenderCleanScan,
   onChangeMode,
   onChangeIndex,
   onRotate,
@@ -190,7 +194,7 @@ export function QuickPeekModal({
       setImgUrl(null);
       return;
     }
-    const blob = new Blob([source.bytes.buffer as ArrayBuffer], {
+    const blob = new Blob([toExactArrayBuffer(source.bytes)], {
       type: source.imageMime ?? "image/jpeg",
     });
     const url = URL.createObjectURL(blob);
@@ -525,6 +529,7 @@ export function QuickPeekModal({
             stamps={stamps}
             cleanOnExport={cleanOnExport}
             onExported={onExported}
+            onRenderCleanScan={onRenderCleanScan}
             onEnsureSourcesParsed={onEnsureSourcesParsed}
             onAddRedaction={onAddRedaction}
             onAddRedactionsBatch={onAddRedactionsBatch}

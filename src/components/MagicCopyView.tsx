@@ -43,6 +43,7 @@ import {
   type LatexWrap,
 } from "../math/equationClipboard";
 import { isModelPackCached } from "../ml/modelStore";
+import { toExactArrayBuffer } from "../util/bytes";
 import { recognizeFormulaInWorker } from "../ml/mlClient";
 import { runRegionOcrOnCanvas } from "../pdf/ocrRunner";
 import { ModelConsentModal } from "./ModelConsentModal";
@@ -161,7 +162,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
       setImgUrl(null);
       return;
     }
-    const blob = new Blob([source.bytes.buffer as ArrayBuffer], {
+    const blob = new Blob([toExactArrayBuffer(source.bytes)], {
       type: source.imageMime ?? "image/jpeg",
     });
     const url = URL.createObjectURL(blob);
@@ -257,7 +258,7 @@ export function MagicCopyView({ page, source, zoom, onToast }: MagicCopyViewProp
     try {
       const pdfDoc = source.kind === "pdf" ? getCachedPdfDoc(source.id) : undefined;
       if (imgRes === "original" && activeBox.embedded) {
-        const blob = new Blob([activeBox.embedded.bytes.buffer as ArrayBuffer], {
+        const blob = new Blob([toExactArrayBuffer(activeBox.embedded.bytes)], {
           type: `image/${activeBox.embedded.format === "jpg" ? "jpeg" : activeBox.embedded.format}`,
         });
         const bitmap = await createImageBitmap(blob);

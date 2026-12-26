@@ -173,4 +173,16 @@ test.describe("pdfDoco on a phone", () => {
     await expect.poll(ids).toEqual([before[1], before[0], before[2]]);
     await expect(page.getByRole("menu")).toHaveCount(0);
   });
+
+  test("page menu: tapping ⋯ opens actions and splits a document", async ({ page }) => {
+    await loadSamples(page);
+    await expect(page.getByText(/^3 documents/)).toBeVisible();
+    const moreBtn = page.getByRole("button", { name: "More actions for page 1" }).first();
+    await expect(moreBtn).toBeVisible();
+    await moreBtn.tap();
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Split after this page" }).tap();
+    await expect(page.getByText(/^4 documents/)).toBeVisible();
+  });
 });

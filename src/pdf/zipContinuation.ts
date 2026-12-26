@@ -1,8 +1,16 @@
 import type { DocGroup } from "../state/types";
 
+export interface BatesIndexRow {
+  file: string;
+  first: string;
+  last: string;
+  pages: number;
+}
+
 export interface ZipContinuationState {
   files: Record<string, Uint8Array>;
   warnings: string[];
+  batesIndex?: BatesIndexRow[];
   remainingGroups: DocGroup[];
   totalGroupCount: number;
 }
@@ -13,9 +21,11 @@ export interface ZipStepResult {
     bytes: Uint8Array;
     group: DocGroup;
     matches: Array<{ text: string; pages: number[] }>;
+    batesEntry?: BatesIndexRow;
     continuation: ZipContinuationState;
   };
   files?: Record<string, Uint8Array>;
+  batesIndex?: BatesIndexRow[];
   warnings: string[];
 }
 
@@ -36,7 +46,7 @@ export function uniqueZipFilename(
 /**
  * Processes remaining groups sequentially for ZIP export. If any group returns
  * `status: "elsewhere"`, pauses with a continuation containing all already-built
- * files and the remaining groups so "Download anyway" finishes the full ZIP.
+ * files, Bates index rows, and remaining groups so "Download anyway" finishes the full ZIP.
  */
 export async function runZipExportBatches(
   initial: ZipContinuationState,
@@ -45,10 +55,13 @@ export async function runZipExportBatches(
     warnings: string[];
     elsewhereMatches?: Array<{ text: string; pages: number[] }>;
     isRedacted: boolean;
+    batesRange?: { first: string; last: string };
+    pages?: number;
   }>
 ): Promise<ZipStepResult> {
   const files: Record<string, Uint8Array> = { ...initial.files };
   const warnings: string[] = [...initial.warnings];
+  const batesIndex: BatesIndexRow[] = [...(initial.batesIndex ?? [])];
 
   for (let i = 0; i < initial.remainingGroups.length; i++) {
     const g = initial.remainingGroups[i];
@@ -61,6 +74,14 @@ export async function runZipExportBatches(
       g.name,
       result.isRedacted ? "-redacted.pdf" : ".pdf"
     );
+    const batesEntry: BatesIndexRow | undefined = result.batesRange
+      ? {
+          file: filename,
+          first: result.batesRange.first,
+          last: result.batesRange.last,
+          pages: result.pages ?? g.pages.length,
+        }
+      : undefined;
 
     if (result.elsewhereMatches && result.elsewhereMatches.length > 0) {
       return {
@@ -69,9 +90,11 @@ export async function runZipExportBatches(
           bytes: result.bytes,
           group: g,
           matches: result.elsewhereMatches,
+          batesEntry,
           continuation: {
             files,
             warnings,
+            batesIndex,
             remainingGroups: initial.remainingGroups.slice(i + 1),
             totalGroupCount: initial.totalGroupCount,
           },
@@ -81,7 +104,8 @@ export async function runZipExportBatches(
     }
 
     files[filename] = result.bytes;
+    if (batesEntry) batesIndex.push(batesEntry);
   }
 
-  return { files, warnings };
+  return { files, batesIndex, warnings };
 }

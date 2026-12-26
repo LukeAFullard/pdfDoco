@@ -298,4 +298,27 @@ describe("flipbookBuilder", () => {
     expect(noToc).not.toContain('id="fb-toc"');
     expect(noToc).not.toContain('id="fb-search"');
   });
+
+  it("encodes single-file HTML without trailing buffer padding and uses Blob download for embedded PDFs", async () => {
+    const { group, sources } = makeTestGroupAndSources();
+    const bundle = await buildFlipbookBundle({
+      group,
+      sources,
+      title: "Café Report — Q4 ✓",
+      bgColor: "#ffffff",
+      quality: "small",
+      includeSearchText: false,
+      includeDownloadPdf: true,
+      singleFile: true,
+      renderPageImage: async () => ({ bytes: new Uint8Array([1, 2, 3, 4]), mime: "image/webp" }),
+      buildDownloadPdfBytes: async () => new Uint8Array([37, 80, 68, 70]),
+    });
+
+    expect(bundle.bytes.byteOffset).toBe(0);
+    expect(bundle.bytes.byteLength).toBe(bundle.bytes.buffer.byteLength);
+    const html = strFromU8(bundle.bytes);
+    expect(html).toContain('id="fb-download"');
+    expect(html).toContain("URL.createObjectURL");
+    expect(html).toContain("data:application/pdf;base64,");
+  });
 });

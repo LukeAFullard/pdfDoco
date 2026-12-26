@@ -1,6 +1,7 @@
 import { getCachedPdfDoc, startRenderPdfPage } from "./pdfjs";
 import { insetsToCropBox, srcToView, totalRotation, visiblePageSize } from "./coords";
 import { getCachedCleanScan, runCleanScanAsync, setCachedCleanScan } from "./cleanScanCache";
+import { toExactArrayBuffer } from "../util/bytes";
 import type { PageRef, SourceFile } from "../state/types";
 
 export const MAX_CANVAS_PIXELS = 16_000_000;
@@ -18,7 +19,7 @@ export interface WorkspaceRenderOptions {
 }
 
 async function loadImageElement(bytes: Uint8Array, mime: string): Promise<HTMLImageElement> {
-  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mime });
+  const blob = new Blob([toExactArrayBuffer(bytes)], { type: mime });
   const url = URL.createObjectURL(blob);
   try {
     const img = new Image();

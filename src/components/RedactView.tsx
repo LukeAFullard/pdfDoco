@@ -9,7 +9,7 @@ import {
   type LeakCheck,
 } from "../pdf/exportRedacted";
 import { loadUnicodeFontBytes } from "../pdf/unicodeFont";
-import { triggerDownload } from "../pdf/exportPdf";
+import { triggerDownload, type CleanScanExportRaster } from "../pdf/exportPdf";
 import {
   DrawMoveToggle,
   touchPointerCount,
@@ -35,6 +35,7 @@ interface RedactViewProps {
   stamps?: StampSpec;
   cleanOnExport?: CleanOptions;
   onExported?: () => void;
+  onRenderCleanScan?: (page: PageRef, source: SourceFile) => Promise<CleanScanExportRaster>;
   onEnsureSourcesParsed?: (
     sourceIds: string[]
   ) => Promise<{ sources: Record<string, SourceFile>; failed: Array<{ name: string; error: string }> }>;
@@ -55,6 +56,7 @@ export function RedactView({
   stamps,
   cleanOnExport,
   onExported,
+  onRenderCleanScan,
   onEnsureSourcesParsed,
   onAddRedaction,
   onAddRedactionsBatch,
@@ -176,6 +178,7 @@ export function RedactView({
           );
         }
       }
+      const hasCleanScans = group.pages.some((p) => Boolean(p.cleanScan));
       const fontBytes = await loadUnicodeFontBytes();
       const res = await exportGroupWithRedactions(
         group,
@@ -191,7 +194,7 @@ export function RedactView({
           return c;
         },
         undefined,
-        undefined,
+        hasCleanScans ? onRenderCleanScan : undefined,
         undefined,
         {
           stamps,

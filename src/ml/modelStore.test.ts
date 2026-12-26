@@ -7,6 +7,7 @@ import {
   getCachedModelSummary,
   isModelPackCached,
   loadCachedModelAsset,
+  loadCachedModelPack,
   sha256Hex,
 } from "./modelStore";
 
@@ -55,6 +56,26 @@ describe("modelStore", () => {
     ).rejects.toThrow(/Integrity check failed/i);
 
     expect(await isModelPackCached("slanet-plus")).toBe(false);
+  });
+
+  it("falls back to in-memory storage when Cache API rejects with SecurityError", async () => {
+    const payload = new Uint8Array([10, 20, 30, 40]);
+    const validHash = await sha256Hex(payload.buffer);
+    vi.stubGlobal("caches", {
+      open: vi.fn(async () => {
+        throw new DOMException("The operation is insecure", "SecurityError");
+      }),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(payload, { status: 200, headers: { "content-length": "4" } }))
+    );
+
+    expect(await isModelPackCached("slanet-plus")).toBe(false);
+    await downloadAndCacheModelPack("slanet-plus", undefined, undefined, { table: validHash });
+    expect(await isModelPackCached("slanet-plus")).toBe(true);
+    const loaded = await loadCachedModelPack("slanet-plus");
+    expect(new Uint8Array(loaded.table)).toEqual(payload);
   });
 
   it("serves every MODEL_REGISTRY asset from pdfDoco's own host at a pinned commit with a SHA-256", async () => {

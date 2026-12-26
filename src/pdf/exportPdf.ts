@@ -17,6 +17,7 @@ import { rotateRectAroundCenter } from "./cleanScan";
 import { preserveOcProperties, tagSourceOcgs } from "./ocProperties";
 import { finalizeAndSavePdf, type FinalizeReport } from "./finalizeExport";
 import { resolveDocInfo } from "../xray/cleanPdf";
+import { toExactArrayBuffer } from "../util/bytes";
 import type {
   CleanOptions,
   DocGroup,
@@ -826,7 +827,7 @@ export async function exportGroupsAsZip(
 }
 
 export function triggerDownload(bytes: Uint8Array, filename: string, mime: string): void {
-  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mime });
+  const blob = new Blob([toExactArrayBuffer(bytes)], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
