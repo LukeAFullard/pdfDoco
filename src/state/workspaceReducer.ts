@@ -67,7 +67,7 @@ export type WorkspaceAction =
   | { type: "REMOVE_GROUP"; groupId: string }
   | { type: "MOVE_PAGES"; pageIds: string[]; targetGroupId: string; targetIndex: number }
   | { type: "SPLIT_GROUP_AT"; groupId: string; index: number }
-  | { type: "EXTRACT_SELECTED_TO_GROUP"; name?: string }
+  | { type: "EXTRACT_SELECTED_TO_GROUP"; pageIds?: string[]; name?: string }
   | { type: "ROTATE_PAGES"; pageIds: string[]; delta: 90 | -90 }
   | {
       type: "SET_CROP";
@@ -380,7 +380,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     }
 
     case "EXTRACT_SELECTED_TO_GROUP": {
-      const idSet = new Set(state.selectedIds);
+      const idSet = new Set(action.pageIds ?? state.selectedIds);
       if (idSet.size === 0) return state;
 
       const extracted: PageRef[] = [];

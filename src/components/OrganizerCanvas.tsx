@@ -4,8 +4,11 @@ import {
   MouseSensor,
   TouchSensor,
   closestCenter,
+  pointerWithin,
+  useDroppable,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
@@ -77,10 +80,66 @@ interface OrganizerCanvasProps {
   onOpenCleanScan: (pageId: string) => void;
   onMakeSearchable: (groupId: string) => void;
   onOpenXRay: (groupId: string) => void;
-  onMovePages: (pageIds: string[], targetGroupId: string, targetIndex: number) => void;
+  onMovePages: (
+    pageIds: string[],
+    targetGroupId: string,
+    targetIndex: number,
+    toastMessage?: string
+  ) => void;
+  onOpenMoveModal?: (pageIds: string[], initialGroupId: string) => void;
   onReorderGroups: (activeGroupId: string, overGroupId: string) => void;
   onToggleSelectGroup?: (groupId: string) => void;
   onClearSelection: () => void;
+}
+
+/** Sticky document chip: click to jump straight to a document, or drop dragged pages onto it. */
+function JumpDropChip({
+  group,
+  isDraggingPage,
+  onJump,
+}: {
+  group: DocGroup;
+  isDraggingPage: boolean;
+  onJump: () => void;
+}) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: `jump-drop:${group.id}`,
+    data: { type: "group-drop", groupId: group.id },
+  });
+
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      onClick={onJump}
+      title={
+        isDraggingPage
+          ? `Drop here to move pages to end of ${group.name}`
+          : `Jump to ${group.name} (${group.pages.length} ${group.pages.length === 1 ? "page" : "pages"})`
+      }
+      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${
+        isOver
+          ? "border-cobalt bg-cobalt text-white shadow-sm dark:text-[#0F141A]"
+          : isDraggingPage
+            ? "border-dashed border-cobalt/60 bg-cobalt-subtle/70 text-cobalt"
+            : "border-line bg-sheet text-ink hover:border-cobalt hover:text-cobalt"
+      }`}
+    >
+      <span
+        className="h-2 w-2 shrink-0 rounded-full"
+        style={{ backgroundColor: isOver ? "currentColor" : group.colorToken }}
+        aria-hidden="true"
+      />
+      <span className="max-w-[11rem] truncate">{group.name}</span>
+      <span
+        className={`tabular font-mono text-[10px] ${
+          isOver ? "opacity-90" : "text-ink-soft"
+        }`}
+      >
+        {group.pages.length}
+      </span>
+    </button>
+  );
 }
 
 function SortableGroup({
@@ -184,12 +243,13 @@ function SortableGroup({
   return (
     <section
       ref={setNodeRef}
+      data-group-id={group.id}
       style={{
         transform: CSS.Translate.toString(transform),
         transition,
         opacity: isDragging ? 0.5 : 1,
       }}
-      className={`rounded-panel border border-line bg-sheet/60 ${collapsed ? "px-4 py-2.5" : "p-4"}`}
+      className={`scroll-mt-28 rounded-panel border border-line bg-sheet/60 ${collapsed ? "px-4 py-2.5" : "p-4"}`}
     >
       <GroupHeader
         group={group}
@@ -316,6 +376,7 @@ export function OrganizerCanvas({
   onMakeSearchable,
   onOpenXRay,
   onMovePages,
+  onOpenMoveModal,
   onReorderGroups,
   onToggleSelectGroup,
   onClearSelection,
@@ -350,17 +411,60 @@ export function OrganizerCanvas({
       (sources[menuPage.p.sourceId]?.kind === "image" ||
         sources[menuPage.p.sourceId]?.signals?.[menuPage.p.sourcePageIndex]?.fullPageImage)
   );
+  const [activeDrag, setActiveDrag] = useState<{ type: "page" | "group"; id: string; count: number } | null>(
+    null
+  );
+  const selectedSet = new Set(selectedIds);
+
   const runMenuAction = (pageId: string, action: PageAction) => {
     if (action.kind === "tool") onOpenPageTool(pageId, action.mode);
     else if (action.kind === "rotate") onRotatePage(pageId, action.delta);
     else if (action.kind === "splitAfter") {
       if (menuPage) onSplitGroup(menuPage.g.id, menuPage.i + 1);
+    } else if (action.kind === "moveFront") {
+      if (!menuPage) return;
+      const movingIds = selectedSet.has(pageId) ? selectedIds : [pageId];
+      const w = movingIds.length === 1 ? "page" : "pages";
+      onMovePages(
+        movingIds,
+        menuPage.g.id,
+        0,
+        `Moved ${movingIds.length} ${w} to start of ${menuPage.g.name}`
+      );
+    } else if (action.kind === "moveBack") {
+      if (!menuPage) return;
+      const movingIds = selectedSet.has(pageId) ? selectedIds : [pageId];
+      const w = movingIds.length === 1 ? "page" : "pages";
+      onMovePages(
+        movingIds,
+        menuPage.g.id,
+        menuPage.g.pages.length,
+        `Moved ${movingIds.length} ${w} to end of ${menuPage.g.name}`
+      );
+    } else if (action.kind === "moveTo") {
+      if (!menuPage) return;
+      const movingIds = selectedSet.has(pageId) ? selectedIds : [pageId];
+      onOpenMoveModal?.(movingIds, menuPage.g.id);
+    } else if (action.kind === "moveSelectedBefore") {
+      if (!menuPage || selectedIds.length === 0) return;
+      const w = selectedIds.length === 1 ? "page" : "pages";
+      onMovePages(
+        selectedIds,
+        menuPage.g.id,
+        menuPage.i,
+        `Moved ${selectedIds.length} ${w} before page ${menuPage.i + 1} of ${menuPage.g.name}`
+      );
+    } else if (action.kind === "moveSelectedAfter") {
+      if (!menuPage || selectedIds.length === 0) return;
+      const w = selectedIds.length === 1 ? "page" : "pages";
+      onMovePages(
+        selectedIds,
+        menuPage.g.id,
+        menuPage.i + 1,
+        `Moved ${selectedIds.length} ${w} after page ${menuPage.i + 1} of ${menuPage.g.name}`
+      );
     } else onDeletePage(pageId);
   };
-  const [activeDrag, setActiveDrag] = useState<{ type: "page" | "group"; id: string; count: number } | null>(
-    null
-  );
-  const selectedSet = new Set(selectedIds);
 
   // Mouse: drag after moving 6 px. Touch: press and hold, then drag, so a quick swipe still
   // scrolls the page list.
@@ -373,12 +477,39 @@ export function OrganizerCanvas({
     })
   );
 
+  // Prioritize sticky jump-strip chips ONLY when the pointer is directly over one;
+  // otherwise exclude jump chips from closestCenter so grid reordering is unaffected.
+  const collisionDetection: CollisionDetection = useCallback((args) => {
+    if (args.active.data.current?.type === "page") {
+      const pointerHits = pointerWithin(args).filter(
+        (c) => c.data?.droppableContainer?.data?.current?.type === "group-drop"
+      );
+      if (pointerHits.length > 0) return pointerHits;
+    }
+    const gridContainers = args.droppableContainers.filter(
+      (c) => c.data.current?.type !== "group-drop"
+    );
+    return closestCenter({ ...args, droppableContainers: gridContainers });
+  }, []);
+
   const findPageLocation = (pageId: string) => {
     for (const g of groups) {
       const idx = g.pages.findIndex((p) => p.id === pageId);
       if (idx !== -1) return { groupId: g.id, index: idx };
     }
     return null;
+  };
+
+  const handleJumpToGroup = (groupId: string) => {
+    if (collapsedSet.has(groupId)) {
+      onToggleCollapse(groupId);
+    }
+    requestAnimationFrame(() => {
+      const el = Array.from(document.querySelectorAll<HTMLElement>("[data-group-id]")).find(
+        (node) => node.dataset.groupId === groupId
+      );
+      el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   };
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -398,7 +529,9 @@ export function OrganizerCanvas({
     if (!over || active.id === over.id) return;
 
     const activeData = active.data.current as { type?: "page" | "group" } | undefined;
-    const overData = over.data.current as { type?: "page" | "group"; groupId?: string } | undefined;
+    const overData = over.data.current as
+      | { type?: "page" | "group" | "group-drop"; groupId?: string }
+      | undefined;
 
     if (activeData?.type === "group") {
       const targetGroupId =
@@ -414,6 +547,20 @@ export function OrganizerCanvas({
     // Dragging page(s)
     const activePageId = String(active.id);
     const movingIds = selectedSet.has(activePageId) ? selectedIds : [activePageId];
+
+    if (overData?.type === "group-drop" && overData.groupId) {
+      const targetGroup = groups.find((g) => g.id === overData.groupId);
+      if (targetGroup) {
+        const w = movingIds.length === 1 ? "page" : "pages";
+        onMovePages(
+          movingIds,
+          targetGroup.id,
+          targetGroup.pages.length,
+          `Moved ${movingIds.length} ${w} to end of ${targetGroup.name}`
+        );
+      }
+      return;
+    }
 
     if (overData?.type === "group") {
       const targetGroup = groups.find((g) => g.id === String(over.id));
@@ -507,6 +654,13 @@ export function OrganizerCanvas({
           title={`Page ${menuPage.i + 1} · ${menuPage.g.name}`}
           isScan={menuIsScan}
           canSplitAfter={menuPage.i < menuPage.g.pages.length - 1}
+          canMoveFront={selectedSet.has(menuPage.p.id) ? true : menuPage.i > 0}
+          canMoveBack={
+            selectedSet.has(menuPage.p.id) ? true : menuPage.i < menuPage.g.pages.length - 1
+          }
+          insertSelectedCount={
+            selectedIds.length > 0 && !selectedSet.has(menuPage.p.id) ? selectedIds.length : 0
+          }
           onAction={(action) => runMenuAction(menu.pageId, action)}
           onClose={closeMenu}
         />
@@ -514,10 +668,29 @@ export function OrganizerCanvas({
 
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCenter}
+        collisionDetection={collisionDetection}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
       >
+        {groups.length >= 2 && (
+          <nav
+            aria-label="Jump to document"
+            onClick={(e) => e.stopPropagation()}
+            className="sticky top-14 z-20 -mx-1 flex items-center gap-1.5 overflow-x-auto rounded-panel border border-line/80 bg-page/95 px-2 py-1.5 backdrop-blur-sm"
+          >
+            <span className="shrink-0 text-[11px] font-medium text-ink-soft">
+              {activeDrag?.type === "page" ? "Drop into:" : "Documents:"}
+            </span>
+            {groups.map((group) => (
+              <JumpDropChip
+                key={group.id}
+                group={group}
+                isDraggingPage={activeDrag?.type === "page"}
+                onJump={() => handleJumpToGroup(group.id)}
+              />
+            ))}
+          </nav>
+        )}
         <SortableContext items={groups.map((g) => g.id)} strategy={verticalListSortingStrategy}>
           {(() => {
             const totalWorkspacePages = groups.reduce((n, g) => n + g.pages.length, 0);

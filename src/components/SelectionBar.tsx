@@ -1,4 +1,5 @@
 import {
+  ArrowRightLeft,
   Crop,
   FolderPlus,
   PenTool,
@@ -23,6 +24,7 @@ interface SelectionBarProps {
   onCrop: () => void;
   onRedact: () => void;
   onCleanScan: () => void;
+  onMove?: () => void;
   onExtract: () => void;
   onDelete: () => void;
   onClear: () => void;
@@ -39,6 +41,7 @@ export function SelectionBar({
   onCrop,
   onRedact,
   onCleanScan,
+  onMove,
   onExtract,
   onDelete,
   onClear,
@@ -49,7 +52,7 @@ export function SelectionBar({
     <div
       role="toolbar"
       aria-label="Selected pages actions"
-      className={`fixed bottom-4 z-40 flex max-w-[calc(100vw-16px)] -translate-x-1/2 ${
+      className={`fixed bottom-4 z-40 flex max-w-[calc(100vw-16px)] -translate-x-1/2 overflow-x-auto ${
         besideSheet ? "left-1/2 lg:left-[calc((100%-380px)/2)] lg:max-w-[calc(100vw-396px)]" : "left-1/2"
       } items-center gap-0.5 rounded-panel border border-line bg-sheet px-1 py-1.5 shadow-lg sm:bottom-5 sm:gap-1 sm:px-2.5`}
     >
@@ -131,6 +134,18 @@ export function SelectionBar({
         <RotateCw className="h-3.5 w-3.5" />
         <span className="hidden lg:inline">Right</span>
       </button>
+      {onMove && (
+        <button
+          type="button"
+          onClick={onMove}
+          title="Move selected pages to front, back, page number, or another document"
+          aria-label="Move to"
+          className="inline-flex h-8 items-center gap-1 coarse:h-10 whitespace-nowrap rounded-control px-2 text-xs font-medium text-ink transition-colors hover:bg-cobalt-subtle hover:text-cobalt"
+        >
+          <ArrowRightLeft className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">Move</span>
+        </button>
+      )}
       <button
         type="button"
         onClick={onExtract}
