@@ -78,8 +78,8 @@ test.describe("pdfDoco E2E smoke suite", () => {
     await fileInput.setInputFiles([MULTIPAGE_PDF, SCAN_PDF]);
 
     // Both document groups and scan badges appear immediately via cheap pdf.js signals
-    await expect(page.getByText("content-multipage-headers")).toBeVisible();
-    await expect(page.getByText("content-scan-only")).toBeVisible();
+    await expect(page.getByRole("button", { name: "content-multipage-headers", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "content-scan-only", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /Clean scans \(2\)/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /Make searchable \(2\)/i })).toBeVisible();
 

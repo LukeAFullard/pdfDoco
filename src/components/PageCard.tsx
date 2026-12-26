@@ -162,9 +162,9 @@ export function PageCard({
         e.preventDefault();
         e.stopPropagation();
         // On touch screens a long press picks the page up to drag it; the ⋯ button opens
-        // the menu there.
+        // the menu there. Keep any existing selection intact so users can right-click a
+        // destination page to insert selected pages before/after it.
         if ((e.nativeEvent as PointerEvent).pointerType === "touch") return;
-        if (!isSelected) onSelect(e);
         onOpenMenu(e.clientX, e.clientY);
       }}
       onKeyDown={(e) => {

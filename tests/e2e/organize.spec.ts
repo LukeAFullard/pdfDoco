@@ -211,4 +211,49 @@ test.describe("pdfDoco organizer", () => {
     await expect(page.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy/");
     await expect(page.getByRole("link", { name: "Full licence texts" })).toHaveAttribute("href", "/third-party-licenses.txt");
   });
+
+  test("moves pages across documents and to front/back/page number without dragging", async ({ page }) => {
+    const tracked = trackErrors(page);
+    await loadSamples(page);
+
+    // Sticky jump strip lists all 3 sample documents and expands a collapsed document when clicked
+    const jumpNav = page.getByRole("navigation", { name: "Jump to document" });
+    await expect(jumpNav).toBeVisible();
+    await page.getByRole("button", { name: "Collapse Sample report" }).click();
+    await expect(page.getByRole("button", { name: "Expand Sample report" })).toBeVisible();
+    await jumpNav.getByRole("button", { name: /Sample report/ }).click();
+    await expect(page.getByRole("button", { name: "Collapse Sample report" })).toBeVisible();
+
+    const leaseSection = page.locator("section[data-group-id]").first();
+    const firstLeasePageId = await leaseSection.locator("[data-page-id]").nth(0).getAttribute("data-page-id");
+    const secondLeasePageId = await leaseSection.locator("[data-page-id]").nth(1).getAttribute("data-page-id");
+    expect(firstLeasePageId).toBeTruthy();
+    expect(secondLeasePageId).toBeTruthy();
+
+    // Right-click page 1 -> Move to back
+    await leaseSection.locator("[data-page-id]").nth(0).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Move to back" }).click();
+    await expect(leaseSection.locator("[data-page-id]").last()).toHaveAttribute("data-page-id", firstLeasePageId!);
+
+    // Move that page back to page 1 via Move to page / document… dialog
+    await leaseSection.locator("[data-page-id]").last().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Move to page / document…" }).click();
+    const moveDialog = page.getByRole("dialog", { name: "Move pages" });
+    await expect(moveDialog).toBeVisible();
+    await moveDialog.getByLabel("Page number").fill("1");
+    await moveDialog.getByRole("button", { name: /^Move page/ }).click();
+    await expect(moveDialog).toHaveCount(0);
+    await expect(leaseSection.locator("[data-page-id]").first()).toHaveAttribute("data-page-id", firstLeasePageId!);
+
+    // Select page 1 of Sample lease, then right-click page 1 of Sample report -> Move 1 selected after this page
+    await leaseSection.locator("[data-page-id]").first().click();
+    const reportSection = page.locator("section[data-group-id]").nth(2);
+    const reportCountBefore = await reportSection.locator("[data-page-id]").count();
+    await reportSection.locator("[data-page-id]").first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Move 1 selected after this page" }).click();
+    await expect(reportSection.locator("[data-page-id]")).toHaveCount(reportCountBefore + 1);
+    await expect(reportSection.locator("[data-page-id]").nth(1)).toHaveAttribute("data-page-id", firstLeasePageId!);
+
+    expect(tracked.errors).toEqual([]);
+  });
 });

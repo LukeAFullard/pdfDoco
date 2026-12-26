@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowLeftToLine,
+  ArrowRightLeft,
+  ArrowRightToLine,
+  CornerDownRight,
+  CornerUpLeft,
   Crop,
   Eye,
   PenTool,
@@ -17,6 +22,11 @@ import type { StudioMode } from "./QuickPeekModal";
 export type PageAction =
   | { kind: "tool"; mode: StudioMode }
   | { kind: "rotate"; delta: 90 | -90 }
+  | { kind: "moveFront" }
+  | { kind: "moveBack" }
+  | { kind: "moveTo" }
+  | { kind: "moveSelectedBefore" }
+  | { kind: "moveSelectedAfter" }
   | { kind: "splitAfter" }
   | { kind: "delete" };
 
@@ -27,6 +37,10 @@ interface PageActionsMenuProps {
   title: string;
   isScan: boolean;
   canSplitAfter?: boolean;
+  canMoveFront?: boolean;
+  canMoveBack?: boolean;
+  /** Number of currently selected pages when this page is not part of that selection. */
+  insertSelectedCount?: number;
   onAction: (action: PageAction) => void;
   onClose: () => void;
 }
@@ -49,11 +63,42 @@ export function PageActionsMenu({
   title,
   isScan,
   canSplitAfter = false,
+  canMoveFront = true,
+  canMoveBack = true,
+  insertSelectedCount = 0,
   onAction,
   onClose,
 }: PageActionsMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
+
+  const arrangeItems: Item[] = [
+    ...(insertSelectedCount > 0
+      ? [
+          {
+            label: `Move ${insertSelectedCount} selected before this page`,
+            icon: CornerUpLeft,
+            action: { kind: "moveSelectedBefore" as const },
+          },
+          {
+            label: `Move ${insertSelectedCount} selected after this page`,
+            icon: CornerDownRight,
+            action: { kind: "moveSelectedAfter" as const },
+          },
+        ]
+      : []),
+    ...(canMoveFront
+      ? [{ label: "Move to front", icon: ArrowLeftToLine, action: { kind: "moveFront" as const } }]
+      : []),
+    ...(canMoveBack
+      ? [{ label: "Move to back", icon: ArrowRightToLine, action: { kind: "moveBack" as const } }]
+      : []),
+    {
+      label: "Move to page / document…",
+      icon: ArrowRightLeft,
+      action: { kind: "moveTo" as const },
+    },
+  ];
 
   const groups: Item[][] = [
     [
@@ -68,6 +113,7 @@ export function PageActionsMenu({
         action: { kind: "tool", mode: "clean-scan" },
       },
     ],
+    arrangeItems,
     [
       { label: "Rotate left", icon: RotateCcw, action: { kind: "rotate", delta: -90 } },
       { label: "Rotate right", icon: RotateCw, action: { kind: "rotate", delta: 90 } },
@@ -139,7 +185,7 @@ export function PageActionsMenu({
       role="menu"
       aria-label={title}
       style={{ left: pos.left, top: pos.top }}
-      className="fixed z-60 w-60 rounded-panel border border-line bg-sheet p-1 text-ink shadow-lg"
+      className="fixed z-60 max-h-[calc(100vh-16px)] w-64 overflow-y-auto rounded-panel border border-line bg-sheet p-1 text-ink shadow-lg"
       onContextMenu={(e) => e.preventDefault()}
     >
       <p className="truncate px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-soft">

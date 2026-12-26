@@ -9,6 +9,7 @@ import type { StudioMode } from "./components/QuickPeekModal";
 import { PasswordModal } from "./components/PasswordModal";
 import { AboutModal } from "./components/AboutModal";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { MovePagesModal } from "./components/MovePagesModal";
 import { ModelConsentModal } from "./components/ModelConsentModal";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import { ToastContainer } from "./components/ToastContainer";
@@ -226,6 +227,10 @@ export default function App() {
   const [indexingCount, setIndexingCount] = useState(0);
   const [showAbout, setShowAbout] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [moveModalTarget, setMoveModalTarget] = useState<{
+    pageIds: string[];
+    initialGroupId: string;
+  } | null>(null);
   const pendingQuickActionRef = useRef<QuickStartAction | null>(null);
   const [pendingPassword, setPendingPassword] = useState<PendingPassword | null>(null);
   const [pendingRedactionElsewhere, setPendingRedactionElsewhere] =
@@ -1896,8 +1901,12 @@ export default function App() {
               setXrayInitialGroupId(groupId);
               setActiveToolSheet("xray");
             }}
-            onMovePages={(pageIds, targetGroupId, targetIndex) =>
-              dispatch({ type: "MOVE_PAGES", pageIds, targetGroupId, targetIndex })
+            onMovePages={(pageIds, targetGroupId, targetIndex, toastMessage) => {
+              dispatch({ type: "MOVE_PAGES", pageIds, targetGroupId, targetIndex });
+              if (toastMessage) pushToast(toastMessage, "success");
+            }}
+            onOpenMoveModal={(pageIds, initialGroupId) =>
+              setMoveModalTarget({ pageIds, initialGroupId })
             }
             onReorderGroups={(activeGroupId, overGroupId) =>
               dispatch({ type: "REORDER_GROUPS", activeGroupId, overGroupId })
@@ -1955,6 +1964,14 @@ export default function App() {
           onCleanScan={() => {
             setStudioMode("clean-scan");
             setPeekPageId(selectedScanIds[0] ?? state.selectedIds[0]);
+          }}
+          onMove={() => {
+            const firstId = state.selectedIds[0];
+            const owner =
+              state.groups.find((g) => g.pages.some((p) => p.id === firstId)) ?? state.groups[0];
+            if (owner) {
+              setMoveModalTarget({ pageIds: state.selectedIds, initialGroupId: owner.id });
+            }
           }}
           onExtract={() => dispatch({ type: "EXTRACT_SELECTED_TO_GROUP" })}
           onDelete={() => dispatch({ type: "DELETE_PAGES", pageIds: state.selectedIds })}
@@ -2393,6 +2410,36 @@ export default function App() {
       )}
 
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+
+      {moveModalTarget && moveModalTarget.pageIds.length > 0 && state.groups.length > 0 && (
+        <MovePagesModal
+          groups={state.groups}
+          movingPageIds={moveModalTarget.pageIds}
+          initialGroupId={moveModalTarget.initialGroupId}
+          onMove={(targetGroupId, targetIndex, description) => {
+            dispatch({
+              type: "MOVE_PAGES",
+              pageIds: moveModalTarget.pageIds,
+              targetGroupId,
+              targetIndex,
+            });
+            pushToast(description, "success");
+          }}
+          onMoveToNewGroup={(name) => {
+            dispatch({
+              type: "EXTRACT_SELECTED_TO_GROUP",
+              pageIds: moveModalTarget.pageIds,
+              name,
+            });
+            const count = moveModalTarget.pageIds.length;
+            pushToast(
+              `Moved ${count} ${count === 1 ? "page" : "pages"} to new document "${name}"`,
+              "success"
+            );
+          }}
+          onClose={() => setMoveModalTarget(null)}
+        />
+      )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
