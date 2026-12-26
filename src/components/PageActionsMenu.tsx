@@ -6,6 +6,7 @@ import {
   RotateCcw,
   RotateCw,
   ScanText,
+  Scissors,
   Sparkles,
   Square,
   Trash2,
@@ -15,6 +16,7 @@ import type { StudioMode } from "./QuickPeekModal";
 export type PageAction =
   | { kind: "tool"; mode: StudioMode }
   | { kind: "rotate"; delta: 90 | -90 }
+  | { kind: "splitAfter" }
   | { kind: "delete" };
 
 interface PageActionsMenuProps {
@@ -23,6 +25,7 @@ interface PageActionsMenuProps {
   y: number;
   title: string;
   isScan: boolean;
+  canSplitAfter?: boolean;
   onAction: (action: PageAction) => void;
   onClose: () => void;
 }
@@ -39,7 +42,15 @@ interface Item {
  * Every page tool in one place, opened from a page card's ⋯ button or by right-clicking
  * the card, so nothing needs Page Studio to be found first.
  */
-export function PageActionsMenu({ x, y, title, isScan, onAction, onClose }: PageActionsMenuProps) {
+export function PageActionsMenu({
+  x,
+  y,
+  title,
+  isScan,
+  canSplitAfter = false,
+  onAction,
+  onClose,
+}: PageActionsMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
 
@@ -58,6 +69,9 @@ export function PageActionsMenu({ x, y, title, isScan, onAction, onClose }: Page
     [
       { label: "Rotate left", icon: RotateCcw, action: { kind: "rotate", delta: -90 } },
       { label: "Rotate right", icon: RotateCw, action: { kind: "rotate", delta: 90 } },
+      ...(canSplitAfter
+        ? [{ label: "Split after this page", icon: Scissors, action: { kind: "splitAfter" as const } }]
+        : []),
     ],
     [{ label: "Delete page", hint: "Del", icon: Trash2, action: { kind: "delete" }, danger: true }],
   ];

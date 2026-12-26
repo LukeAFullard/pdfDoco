@@ -9,6 +9,7 @@ import {
   unitToPt,
   type CropUnit,
 } from "../pdf/smartCrop";
+import { toExactArrayBuffer } from "../util/bytes";
 import type { CropInsetsPt, PageRef, SourceFile } from "../state/types";
 
 type CropScope = "this" | "selected" | "group";
@@ -106,7 +107,7 @@ export function SmartCropView({
       setImgUrl(null);
       return;
     }
-    const blob = new Blob([source.bytes.buffer as ArrayBuffer], {
+    const blob = new Blob([toExactArrayBuffer(source.bytes)], {
       type: source.imageMime ?? "image/jpeg",
     });
     const url = URL.createObjectURL(blob);

@@ -4,6 +4,82 @@ import { stripJpegMetadata } from "../xray/jpegSegments";
 
 const MAX_PAGE_WIDTH_PT = 595.28; // A4 width in points
 
+/** iOS Safari fails to allocate 2D canvases above ~16.7 MP (e.g. 24 MP / 48 MP phone photos). */
+export const MAX_IMAGE_CANVAS_PIXELS = 16_000_000;
+
+export function capCanvasDimensions(
+  width: number,
+  height: number,
+  maxPixels = MAX_IMAGE_CANVAS_PIXELS
+): { width: number; height: number } {
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  if (w * h <= maxPixels) return { width: w, height: h };
+  const k = Math.sqrt(maxPixels / (w * h));
+  return {
+    width: Math.max(1, Math.floor(w * k)),
+    height: Math.max(1, Math.floor(h * k)),
+  };
+}
+
+const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const STRIPPABLE_PNG_CHUNKS = new Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]);
+
+/**
+ * Losslessly strips metadata chunks (eXIf, tEXt, zTXt, iTXt, tIME) from a PNG byte array
+ * while leaving image, color-profile, transparency, and DPI chunks intact.
+ */
+export function stripPngMetadata(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 8) return bytes;
+  for (let i = 0; i < 8; i++) {
+    if (bytes[i] !== PNG_SIGNATURE[i]) return bytes;
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const kept: Array<{ start: number; end: number }> = [];
+  let dropped = false;
+  let sawIhdr = false;
+  let sawIend = false;
+  let pos = 8;
+
+  while (pos < bytes.length) {
+    if (pos + 12 > bytes.length) return bytes;
+    const len = view.getUint32(pos, false);
+    const end = pos + 12 + len;
+    if (end > bytes.length) return bytes;
+    const type = String.fromCharCode(
+      bytes[pos + 4],
+      bytes[pos + 5],
+      bytes[pos + 6],
+      bytes[pos + 7]
+    );
+    if (type === "IHDR") sawIhdr = true;
+    if (STRIPPABLE_PNG_CHUNKS.has(type)) {
+      dropped = true;
+    } else {
+      kept.push({ start: pos, end });
+    }
+    pos = end;
+    if (type === "IEND") {
+      sawIend = true;
+      break;
+    }
+  }
+
+  if (!dropped || !sawIhdr || !sawIend) return bytes;
+
+  let total = 8;
+  for (const c of kept) total += c.end - c.start;
+  const out = new Uint8Array(total);
+  out.set(PNG_SIGNATURE, 0);
+  let outPos = 8;
+  for (const c of kept) {
+    out.set(bytes.subarray(c.start, c.end), outPos);
+    outPos += c.end - c.start;
+  }
+  return out;
+}
+
 /**
  * Minimal JPEG EXIF orientation reader (APP1/0xFFE1 TIFF IFD tag 0x0112).
  * Returns 1 when upright or when no EXIF orientation tag is present.
@@ -113,16 +189,19 @@ export async function ingestImageFile(file: File): Promise<ImageIngestResult> {
   if (isHeic) {
     try {
       const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      const capped = capCanvasDimensions(bitmap.width, bitmap.height);
       const canvas = document.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(bitmap, 0, 0);
+      canvas.width = capped.width;
+      canvas.height = capped.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        bitmap.close();
+        throw new Error("Canvas context unavailable");
+      }
+      ctx.drawImage(bitmap, 0, 0, capped.width, capped.height);
       bitmap.close();
       const outBytes = await canvasToBytes(canvas, "image/jpeg");
-      const size = computePageSizePt(canvas.width, canvas.height);
-      const nativeW = canvas.width;
-      const nativeH = canvas.height;
+      const size = computePageSizePt(capped.width, capped.height);
       canvas.width = 0;
       canvas.height = 0;
       return {
@@ -133,8 +212,8 @@ export async function ingestImageFile(file: File): Promise<ImageIngestResult> {
           "image/jpeg",
           size.width,
           size.height,
-          nativeW,
-          nativeH
+          capped.width,
+          capped.height
         ),
       };
     } catch {
@@ -148,19 +227,26 @@ export async function ingestImageFile(file: File): Promise<ImageIngestResult> {
   try {
     const orientation = isJpeg ? readJpegExifOrientation(rawBytes) : 1;
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-    const pixelW = bitmap.width;
-    const pixelH = bitmap.height;
+    let outPixelW = bitmap.width;
+    let outPixelH = bitmap.height;
 
     let outBytes: Uint8Array = rawBytes;
     let outMime: "image/png" | "image/jpeg" = isPng ? "image/png" : "image/jpeg";
 
     // Re-encode when WebP (unsupported by pdf-lib) or when JPEG carries non-1 EXIF orientation.
     if (isWebp || (isJpeg && orientation !== 1)) {
+      const capped = capCanvasDimensions(bitmap.width, bitmap.height);
+      outPixelW = capped.width;
+      outPixelH = capped.height;
       const canvas = document.createElement("canvas");
-      canvas.width = pixelW;
-      canvas.height = pixelH;
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(bitmap, 0, 0);
+      canvas.width = capped.width;
+      canvas.height = capped.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        bitmap.close();
+        throw new Error("Canvas context unavailable");
+      }
+      ctx.drawImage(bitmap, 0, 0, capped.width, capped.height);
       outMime = isWebp && bitmapHasTransparency(canvas, ctx) ? "image/png" : "image/jpeg";
       outBytes = await canvasToBytes(canvas, outMime);
       canvas.width = 0;
@@ -171,7 +257,8 @@ export async function ingestImageFile(file: File): Promise<ImageIngestResult> {
     // Photos carry camera make, time and often GPS position in EXIF/XMP/IPTC segments.
     // Drop them losslessly so they never reach a download (orientation was applied above).
     if (isJpeg && outBytes === rawBytes) outBytes = stripJpegMetadata(rawBytes);
-    const size = computePageSizePt(pixelW, pixelH);
+    if (isPng && outBytes === rawBytes) outBytes = stripPngMetadata(rawBytes);
+    const size = computePageSizePt(outPixelW, outPixelH);
     return {
       status: "ok",
       source: makeImageSource(
@@ -180,8 +267,8 @@ export async function ingestImageFile(file: File): Promise<ImageIngestResult> {
         outMime,
         size.width,
         size.height,
-        pixelW,
-        pixelH
+        outPixelW,
+        outPixelH
       ),
     };
   } catch (err: unknown) {

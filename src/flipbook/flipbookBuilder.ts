@@ -359,7 +359,7 @@ export async function buildFlipbookBundle(
 
   if (options.singleFile) {
     return {
-      bytes: strToU8(indexHtml),
+      bytes: new TextEncoder().encode(indexHtml),
       filename: `${slug}-flipbook.html`,
       mime: "text/html",
     };

@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
 import { insetsToCropBox, totalRotation } from "./coords";
 import { getRegionViewport } from "./pdfjs";
+import { toExactArrayBuffer } from "../util/bytes";
 import type {
   LinkAnnotationInfo,
   PageRef,
@@ -183,7 +184,7 @@ export async function renderRegionSnapshotCanvas(
   const canvas = document.createElement("canvas");
 
   if (source.kind === "image") {
-    const blob = new Blob([source.bytes.buffer as ArrayBuffer], {
+    const blob = new Blob([toExactArrayBuffer(source.bytes)], {
       type: source.imageMime ?? "image/jpeg",
     });
     const bitmap = await createImageBitmap(blob);
@@ -324,7 +325,7 @@ export async function downloadCanvas(
 }
 
 export function downloadRawBytes(bytes: Uint8Array, filename: string, mime: string): void {
-  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mime });
+  const blob = new Blob([toExactArrayBuffer(bytes)], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement("a"), { href: url, download: filename });
   a.click();

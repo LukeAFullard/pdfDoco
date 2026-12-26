@@ -54,9 +54,11 @@ import { terminateMlWorker } from "./ml/mlClient";
 import type { ModelPackId } from "./ml/modelRegistry";
 import { CrossDocSearchIndex } from "./search/searchEngine";
 import type { CleanScanExportRaster } from "./pdf/exportPdf";
-import type { ZipContinuationState } from "./pdf/zipContinuation";
+import type { BatesIndexRow, ZipContinuationState } from "./pdf/zipContinuation";
 import type { SavedWorkspaceSummary } from "./state/autosave";
 import type { XRayReport } from "./xray/types";
+import { toExactArrayBuffer } from "./util/bytes";
+import { onSwUpdateReady } from "./pwaUpdate";
 import type {
   CleanKey,
   CleanOptions,
@@ -154,6 +156,7 @@ interface PendingRedactionElsewhere {
   matches: Array<{ text: string; pages: number[] }>;
   zipContinuation?: {
     state: ZipContinuationState;
+    batesEntry?: BatesIndexRow;
     latestSources: Record<string, SourceFile>;
     fontBytes: Uint8Array | undefined;
     hasAnyClean: boolean;
@@ -345,9 +348,18 @@ export default function App() {
     };
   }, [autosaveEnabled]);
 
+  useEffect(() => {
+    return onSwUpdateReady((apply) => {
+      pushToast("A new version of pdfDoco is ready.", "info", {
+        label: "Update now",
+        onClick: apply,
+      });
+    });
+  }, [pushToast]);
+
   const handleQuotaExceeded = useCallback(() => {
     setAutosaveEnabled(false);
-    pushToast("Not enough browser storage to keep this workspace. Autosave is off.", "warning");
+    pushToast("Browser storage is full or unavailable in this mode. Autosave is off.", "warning");
   }, [pushToast]);
 
   // 4.4b: Save each active source once when autosave is enabled, and prune removed ids
@@ -366,18 +378,20 @@ export default function App() {
     if (!autosaveEnabled || autosaveLockedByOtherTab || state.groups.length === 0) return;
     const unsaved = activeIds.filter((id) => !savedSourceIdsRef.current.has(id) && state.sources[id]);
     if (unsaved.length === 0) return;
-    void import("./state/autosave").then(async (m) => {
-      for (const id of unsaved) {
-        const src = sourcesRef.current[id];
-        if (!src || savedSourceIdsRef.current.has(id)) continue;
-        savedSourceIdsRef.current.add(id);
-        const ok = await m.saveSourceToAutosave(src, handleQuotaExceeded);
-        if (!ok) {
-          savedSourceIdsRef.current.delete(id);
-          break;
+    void import("./state/autosave")
+      .then(async (m) => {
+        for (const id of unsaved) {
+          const src = sourcesRef.current[id];
+          if (!src || savedSourceIdsRef.current.has(id)) continue;
+          savedSourceIdsRef.current.add(id);
+          const ok = await m.saveSourceToAutosave(src, handleQuotaExceeded);
+          if (!ok) {
+            savedSourceIdsRef.current.delete(id);
+            break;
+          }
         }
-      }
-    });
+      })
+      .catch(() => handleQuotaExceeded());
   }, [autosaveEnabled, autosaveLockedByOtherTab, state.groups, state.sources, handleQuotaExceeded]);
 
   // 4.4b: Debounced workspace snapshot save (1 s + requestIdleCallback), or clear when emptied
@@ -395,9 +409,11 @@ export default function App() {
     const saveNow = () => {
       if (saved) return;
       saved = true;
-      void import("./state/autosave").then((m) =>
-        m.saveWorkspaceSnapshot(state.groups, state.stamps, state.cleanOnExport, handleQuotaExceeded)
-      );
+      void import("./state/autosave")
+        .then((m) =>
+          m.saveWorkspaceSnapshot(state.groups, state.stamps, state.cleanOnExport, handleQuotaExceeded)
+        )
+        .catch(() => handleQuotaExceeded());
     };
     const timer = window.setTimeout(() => {
       if (typeof requestIdleCallback === "function") {
@@ -1243,12 +1259,10 @@ export default function App() {
         const doneGroups = state.groups.slice(0, state.groups.length - zipState.remainingGroups.length);
         runningBatesIdx = doneGroups.reduce((n, g) => n + g.pages.length, 0);
       }
-      const batesEntries: Array<{ file: string; first: string; last: string; pages: number }> = [];
       const onProgress = (label: string) => setExportProgressLabel(label);
 
       const step = await runZipExportBatches(zipState, async (g) => {
         const startIdx = isBates ? runningBatesIdx : 0;
-        const filenameSafe = `${g.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "document"}.pdf`;
         if (g.pages.some((p) => p.redactions.length > 0)) {
           const res = await exportGroupWithRedactions(
             g,
@@ -1275,20 +1289,13 @@ export default function App() {
               onProgress,
             }
           );
-          if (isBates && res.finalizeReport.batesRange) {
-            batesEntries.push({
-              file: filenameSafe,
-              first: res.finalizeReport.batesRange.first,
-              last: res.finalizeReport.batesRange.last,
-              pages: g.pages.length,
-            });
-          }
           if (isBates) runningBatesIdx += g.pages.length;
           return {
             bytes: res.bytes,
             warnings: res.finalizeReport.warnings,
             isRedacted: true,
             elsewhereMatches: res.check.status === "elsewhere" ? res.check.matches : undefined,
+            batesRange: isBates ? res.finalizeReport.batesRange : undefined,
           };
         }
         const res = await exportGroupsToPdfBytes([g], latestSources, {
@@ -1301,16 +1308,13 @@ export default function App() {
           smallerFile: smallerFileOpt ?? smallerFile,
           onProgress,
         });
-        if (isBates && res.finalizeReport?.batesRange) {
-          batesEntries.push({
-            file: filenameSafe,
-            first: res.finalizeReport.batesRange.first,
-            last: res.finalizeReport.batesRange.last,
-            pages: g.pages.length,
-          });
-        }
         if (isBates) runningBatesIdx += g.pages.length;
-        return { bytes: res.bytes, warnings: res.warnings, isRedacted: false };
+        return {
+          bytes: res.bytes,
+          warnings: res.warnings,
+          isRedacted: false,
+          batesRange: isBates ? res.finalizeReport?.batesRange : undefined,
+        };
       });
 
       if (step.paused) {
@@ -1321,6 +1325,7 @@ export default function App() {
           matches: step.paused.matches,
           zipContinuation: {
             state: step.paused.continuation,
+            batesEntry: step.paused.batesEntry,
             latestSources,
             fontBytes,
             hasAnyClean,
@@ -1337,9 +1342,11 @@ export default function App() {
 
       if (step.files) {
         const finalFiles = { ...step.files };
-        if (isBates && batesEntries.length > 0) {
+        if (isBates && step.batesIndex && step.batesIndex.length > 0) {
           const { buildBatesIndexCsv } = await import("./pdf/stamps");
-          finalFiles["bates-index.csv"] = new TextEncoder().encode(buildBatesIndexCsv(batesEntries));
+          finalFiles["bates-index.csv"] = new TextEncoder().encode(
+            buildBatesIndexCsv(step.batesIndex)
+          );
         }
         triggerDownload(zipSync(finalFiles, { level: 0 }), "pdfdoco-documents.zip", "application/zip");
         dispatch({ type: "MARK_EXPORTED" });
@@ -1505,7 +1512,7 @@ export default function App() {
       for (const rec of savedSources) {
         const bytes = new Uint8Array(await rec.bytes.arrayBuffer());
         if (rec.kind === "pdf") {
-          const file = new File([bytes.buffer as ArrayBuffer], rec.name, {
+          const file = new File([toExactArrayBuffer(bytes)], rec.name, {
             type: "application/pdf",
           });
           const src = await ingestPdfFile(file, rec.id);
@@ -1517,7 +1524,7 @@ export default function App() {
           }
         } else {
           const mime = rec.imageMime ?? "image/png";
-          const file = new File([bytes.buffer as ArrayBuffer], rec.name, { type: mime });
+          const file = new File([toExactArrayBuffer(bytes)], rec.name, { type: mime });
           const res = await ingestImageFile(file);
           if (res.status === "ok") {
             const withId: SourceFile = { ...res.source, id: rec.id };
@@ -1818,6 +1825,7 @@ export default function App() {
               smallerFile={smallerFile}
               cleanOnExport={state.cleanOnExport}
               onExported={() => dispatch({ type: "MARK_EXPORTED" })}
+              onRenderCleanScan={renderCleanScanForExport}
               onChangeMode={setStudioMode}
               onChangeIndex={(idx) => {
                 const next = flatPages[idx];
@@ -1874,6 +1882,7 @@ export default function App() {
               stamps={state.stamps}
               cleanOnExport={state.cleanOnExport}
               onExported={() => dispatch({ type: "MARK_EXPORTED" })}
+              onRenderCleanScan={renderCleanScanForExport}
               onEnsureSourcesParsed={ensureSourcesParsed}
               onClose={() => setFlipbookGroupId(null)}
               onToast={pushToast}
@@ -2125,6 +2134,10 @@ export default function App() {
                       {
                         ...cont.state,
                         files: { ...cont.state.files, [pending.filename]: pending.bytes },
+                        batesIndex: [
+                          ...(cont.state.batesIndex ?? []),
+                          ...(cont.batesEntry ? [cont.batesEntry] : []),
+                        ],
                       },
                       cont.latestSources,
                       cont.fontBytes,

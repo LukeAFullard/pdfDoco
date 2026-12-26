@@ -4,6 +4,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { Check, Maximize2, MoreHorizontal, RotateCw, ScanText } from "lucide-react";
 import { renderWorkspacePageToCanvas } from "../pdf/renderPage";
 import { srcToView, totalRotation, visiblePageSize } from "../pdf/coords";
+import { toExactArrayBuffer } from "../util/bytes";
 import type { PageRef, SourceFile, StampSpec } from "../state/types";
 
 interface PageCardProps {
@@ -103,7 +104,7 @@ export function PageCard({
       setImgUrl(null);
       return;
     }
-    const blob = new Blob([source.bytes.buffer as ArrayBuffer], {
+    const blob = new Blob([toExactArrayBuffer(source.bytes)], {
       type: source.imageMime ?? "image/jpeg",
     });
     const url = URL.createObjectURL(blob);
@@ -281,7 +282,7 @@ export function PageCard({
 
         {/* Hover quick actions: the most-used tool, rotate, open, and every other tool in ⋯ */}
         <div
-          className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-control border border-line bg-sheet/95 p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+          className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-control border border-line bg-sheet/95 p-0.5 opacity-0 shadow-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 coarse:pointer-events-auto coarse:opacity-100"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
@@ -291,7 +292,7 @@ export function PageCard({
             onClick={onMagicCopy}
             title="Magic Copy: copy text, tables, equations or images (M)"
             aria-label={`Magic Copy on page ${pageNumberInGroup}`}
-            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:h-8 coarse:w-8"
+            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:hidden"
           >
             <ScanText className="h-3.5 w-3.5" />
           </button>
@@ -300,7 +301,7 @@ export function PageCard({
             onClick={onRotate}
             title="Rotate right 90°"
             aria-label={`Rotate page ${pageNumberInGroup}`}
-            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:h-8 coarse:w-8"
+            className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:hidden"
           >
             <RotateCw className="h-3.5 w-3.5" />
           </button>
@@ -310,7 +311,7 @@ export function PageCard({
               onClick={onPeek}
               title="Open in Page Studio (Space)"
               aria-label={`Preview page ${pageNumberInGroup}`}
-              className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:h-8 coarse:w-8"
+              className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-soft hover:bg-cobalt-subtle hover:text-ink coarse:hidden"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>

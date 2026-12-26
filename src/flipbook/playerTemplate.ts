@@ -233,6 +233,7 @@ export function buildFlipbookJs(): string {
   var viewBtn = $("fb-view-btn"), thumbsBtn = $("fb-thumbs-btn"), thumbsEl = $("fb-thumbs");
   var tocBtn = $("fb-toc-btn"), tocEl = $("fb-toc"), tocCloseBtn = $("fb-toc-close");
   var fullBtn = $("fb-full-btn");
+  var dlBtn = $("fb-download");
   var searchInput = $("fb-search"), searchNav = $("fb-search-nav"), searchCount = $("fb-search-count");
   var searchPrevBtn = $("fb-search-prev"), searchNextBtn = $("fb-search-next"), searchClearBtn = $("fb-search-clear");
 
@@ -988,6 +989,29 @@ export function buildFlipbookJs(): string {
     if (i >= 0 && i !== current) goTo(i, false);
   });
 
+  if (dlBtn) {
+    dlBtn.addEventListener("click", function (e) {
+      var href = dlBtn.getAttribute("href") || "";
+      var comma = href.indexOf(",");
+      if (href.indexOf("data:") !== 0 || comma < 0 || !window.URL || !URL.createObjectURL) return;
+      try {
+        var bin = atob(href.slice(comma + 1));
+        var arr = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        var mime = href.slice(5, comma).split(";")[0] || "application/pdf";
+        var url = URL.createObjectURL(new Blob([arr], { type: mime }));
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = dlBtn.getAttribute("download") || "document.pdf";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        e.preventDefault();
+      } catch (_) {}
+    });
+  }
+
   applyTransform(false);
   syncUI();
 })();
@@ -1075,7 +1099,7 @@ export function createFlipbookIndexHtml(config: FlipbookHtmlConfig): string {
 
   const downloadBtn =
     config.includeDownloadPdf && config.pdfHref
-      ? `<a class="fb-btn" href="${escapeHtml(config.pdfHref)}" download="${escapeHtml(config.pdfDownloadName ?? "document.pdf")}" title="Download PDF" aria-label="Download PDF">${icon("download")}<span class="fb-hide-sm">PDF</span></a>`
+      ? `<a id="fb-download" class="fb-btn" href="${escapeHtml(config.pdfHref)}" download="${escapeHtml(config.pdfDownloadName ?? "document.pdf")}" title="Download PDF" aria-label="Download PDF">${icon("download")}<span class="fb-hide-sm">PDF</span></a>`
       : "";
 
   const searchBox = config.includeSearchText
