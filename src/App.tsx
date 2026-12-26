@@ -1,13 +1,14 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { FileUp } from "lucide-react";
 import { TopBar } from "./components/TopBar";
-import { EmptyDropZone } from "./components/EmptyDropZone";
+import { EmptyDropZone, type QuickStartAction } from "./components/EmptyDropZone";
 import { SearchBar } from "./components/SearchBar";
 import { OrganizerCanvas } from "./components/OrganizerCanvas";
 import { SelectionBar } from "./components/SelectionBar";
 import type { StudioMode } from "./components/QuickPeekModal";
 import { PasswordModal } from "./components/PasswordModal";
 import { AboutModal } from "./components/AboutModal";
+import { ShortcutsModal } from "./components/ShortcutsModal";
 import { ModelConsentModal } from "./components/ModelConsentModal";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import { ToastContainer } from "./components/ToastContainer";
@@ -224,6 +225,8 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [indexingCount, setIndexingCount] = useState(0);
   const [showAbout, setShowAbout] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const pendingQuickActionRef = useRef<QuickStartAction | null>(null);
   const [pendingPassword, setPendingPassword] = useState<PendingPassword | null>(null);
   const [pendingRedactionElsewhere, setPendingRedactionElsewhere] =
     useState<PendingRedactionElsewhere | null>(null);
@@ -946,7 +949,22 @@ export default function App() {
     };
   }, [handleFiles]);
 
-  // Global keyboard shortcuts (Ctrl/Cmd+K or /, Space peek, M Magic Copy, Undo/Redo, Delete, Esc)
+  // Jump straight into the chosen quick-start tool once the user finishes picking files
+  useEffect(() => {
+    const action = pendingQuickActionRef.current;
+    if (!action || state.groups.length === 0 || flatPages.length === 0) return;
+    pendingQuickActionRef.current = null;
+    if (action === "fill-sign" || action === "redact") {
+      setStudioMode(action);
+      setPeekPageId(flatPages[0].page.id);
+    } else if (action === "xray") {
+      setReadOnlyXRay(null);
+      setXrayInitialGroupId(state.groups[0].id);
+      setActiveToolSheet("xray");
+    }
+  }, [state.groups, flatPages]);
+
+  // Global keyboard shortcuts (Ctrl/Cmd+K or /, Ctrl/Cmd+A, ?, Space peek, S/M/C tools, Undo/Redo, Delete, Esc)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (pendingPassword || isNativeDialogOpen()) return;
@@ -960,7 +978,9 @@ export default function App() {
       }
 
       if (e.key === "Escape") {
-        if (showAbout) {
+        if (showShortcuts) {
+          setShowShortcuts(false);
+        } else if (showAbout) {
           setShowAbout(false);
         } else if (peekPageId) {
           setPeekPageId(null);
@@ -972,6 +992,16 @@ export default function App() {
 
       if (isEditableTarget(e.target)) return;
 
+      if (e.key === "?" && !mod && !e.altKey) {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "a" && flatPages.length > 0 && !peekPageId) {
+        e.preventDefault();
+        dispatch({ type: "SELECT_ALL" });
+        return;
+      }
       if (e.key === "/" && flatPages.length > 0 && !peekPageId) {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -1032,7 +1062,7 @@ export default function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [pendingPassword, showAbout, peekPageId, state.selectedIds, flatPages]);
+  }, [pendingPassword, showAbout, showShortcuts, peekPageId, state.selectedIds, flatPages]);
 
   const handleSelectPage = useCallback((pageId: string, e: React.MouseEvent) => {
     if (e.shiftKey) {
@@ -1282,7 +1312,21 @@ export default function App() {
         if (hasAnyCleanOpt(effectiveClean) || hadDocInfoEdit) {
           void verifyExportedXRay(res.bytes, filename, effectiveClean, hadDocInfoEdit);
         } else {
-          pushToast(`Exported ${filename}`, "success");
+          const sizeLabel = formatMbCompact(res.bytes.byteLength);
+          pushToast(
+            `Exported ${filename} (${sizeLabel})`,
+            "success",
+            !effectiveSmaller && res.bytes.byteLength >= 5 * 1024 * 1024
+              ? {
+                  label: "Save smaller",
+                  onClick: () =>
+                    void handleExportGroups(groupsToExport, filename, {
+                      ...optsOverride,
+                      smallerFile: true,
+                    }),
+                }
+              : undefined
+          );
         }
       } catch (err: unknown) {
         pushToast(`Export failed: ${(err as Error)?.message ?? "Unknown error"}`, "error");
@@ -1737,6 +1781,7 @@ export default function App() {
         onToggleAutosave={handleToggleAutosave}
         onToggleTheme={toggleTheme}
         onOpenAbout={() => setShowAbout(true)}
+        onOpenShortcuts={() => setShowShortcuts(true)}
         onExportMerged={handleExportMerged}
         onExportZip={() => void handleExportZip()}
       />
@@ -1756,6 +1801,10 @@ export default function App() {
               : undefined
           }
           onBrowse={() => fileInputRef.current?.click()}
+          onQuickStart={(action) => {
+            pendingQuickActionRef.current = action === "merge" ? null : action;
+            fileInputRef.current?.click();
+          }}
           onTrySamples={handleTrySamples}
         />
       ) : workspaceView === "compare" ? (
@@ -1853,6 +1902,24 @@ export default function App() {
             onReorderGroups={(activeGroupId, overGroupId) =>
               dispatch({ type: "REORDER_GROUPS", activeGroupId, overGroupId })
             }
+            onToggleSelectGroup={(groupId) => {
+              const g = state.groups.find((x) => x.id === groupId);
+              if (!g) return;
+              const groupPageIds = g.pages.map((p) => p.id);
+              const selectedSet = new Set(state.selectedIds);
+              const allSelected =
+                groupPageIds.length > 0 && groupPageIds.every((id) => selectedSet.has(id));
+              if (allSelected) {
+                const groupSet = new Set(groupPageIds);
+                dispatch({
+                  type: "SELECT_IDS",
+                  pageIds: state.selectedIds.filter((id) => !groupSet.has(id)),
+                });
+              } else {
+                const next = [...new Set([...state.selectedIds, ...groupPageIds])];
+                dispatch({ type: "SELECT_IDS", pageIds: next });
+              }
+            }}
             onClearSelection={() => dispatch({ type: "CLEAR_SELECTION" })}
           />
         </div>
@@ -2324,6 +2391,8 @@ export default function App() {
           }}
         />
       )}
+
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

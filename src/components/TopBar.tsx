@@ -40,6 +40,7 @@ interface TopBarProps {
   onToggleAutosave: () => void;
   onToggleTheme: () => void;
   onOpenAbout: () => void;
+  onOpenShortcuts?: () => void;
   onExportMerged: () => void;
   onExportZip: () => void;
 }
@@ -70,6 +71,7 @@ export function TopBar({
   onToggleAutosave,
   onToggleTheme,
   onOpenAbout,
+  onOpenShortcuts,
   onExportMerged,
   onExportZip,
 }: TopBarProps) {
@@ -183,6 +185,7 @@ export function TopBar({
                 compactItems={compactItems}
                 onOpenTool={onOpenTool}
                 onOpenPageTool={onOpenPageTool}
+                onOpenShortcuts={onOpenShortcuts}
                 onToggleAutosave={onToggleAutosave}
               />
             </>

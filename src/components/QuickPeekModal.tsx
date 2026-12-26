@@ -43,13 +43,13 @@ import type {
 
 export type StudioMode = "preview" | "fill-sign" | "magic-copy" | "crop" | "redact" | "clean-scan";
 
-const MODES: Array<{ id: StudioMode; label: string; short: string; Icon: LucideIcon; title?: string }> = [
-  { id: "preview", label: "Preview", short: "View", Icon: Eye },
-  { id: "fill-sign", label: "Fill & Sign", short: "Sign", Icon: PenTool, title: "Fill & Sign (S)" },
-  { id: "magic-copy", label: "Magic Copy", short: "Copy", Icon: ScanText, title: "Magic Copy (M)" },
-  { id: "crop", label: "Smart Crop", short: "Crop", Icon: Crop },
-  { id: "redact", label: "Redact", short: "Redact", Icon: Square },
-  { id: "clean-scan", label: "Clean Scan", short: "Clean", Icon: Sparkles },
+const MODES: Array<{ id: StudioMode; label: string; short: string; Icon: LucideIcon; keyHint: string; title: string }> = [
+  { id: "preview", label: "Preview", short: "View", Icon: Eye, keyHint: "1", title: "Preview (1)" },
+  { id: "fill-sign", label: "Fill & Sign", short: "Sign", Icon: PenTool, keyHint: "2", title: "Fill & Sign (2 or S)" },
+  { id: "magic-copy", label: "Magic Copy", short: "Copy", Icon: ScanText, keyHint: "3", title: "Magic Copy (3 or M)" },
+  { id: "crop", label: "Smart Crop", short: "Crop", Icon: Crop, keyHint: "4", title: "Smart Crop (4)" },
+  { id: "redact", label: "Redact", short: "Redact", Icon: Square, keyHint: "5", title: "Redact (5)" },
+  { id: "clean-scan", label: "Clean Scan", short: "Clean", Icon: Sparkles, keyHint: "6", title: "Clean Scan (6)" },
 ];
 
 /** Page width at zoom 1, in CSS pixels. */
@@ -218,6 +218,11 @@ export function QuickPeekModal({
         onChangeMode(mode === "magic-copy" ? "preview" : "magic-copy");
       } else if (e.key.toLowerCase() === "s") {
         onChangeMode(mode === "fill-sign" ? "preview" : "fill-sign");
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        const modeIdx = ["1", "2", "3", "4", "5", "6"].indexOf(e.key);
+        if (modeIdx >= 0) {
+          onChangeMode(MODES[modeIdx].id);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -313,7 +318,7 @@ export function QuickPeekModal({
 
         {/* Quiet mode switcher */}
         <div className="order-last flex w-full items-center gap-0.5 rounded-control border border-line bg-page p-0.5 text-xs lg:order-none lg:w-auto">
-          {MODES.map(({ id, label, short, Icon, title }) => (
+          {MODES.map(({ id, label, short, Icon, keyHint, title }) => (
             <button
               key={id}
               type="button"
@@ -328,6 +333,9 @@ export function QuickPeekModal({
               <Icon className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
               <span className="truncate sm:hidden">{short}</span>
               <span className="hidden sm:inline">{label}</span>
+              <kbd className="hidden rounded-[2px] border border-line/80 px-1 font-mono text-[9px] text-ink-soft/80 xl:inline">
+                {keyHint}
+              </kbd>
             </button>
           ))}
         </div>
