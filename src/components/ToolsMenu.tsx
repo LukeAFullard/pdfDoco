@@ -5,6 +5,7 @@ import {
   Crop,
   FileMinus2,
   Hash,
+  Keyboard,
   PenTool,
   Save,
   ScanText,
@@ -33,6 +34,7 @@ interface ToolsMenuProps {
   compactItems?: CompactMenuItem[];
   onOpenTool: (tool: Phase4Tool) => void;
   onOpenPageTool?: (mode: Exclude<StudioMode, "preview">) => void;
+  onOpenShortcuts?: () => void;
   onToggleAutosave: () => void;
 }
 
@@ -56,6 +58,7 @@ export function ToolsMenu({
   compactItems,
   onOpenTool,
   onOpenPageTool,
+  onOpenShortcuts,
   onToggleAutosave,
 }: ToolsMenuProps) {
   const [open, setOpen] = useState(false);
@@ -222,6 +225,21 @@ export function ToolsMenu({
               <Check className="h-3.5 w-3.5 shrink-0 text-cobalt" />
             )}
           </button>
+
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => select(onOpenShortcuts)}
+              className="hidden w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-left text-xs text-ink transition-colors hover:bg-cobalt-subtle focus:bg-cobalt-subtle focus:outline-none sm:flex"
+            >
+              <Keyboard className="h-3.5 w-3.5 shrink-0 text-ink-soft" />
+              <span className="flex-1">Keyboard shortcuts</span>
+              <kbd className="rounded-[3px] border border-line px-1 font-mono text-[10px] text-ink-soft">
+                ?
+              </kbd>
+            </button>
+          )}
 
           {compactItems && compactItems.length > 0 && (
             <div className="sm:hidden">

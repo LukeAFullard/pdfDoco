@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import {
   BookOpen,
+  CheckSquare,
   ChevronDown,
   Download,
   GripVertical,
@@ -23,8 +24,10 @@ interface GroupHeaderProps {
   dragHandleProps?: Record<string, unknown>;
   collapsed?: boolean;
   selectedCount?: number;
+  allSelected?: boolean;
   searchHitCount?: number;
   onToggleCollapse?: () => void;
+  onToggleSelectGroup?: () => void;
   onRename: (name: string) => void;
   onDownload: () => void;
   onOpenFlipbook: () => void;
@@ -47,8 +50,10 @@ export function GroupHeader({
   dragHandleProps,
   collapsed = false,
   selectedCount = 0,
+  allSelected = false,
   searchHitCount = 0,
   onToggleCollapse,
+  onToggleSelectGroup,
   onRename,
   onDownload,
   onOpenFlipbook,
@@ -167,8 +172,11 @@ export function GroupHeader({
         )}
 
         {isSigned && (
-          <span className="rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] text-near">
-            Signed PDF. Editing will invalidate the signature.
+          <span
+            title="This PDF contains a digital signature. Editing and exporting will invalidate it."
+            className="whitespace-nowrap rounded-control bg-near-bg px-1.5 py-0.5 text-[11px] font-medium text-near"
+          >
+            Digitally signed
           </span>
         )}
         {hasForm &&
@@ -231,6 +239,29 @@ export function GroupHeader({
       </div>
 
       <div className="flex items-center gap-1">
+        {onToggleSelectGroup && group.pages.length > 0 && (
+          <button
+            type="button"
+            onClick={onToggleSelectGroup}
+            aria-pressed={allSelected}
+            title={
+              allSelected
+                ? `Deselect all pages in ${group.name}`
+                : `Select all ${group.pages.length} pages in ${group.name}`
+            }
+            aria-label={
+              allSelected ? `Deselect pages in ${group.name}` : `Select all pages in ${group.name}`
+            }
+            className={`inline-flex h-7 items-center gap-1 rounded-control px-2 text-xs font-medium transition-colors ${
+              allSelected
+                ? "bg-cobalt-subtle text-cobalt"
+                : "text-ink-soft hover:bg-cobalt-subtle hover:text-cobalt"
+            }`}
+          >
+            <CheckSquare className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">{allSelected ? "Deselect" : "Select all"}</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenFlipbook}

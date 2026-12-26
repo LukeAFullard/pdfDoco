@@ -79,6 +79,7 @@ interface OrganizerCanvasProps {
   onOpenXRay: (groupId: string) => void;
   onMovePages: (pageIds: string[], targetGroupId: string, targetIndex: number) => void;
   onReorderGroups: (activeGroupId: string, overGroupId: string) => void;
+  onToggleSelectGroup?: (groupId: string) => void;
   onClearSelection: () => void;
 }
 
@@ -108,6 +109,7 @@ function SortableGroup({
   onOpenCleanScan,
   onMakeSearchable,
   onOpenXRay,
+  onToggleSelectGroup,
 }: {
   group: DocGroup;
   sources: Record<string, SourceFile>;
@@ -134,6 +136,7 @@ function SortableGroup({
   onOpenCleanScan: (pageId: string) => void;
   onMakeSearchable: (groupId: string) => void;
   onOpenXRay: (groupId: string) => void;
+  onToggleSelectGroup?: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: group.id,
@@ -193,6 +196,10 @@ function SortableGroup({
         collapsed={collapsed}
         onToggleCollapse={onToggleCollapse}
         selectedCount={group.pages.filter((p) => selectedSet.has(p.id)).length}
+        allSelected={
+          group.pages.length > 0 && group.pages.every((p) => selectedSet.has(p.id))
+        }
+        onToggleSelectGroup={onToggleSelectGroup}
         searchHitCount={
           hasActiveSearch ? group.pages.filter((p) => searchHits?.has(p.id)).length : 0
         }
@@ -310,6 +317,7 @@ export function OrganizerCanvas({
   onOpenXRay,
   onMovePages,
   onReorderGroups,
+  onToggleSelectGroup,
   onClearSelection,
 }: OrganizerCanvasProps) {
   const [thumbSize, setThumbSize] = useState<number>(getInitialThumbSize);
@@ -545,6 +553,9 @@ export function OrganizerCanvas({
                   onOpenCleanScan={onOpenCleanScan}
                   onMakeSearchable={onMakeSearchable}
                   onOpenXRay={onOpenXRay}
+                  onToggleSelectGroup={
+                    onToggleSelectGroup ? () => onToggleSelectGroup(group.id) : undefined
+                  }
                 />
               );
             });

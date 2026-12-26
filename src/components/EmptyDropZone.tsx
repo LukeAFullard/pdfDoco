@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { FileUp, History, Loader2, Sparkles } from "lucide-react";
+import { FileUp, History, Layers, Loader2, PenTool, ShieldAlert, Sparkles, Square } from "lucide-react";
+
+export type QuickStartAction = "merge" | "fill-sign" | "redact" | "xray";
 
 interface RestoreBannerProps {
   fileCount: number;
@@ -13,14 +15,24 @@ interface EmptyDropZoneProps {
   isDragging: boolean;
   restoreBanner?: RestoreBannerProps;
   onBrowse: () => void;
+  /** Opens the file picker and jumps straight into the chosen task once files load. */
+  onQuickStart?: (action: QuickStartAction) => void;
   /** Loads the bundled sample PDFs so people can try every tool without a file of their own. */
   onTrySamples?: () => Promise<void>;
 }
+
+const QUICK_STARTS: Array<{ id: QuickStartAction; label: string; Icon: typeof Layers }> = [
+  { id: "merge", label: "Merge PDFs", Icon: Layers },
+  { id: "fill-sign", label: "Fill & Sign", Icon: PenTool },
+  { id: "redact", label: "Redact", Icon: Square },
+  { id: "xray", label: "Privacy X-Ray", Icon: ShieldAlert },
+];
 
 export function EmptyDropZone({
   isDragging,
   restoreBanner,
   onBrowse,
+  onQuickStart,
   onTrySamples,
 }: EmptyDropZoneProps) {
   const [loadingSamples, setLoadingSamples] = useState(false);
@@ -93,6 +105,25 @@ export function EmptyDropZone({
           Choose files
         </span>
       </button>
+
+      {onQuickStart && (
+        <div
+          aria-label="Quick start"
+          className="mt-4 flex flex-wrap items-center justify-center gap-2"
+        >
+          {QUICK_STARTS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onQuickStart(id)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-sheet px-3 text-xs font-medium text-ink-soft transition-colors hover:border-cobalt hover:bg-cobalt-subtle hover:text-cobalt"
+            >
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {onTrySamples && (
         <button
