@@ -87,7 +87,7 @@ export function EmptyDropZone({
           Drop PDFs or images here
         </h1>
         <p className="mt-1.5 text-sm text-ink-soft">
-          Merge, reorder, rotate, split, or delete pages — or click to browse files.
+          Merge, reorder, fill &amp; sign, redact, or clean pages — or click to browse files.
         </p>
         <span className="mt-5 inline-flex h-8 items-center rounded-control border border-line bg-page px-3 text-xs font-medium text-ink transition-colors group-hover:border-cobalt group-hover:text-cobalt">
           Choose files

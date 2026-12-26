@@ -140,6 +140,27 @@ describe("blankPages (4.2 Remove Blank Pages)", () => {
     // Page 8: table rule -> pixel check
     expect(classify(7)).toBe("needs-pixel-check");
 
+    // Fill & Sign annotations and filled form widgets always protect pages from blank removal
+    expect(
+      classifyFromTextSignals({
+        lines: allLines[3],
+        runningBandIndices: bands[3],
+        hasNonLinkAnnot: false,
+        hasFilledWidget: false,
+        hasRedaction: false,
+        hasFillSign: true,
+      })
+    ).toEqual({ status: "content", reason: "Contains Fill & Sign annotations" });
+    expect(
+      classifyFromTextSignals({
+        lines: allLines[4],
+        runningBandIndices: bands[4],
+        hasNonLinkAnnot: false,
+        hasFilledWidget: true,
+        hasRedaction: false,
+      })
+    ).toEqual({ status: "content", reason: "Contains a filled form field" });
+
     await doc.loadingTask?.destroy();
   });
 });

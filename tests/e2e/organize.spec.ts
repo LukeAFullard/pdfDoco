@@ -185,6 +185,7 @@ test.describe("pdfDoco organizer", () => {
 
   test("privacy, terms and blog pages are linked from the landing page and the app", async ({ page }) => {
     await page.goto("/");
+    await expect(page.getByRole("heading", { level: 3, name: "Fill and sign" })).toBeVisible();
     await page.getByRole("contentinfo").getByRole("link", { name: "Privacy" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible();
     await expect(page.getByRole("link", { name: "hello@timedoco.com" })).toBeVisible();
@@ -194,6 +195,7 @@ test.describe("pdfDoco organizer", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Blog" })).toBeVisible();
     await page.getByRole("link", { name: /Introducing pdfDoco/ }).click();
     await expect(page.getByRole("heading", { level: 1, name: /Introducing pdfDoco/ })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 3, name: "Fill and sign" })).toBeVisible();
     for (const img of await page.locator("article img").all()) {
       await img.scrollIntoViewIfNeeded();
       await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBeGreaterThan(0);

@@ -122,7 +122,7 @@ test.describe("pdfDoco E2E smoke suite", () => {
     await page.getByRole("menuitem", { name: /^Open/ }).click();
     const studio = page.getByRole("dialog", { name: "Page Studio" });
     await expect(studio).toBeVisible();
-    for (const label of ["Magic Copy", "Smart Crop", "Redact", "Clean Scan"]) {
+    for (const label of ["Fill & Sign", "Magic Copy", "Smart Crop", "Redact", "Clean Scan"]) {
       await studio.getByRole("button", { name: label, exact: true }).click();
     }
     await studio.getByRole("button", { name: "Close preview" }).click();

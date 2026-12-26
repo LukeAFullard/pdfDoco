@@ -2,7 +2,7 @@
   "name": "pdf-doco",
   "private": true,
   "version": "0.1.0",
-  "description": "pdfDoco — a privacy-first, 100% client-side PDF organizer and toolkit.",
+  "description": "pdfDoco — merge, fill and sign, search, compare, redact and clean PDFs 100% in your browser.",
   "author": "Luke Fullard",
   "license": "MIT",
   "type": "module",
