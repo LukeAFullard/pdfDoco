@@ -4,7 +4,7 @@
 [![100% client-side](https://img.shields.io/badge/Files-never%20uploaded-1E7F57.svg)](#privacy)
 [![PWA](https://img.shields.io/badge/PWA-works%20offline-16202B.svg)](#offline-and-installing)
 
-**pdfDoco** is a free PDF toolkit that runs entirely in your browser. Merge, split, search, compare, redact, OCR and remove hidden personal data from PDFs, without uploading them anywhere. There is no account and no server: your files are read and written on your own device.
+**pdfDoco** is a free PDF toolkit that runs entirely in your browser. Merge, split, fill and sign, search, compare, redact, OCR and remove hidden personal data from PDFs, without uploading them anywhere. There is no account and no server: your files are read and written on your own device.
 
 It is part of the **InYourOwnBrowser** family, alongside [TimeDoco](https://github.com/InYourOwnBrowser/TimeDoco) and [GitDoco](https://github.com/InYourOwnBrowser/GitDoco).
 
@@ -19,6 +19,7 @@ Load your files once; every tool works on the same pages. No PDF handy? The app'
 | | |
 |---|---|
 | **Organize** | Merge, reorder, rotate, split and delete pages across many files by dragging thumbnails. Drop PNG, JPG or WebP images and they become pages. Collapse documents you're not working on and resize thumbnails with the slider, so two 100-page files stay manageable. |
+| **Fill & Sign** | Fill interactive PDF forms (text, checkboxes, radio buttons and dropdowns), or click anywhere on any page or scan to place text, dates, initials, ticks, crosses and signatures. Draw with a stylus, finger or mouse, type a signature, or use a photo of your signature on paper with automatic background cleanup. Flattens fields on download by default, with an option to keep them editable. |
 | **Search** | Search every loaded document at once, with exact phrases (`"in quotes"`) and typo-tolerant matches. Scanned pages are flagged so you know what wasn't searched. |
 | **Compare** | Two documents side by side, by text or by pixels, with linked scrolling and a stepper through each change. |
 | **Magic Copy** | Draw a box to copy clean text, a table as rows and columns, an equation as LaTeX or MathML for Word, or an embedded image. |
@@ -27,7 +28,7 @@ Load your files once; every tool works on the same pages. No PDF handy? The app'
 | **Privacy X-Ray** | Shows the names, file paths, software, GPS locations, comments, attachments, hidden layers, scripts and earlier versions inside a PDF, removes what you choose, and re-checks the download. Also flags files changed after they were signed. |
 | **Make searchable** | On-device OCR adds an invisible text layer to scans. |
 | **Clean Scan** | Straightens and whitens scanned pages. |
-| **Tools menu** | Page tools for the selected page (Magic Copy, Smart Crop, Redact, Clean Scan), plus Remove blank pages, Page numbers & Bates stamps (continued across files, with a CSV index), and *Keep my workspace* so a closed tab doesn't lose your work. Page tools are also on each page's hover bar, its right-click menu, and the selection bar. |
+| **Tools menu** | Page tools for the selected page (Fill & Sign, Magic Copy, Smart Crop, Redact, Clean Scan), plus Remove blank pages, Page numbers & Bates stamps (continued across files, with a CSV index), and *Keep my workspace* so a closed tab doesn't lose your work. Page tools are also on each page's hover bar, its right-click menu, and the selection bar. |
 | **Download** | One merged PDF or a ZIP of separate files, with an optional *Smaller file* checkbox. |
 | **Flipbook** | Turn any document into a self-contained flipbook (a folder or one HTML file) you can host anywhere. Readers get two-page spreads on wide screens, zoom (buttons, double-click, Ctrl+scroll, pinch, double-tap), swipe and tap to turn pages on phones, search, a contents list from the PDF's bookmarks, page thumbnails, go-to-page, full screen, and links that work. |
 
@@ -37,6 +38,7 @@ Load your files once; every tool works on the same pages. No PDF handy? The app'
 |---|---|
 | `/` or `Ctrl/Cmd+K` | Search across all documents |
 | `Space` or `Enter` | Open the focused page in Page Studio |
+| `S` | Fill & Sign on the selected page |
 | `M` | Magic Copy on the selected page |
 | `C` | Smart Crop on the selected page |
 | `Delete` | Delete the selected pages |
@@ -51,6 +53,7 @@ Load your files once; every tool works on the same pages. No PDF handy? The app'
 |---|---|
 | Tap, double-tap | Select a page, open it in Page Studio |
 | Press and hold, then drag | Move a page or a document (a quick swipe scrolls) |
+| Stylus or finger in Fill & Sign | Draw a signature, tap to place items, or drag handles to resize |
 | One finger in Magic Copy or Redact | Draw a box (switch to **Move** to scroll with one finger instead) |
 | Two fingers in Page Studio | Pinch to zoom the page, drag to move it |
 | `⋯` on a page | All actions for a page |
@@ -62,7 +65,7 @@ Load your files once; every tool works on the same pages. No PDF handy? The app'
 - **No uploads.** PDFs are parsed, edited and saved inside the browser tab with WebAssembly and JavaScript. There is no pdfDoco server that receives files.
 - **No tracking, no third parties.** No analytics, no cookies, no third-party fonts or scripts. The browser only ever talks to the site it was loaded from, which `public/_headers` enforces with a strict Content-Security-Policy (`connect-src 'self'`).
 - **Models from the same site.** OCR, table and equation recognition use open-source models (PaddleOCR family, pix2text). The build copies them into `dist/models/` (see below); the app downloads them only after a prompt that shows their size, then caches them locally. Your documents are never part of that request.
-- **Nothing kept by default.** Closing the tab discards your workspace unless you turn on *Keep my workspace*, which stores files and edits in this browser's IndexedDB until it is cleared, or until pdfDoco is next opened after 7 days. Passwords are never stored. A visit with the setting off stores nothing beyond the settings you change.
+- **Nothing kept by default.** Closing the tab discards your workspace and any signature you created unless you turn on *Keep my workspace* (which stores files and edits in this browser's IndexedDB until it is cleared, or until pdfDoco is next opened after 7 days) or tick *Remember on this device* when saving a signature (clearable anytime under *Privacy & licenses*). Passwords are never stored. A visit with those settings off stores nothing beyond the settings you change.
 - **Clean downloads on request.** Photos added as pages lose their EXIF/GPS data on import. Other hidden data (metadata, attachments, scripts and more) is removed when you choose it in Privacy X-Ray.
 - **Disclosures.** The site's [privacy page](privacy/index.html) and [terms](terms/index.html) describe all of this for visitors. Update the hosting section of the privacy page if you change host.
 
@@ -81,7 +84,7 @@ privacy/, terms/        Privacy policy and terms of use pages
 blog/                   Blog index and posts (one folder per post; images in public/blog/)
 src/
   App.tsx, components/  React UI
-  pdf/                  Export, redaction, compression, stamps, layers (pdf-lib)
+  pdf/                  Export, forms & signatures, redaction, compression, stamps, layers (pdf-lib)
   xray/                 Privacy X-Ray scanner, cleaner and revision history
   ml/, workers/         On-device OCR, table and equation models (onnxruntime-web)
   search/, diff/        Cross-document search and Compare

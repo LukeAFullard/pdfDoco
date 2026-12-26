@@ -105,7 +105,7 @@ export default defineConfig({
       manifest: {
         name: "pdfDoco",
         short_name: "pdfDoco",
-        description: "Privacy-first, 100% client-side PDF organizer and toolkit.",
+        description: "Merge, fill and sign, search, compare, redact and clean PDFs — 100% in your browser, offline-ready, with zero uploads.",
         // Relative to the manifest, so they follow `base` on any host.
         start_url: "app/",
         scope: "app/",

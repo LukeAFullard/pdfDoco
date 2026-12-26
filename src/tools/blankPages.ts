@@ -171,6 +171,7 @@ export interface TextCheckInput {
   hasNonLinkAnnot: boolean;
   hasFilledWidget: boolean;
   hasRedaction: boolean;
+  hasFillSign?: boolean;
 }
 
 /** Classifies a page from cheap text/annotation signals before falling back to pixel ink check. */
@@ -179,6 +180,7 @@ export function classifyFromTextSignals(input: TextCheckInput): {
   reason: string;
 } {
   if (input.hasRedaction) return { status: "content", reason: "Contains a redaction box" };
+  if (input.hasFillSign) return { status: "content", reason: "Contains Fill & Sign annotations" };
   if (input.hasFilledWidget) return { status: "content", reason: "Contains a filled form field" };
   if (input.hasNonLinkAnnot) return { status: "content", reason: "Contains an annotation" };
 
@@ -351,12 +353,27 @@ export async function scanWorkspaceBlankPages(
       const src = sources[item.pageRef.sourceId];
       opts.onProgress?.(i + 1, total);
 
+      const hasFillSign = (item.pageRef.fillItems?.length ?? 0) > 0;
+      const pageWidgets = src?.formFields?.[item.pageRef.sourcePageIndex];
+      const hasUserFilledWidget = Boolean(
+        item.pageRef.formValues &&
+          (pageWidgets
+            ? pageWidgets.some((w) => {
+                const v = item.pageRef.formValues?.[w.fieldName];
+                return v === true || (typeof v === "string" && v.trim().length > 0 && v !== "Off");
+              })
+            : Object.values(item.pageRef.formValues).some(
+                (v) => v === true || (typeof v === "string" && v.trim().length > 0 && v !== "Off")
+              ))
+      );
+
       const textCheck = classifyFromTextSignals({
         lines: extracted[i].lines,
         runningBandIndices: bandSets[i],
         hasNonLinkAnnot: extracted[i].hasNonLinkAnnot,
-        hasFilledWidget: extracted[i].hasFilledWidget,
+        hasFilledWidget: extracted[i].hasFilledWidget || hasUserFilledWidget,
         hasRedaction: item.pageRef.redactions.length > 0,
+        hasFillSign,
       });
 
       if (textCheck.status === "content" || textCheck.status === "nearly-blank") {
