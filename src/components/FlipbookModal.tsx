@@ -357,8 +357,13 @@ export function FlipbookModal({
                 }
                 return res.bytes;
               }
+              const hasFillSign = group.pages.some(
+                (p) =>
+                  (p.fillItems?.length ?? 0) > 0 ||
+                  Boolean(p.formValues && Object.keys(p.formValues).length > 0)
+              );
               const fontBytes =
-                hasCleanScans || hasOcrOverlays || stamps?.enabled
+                hasCleanScans || hasOcrOverlays || hasFillSign || stamps?.enabled
                   ? await loadUnicodeFontBytes()
                   : undefined;
               const res = await exportGroupsToPdfBytes([group], latestSources, {

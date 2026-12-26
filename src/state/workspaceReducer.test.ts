@@ -421,4 +421,69 @@ describe("workspaceReducer", () => {
     expect(undone.groups[1].docInfo).toBeUndefined();
     expect(undone.groups[0].docInfo?.title).toBe("Title One");
   });
+
+  it("handles Fill & Sign items, mirrored form values, keepFormFieldsEditable, and undo/redo", () => {
+    const s1 = workspaceReducer(initialWorkspaceState, {
+      type: "ADD_FILES",
+      entries: [{ source: makeSource("f1", "form.pdf", 2) }],
+    });
+    const grp = s1.groups[0];
+    const [p1, p2] = grp.pages;
+
+    const s2 = workspaceReducer(s1, {
+      type: "ADD_FILL_ITEM",
+      pageId: p1.id,
+      item: {
+        id: "fs-1",
+        kind: "text",
+        rect: { x: 0.1, y: 0.2, width: 0.2, height: 0.04 },
+        text: "Hello",
+        fontSizePt: 12,
+        color: "#111827",
+      },
+    });
+    expect(s2.groups[0].pages[0].fillItems).toHaveLength(1);
+
+    // recordHistory: false updates live without pushing a new undo entry
+    const s3 = workspaceReducer(s2, {
+      type: "UPDATE_FILL_ITEM",
+      pageId: p1.id,
+      itemId: "fs-1",
+      patch: { text: "Signed" },
+      recordHistory: false,
+    });
+    expect(s3.groups[0].pages[0].fillItems?.[0].kind === "text" && s3.groups[0].pages[0].fillItems[0].text).toBe("Signed");
+    expect(s3.history.past.length).toBe(s2.history.past.length);
+
+    // SET_FORM_VALUE syncs across pages sharing the same sourceId in the group
+    const s4 = workspaceReducer(s3, {
+      type: "SET_FORM_VALUE",
+      groupId: grp.id,
+      sourceId: "f1",
+      fieldName: "full_name",
+      value: "Jane Doe",
+    });
+    expect(s4.groups[0].pages[0].formValues?.full_name).toBe("Jane Doe");
+    expect(s4.groups[0].pages[1].formValues?.full_name).toBe("Jane Doe");
+    expect(p2.id).toBeTruthy();
+
+    const s5 = workspaceReducer(s4, {
+      type: "SET_KEEP_FORM_FIELDS_EDITABLE",
+      groupId: grp.id,
+      keepEditable: true,
+    });
+    expect(s5.groups[0].keepFormFieldsEditable).toBe(true);
+
+    const undoneKeep = workspaceReducer(s5, { type: "UNDO" });
+    expect(undoneKeep.groups[0].keepFormFieldsEditable).toBeUndefined();
+
+    const deleted = workspaceReducer(undoneKeep, {
+      type: "DELETE_FILL_ITEM",
+      pageId: p1.id,
+      itemId: "fs-1",
+    });
+    expect(deleted.groups[0].pages[0].fillItems).toBeUndefined();
+    const restored = workspaceReducer(deleted, { type: "UNDO" });
+    expect(restored.groups[0].pages[0].fillItems).toHaveLength(1);
+  });
 });

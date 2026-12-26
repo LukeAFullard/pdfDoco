@@ -1,6 +1,7 @@
 import { getCachedPdfDoc, startRenderPdfPage } from "./pdfjs";
 import { insetsToCropBox, srcToView, totalRotation, visiblePageSize } from "./coords";
 import { getCachedCleanScan, runCleanScanAsync, setCachedCleanScan } from "./cleanScanCache";
+import { drawFillSignOnCanvas } from "./fillSignCanvas";
 import { toExactArrayBuffer } from "../util/bytes";
 import type { PageRef, SourceFile } from "../state/types";
 
@@ -14,6 +15,8 @@ export interface WorkspaceRenderOptions {
   background?: string;
   /** When true, burn solid opaque #000000 redaction boxes directly into the rendered pixels. */
   burnRedactions?: boolean;
+  /** When false, skip painting Fill & Sign items/form values (used behind interactive editor overlays). Default true. */
+  burnFillSign?: boolean;
   /** Skip Clean Scan even if page.cleanScan is set (used for "Before" side of split slider). */
   ignoreCleanScan?: boolean;
 }
@@ -349,6 +352,17 @@ async function renderUnqueued(
     if (!shouldClean) {
       srcCanvas.width = 0;
       srcCanvas.height = 0;
+    }
+  }
+
+  if (
+    options.burnFillSign !== false &&
+    ((page.fillItems?.length ?? 0) > 0 ||
+      Boolean(page.formValues && Object.keys(page.formValues).length > 0))
+  ) {
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      await drawFillSignOnCanvas(ctx, canvas.width, canvas.height, page, source);
     }
   }
 

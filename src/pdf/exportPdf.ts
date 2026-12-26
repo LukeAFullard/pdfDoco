@@ -9,6 +9,7 @@ import {
   PDFRef,
   PDFString,
   degrees,
+  type PDFImage,
 } from "@cantoo/pdf-lib";
 import fontkit from "@cantoo/fontkit";
 import { insetsToCropBox, srcToPdf, totalRotation } from "./coords";
@@ -16,6 +17,12 @@ import { embedInvisibleTextLayer } from "./invisibleTextLayer";
 import { rotateRectAroundCenter } from "./cleanScan";
 import { preserveOcProperties, tagSourceOcgs } from "./ocProperties";
 import { finalizeAndSavePdf, type FinalizeReport } from "./finalizeExport";
+import {
+  applyFormValuesToPdfDoc,
+  drawPageFillSignItems,
+  groupHasFillSignEdits,
+  type FillSignPdfCaches,
+} from "./fillSignPdf";
 import { resolveDocInfo } from "../xray/cleanPdf";
 import { toExactArrayBuffer } from "../util/bytes";
 import type {
@@ -51,6 +58,8 @@ export interface ExportOptions {
   renderCleanScan?: (page: PageRef, source: SourceFile) => Promise<CleanScanExportRaster>;
   /** Optional Unicode TTF font bytes for keeping scanner-made text layers on cleaned scans / stamps. */
   unicodeFontBytes?: Uint8Array;
+  /** Optional override to flatten or preserve interactive AcroForm fields. */
+  flattenForms?: boolean;
   /** 4.3: optional page numbers / Bates stamps. */
   stamps?: StampSpec;
   /** 0-based count of pages already stamped in this export run (for ZIP Bates continuity). */
@@ -484,37 +493,70 @@ export async function exportGroupsToPdfBytes(
   const sourceOrder: string[] = [];
 
   const allPages = groups.flatMap((g) => g.pages);
+  const pageEntries = groups.flatMap((g, gi) =>
+    g.pages.map((page) => ({ page, group: g, groupIdx: gi }))
+  );
   const distinctPdfSources = new Set(
     allPages.map((p) => p.sourceId).filter((id) => sources[id]?.kind === "pdf")
   );
   const isMultiPdfMerge = distinctPdfSources.size > 1;
+  const anyFillSign = groups.some(groupHasFillSignEdits);
+  const fillSignCaches: FillSignPdfCaches = { images: new Map<Uint8Array, PDFImage>() };
 
-  // Pre-batch copyPages() per PDF source so shared fonts/XObjects are NOT duplicated per page
-  const batchIndicesBySource = new Map<string, number[]>();
-  for (const pageRef of allPages) {
+  // Pre-batch copyPages() per PDF source (and per group when Fill & Sign edits exist)
+  // so shared fonts/XObjects are NOT duplicated per page and group form edits stay isolated.
+  const batchByKey = new Map<
+    string,
+    {
+      sourceId: string;
+      indices: number[];
+      formValues: Record<string, string | boolean>;
+      shouldFlatten: boolean;
+    }
+  >();
+  for (const { page: pageRef, group, groupIdx } of pageEntries) {
     const source = sources[pageRef.sourceId];
     if (!source || source.kind !== "pdf") continue;
     if (pageRef.cleanScan && options.renderCleanScan) continue;
-    const list = batchIndicesBySource.get(source.id) ?? [];
-    list.push(pageRef.sourcePageIndex);
-    batchIndicesBySource.set(source.id, list);
+    const key = anyFillSign ? `${groupIdx}:${source.id}` : source.id;
+    let entry = batchByKey.get(key);
+    if (!entry) {
+      const groupHasEdits = groupHasFillSignEdits(group);
+      const shouldFlatten =
+        options.flattenForms ?? (groupHasEdits && !group.keepFormFieldsEditable);
+      entry = { sourceId: source.id, indices: [], formValues: {}, shouldFlatten };
+      batchByKey.set(key, entry);
+    }
+    entry.indices.push(pageRef.sourcePageIndex);
+    if (pageRef.formValues) {
+      Object.assign(entry.formValues, pageRef.formValues);
+    }
   }
 
   const copiedQueues = new Map<string, ReturnType<PDFDocument["getPages"]>>();
-  for (const [sourceId, indices] of batchIndicesBySource.entries()) {
-    const source = sources[sourceId];
+  for (const [batchKey, entry] of batchByKey.entries()) {
+    const source = sources[entry.sourceId];
     if (!source) continue;
     const srcDoc = await PDFDocument.load(source.bytes.slice(), {
       password: source.password ?? (source.wasEncrypted ? "" : undefined),
       ignoreEncryption: false,
       updateMetadata: false,
     });
-    loadedPdfs.set(source.id, srcDoc);
+    if (Object.keys(entry.formValues).length > 0 || entry.shouldFlatten) {
+      const didFlatten = await applyFormValuesToPdfDoc(
+        srcDoc,
+        entry.formValues,
+        entry.shouldFlatten,
+        options.unicodeFontBytes
+      );
+      if (didFlatten) formsFlattened = true;
+    }
+    loadedPdfs.set(batchKey, srcDoc);
     tagSourceOcgs(srcDoc, source.id);
-    copiedQueues.set(source.id, await outDoc.copyPages(srcDoc, indices));
+    copiedQueues.set(batchKey, await outDoc.copyPages(srcDoc, entry.indices));
   }
 
-  for (const pageRef of allPages) {
+  for (const { page: pageRef, groupIdx } of pageEntries) {
     const source = sources[pageRef.sourceId];
     if (!source) continue;
     if (source.wasEncrypted) hasEncryptedInput = true;
@@ -582,6 +624,14 @@ export async function exportGroupsToPdfBytes(
       if (finalRot !== 0) {
         outPage.setRotation(degrees(finalRot));
       }
+      await drawPageFillSignItems(
+        outDoc,
+        outPage,
+        pageRef,
+        { ...geom, box: { x: 0, y: 0, width: geom.box.width, height: geom.box.height } },
+        fillSignCaches,
+        options.unicodeFontBytes
+      );
       continue;
     }
 
@@ -616,10 +666,19 @@ export async function exportGroupsToPdfBytes(
       if (pageRef.rotation !== 0) {
         outPage.setRotation(degrees(pageRef.rotation));
       }
+      await drawPageFillSignItems(
+        outDoc,
+        outPage,
+        pageRef,
+        geom,
+        fillSignCaches,
+        options.unicodeFontBytes
+      );
       continue;
     }
 
-    const copied = copiedQueues.get(source.id)?.shift();
+    const batchKey = anyFillSign ? `${groupIdx}:${source.id}` : source.id;
+    const copied = copiedQueues.get(batchKey)?.shift();
     if (!copied) continue;
     outDoc.addPage(copied);
 
@@ -640,7 +699,7 @@ export async function exportGroupsToPdfBytes(
         if (raw instanceof PDFRef) {
           const dict = outDoc.context.lookupMaybe(raw, PDFDict);
           if (dict?.get(PDFName.of("Subtype")) === PDFName.of("Widget")) {
-            widgetMeta.push({ ref: raw, sourceId: source.id, isMerged: isMultiPdfMerge });
+            widgetMeta.push({ ref: raw, sourceId: batchKey, isMerged: isMultiPdfMerge || batchByKey.size > 1 });
           }
         }
       }
@@ -653,6 +712,15 @@ export async function exportGroupsToPdfBytes(
     }
     const finalRot = totalRotation(geom.intrinsicRotation, pageRef.rotation);
     copied.setRotation(degrees(finalRot));
+
+    await drawPageFillSignItems(
+      outDoc,
+      copied,
+      pageRef,
+      geom,
+      fillSignCaches,
+      options.unicodeFontBytes
+    );
   }
 
   // Rebuild /AcroForm when forms are present
@@ -696,7 +764,9 @@ export async function exportGroupsToPdfBytes(
   const firstPdfId = sourceOrder.find((id) => sources[id]?.kind === "pdf");
   const patchedSources: Record<string, SourceFile> = { ...sources };
   if (firstPdfId && !sources[firstPdfId].docInfo) {
-    const srcDoc = loadedPdfs.get(firstPdfId);
+    const srcDoc =
+      loadedPdfs.get(firstPdfId) ??
+      [...loadedPdfs.entries()].find(([k]) => k.endsWith(`:${firstPdfId}`))?.[1];
     if (srcDoc) {
       const langObj = srcDoc.catalog.get(PDFName.of("Lang"));
       const vp = srcDoc.catalog.lookupMaybe(PDFName.of("ViewerPreferences"), PDFDict);

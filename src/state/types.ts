@@ -217,6 +217,67 @@ export type CleanKey =
 
 export type CleanOptions = Partial<Record<CleanKey, boolean>>;
 
+export type InkColor = "#111827" | "#163E9C" | "#0F2942";
+
+export interface SignaturePoint {
+  x: number; // normalized [0..1] in signature box
+  y: number; // normalized [0..1] in signature box
+  p: number; // pressure [0..1]
+}
+
+export interface SignatureStroke {
+  points: SignaturePoint[];
+}
+
+export type FillSignItem =
+  | {
+      id: string;
+      kind: "text";
+      rect: SrcRect;
+      text: string;
+      fontSizePt: number;
+      color: InkColor;
+    }
+  | {
+      id: string;
+      kind: "check" | "cross";
+      rect: SrcRect;
+      color: InkColor;
+    }
+  | {
+      id: string;
+      kind: "signature-vector";
+      rect: SrcRect;
+      color: InkColor;
+      strokes: SignatureStroke[];
+      aspectRatio: number;
+      isInitials?: boolean;
+    }
+  | {
+      id: string;
+      kind: "signature-image";
+      rect: SrcRect;
+      pngBytes: Uint8Array;
+      aspectRatio: number;
+      isInitials?: boolean;
+    };
+
+export type FormFieldKind = "text" | "checkbox" | "radio" | "select" | "signature";
+
+export interface InteractiveFormWidget {
+  id: string;
+  fieldName: string;
+  label?: string;
+  kind: FormFieldKind;
+  rect: SrcRect;
+  initialValue: string | boolean;
+  onValue?: string;
+  multiLine?: boolean;
+  maxLen?: number;
+  options?: Array<{ value: string; label: string }>;
+  readOnly?: boolean;
+}
+
 export interface SourceFile {
   id: string;
   name: string;
@@ -236,6 +297,8 @@ export interface SourceFile {
   links?: LinkAnnotationInfo[][];
   /** Non-empty form field widget rects + values per 0-based page index (for "Redact these too"). */
   formWidgets?: FormWidgetInfo[][];
+  /** Interactive AcroForm widgets per 0-based page index (for Fill & Sign overlay). */
+  formFields?: InteractiveFormWidget[][];
   /** Source metadata read via pdfjs-dist / pdf-lib on load for default export policy. */
   docInfo?: SourceDocInfo;
   /** Background LiteParse lifecycle state for PDFs. */
@@ -265,6 +328,10 @@ export interface PageRef {
   ocrOverlay?: OcrLine[];
   /** Set true when cleanScan changes after OCR so the UI prompts re-OCR. */
   ocrStale?: boolean;
+  /** Freeform Fill & Sign annotations placed on this page (canonical unrotated source space). */
+  fillItems?: FillSignItem[];
+  /** User edits to interactive AcroForm fields keyed by fieldName. */
+  formValues?: Record<string, string | boolean>;
 }
 
 export interface DocGroup {
@@ -274,6 +341,8 @@ export interface DocGroup {
   pages: PageRef[];
   /** 4.5: user metadata edits for this group's exported file. */
   docInfo?: DocInfoEdits;
+  /** When true, keep AcroForm fields interactive on export even after Fill & Sign edits. */
+  keepFormFieldsEditable?: boolean;
 }
 
 export type ToastTone = "info" | "success" | "warning" | "error";

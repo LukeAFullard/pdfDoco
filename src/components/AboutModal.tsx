@@ -11,6 +11,7 @@ import { getMlRuntimeInfo, terminateMlWorker } from "../ml/mlClient";
 interface AboutModalProps {
   onClose: () => void;
   onSavedWorkspaceCleared?: () => void;
+  onSavedSignaturesCleared?: () => void;
 }
 
 function formatMb(bytes: number): string {
@@ -18,9 +19,17 @@ function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function AboutModal({ onClose, onSavedWorkspaceCleared }: AboutModalProps) {
+export function AboutModal({
+  onClose,
+  onSavedWorkspaceCleared,
+  onSavedSignaturesCleared,
+}: AboutModalProps) {
   const [models, setModels] = useState<CachedModelSummary[]>([]);
   const [savedBytes, setSavedBytes] = useState(0);
+  const [savedSigSummary, setSavedSigSummary] = useState<{ count: number; bytes: number }>({
+    count: 0,
+    bytes: 0,
+  });
 
   const refresh = () => {
     getCachedModelSummary()
@@ -30,6 +39,10 @@ export function AboutModal({ onClose, onSavedWorkspaceCleared }: AboutModalProps
       .then((m) => m.getSavedWorkspaceSizeBytes())
       .then(setSavedBytes)
       .catch(() => setSavedBytes(0));
+    import("../state/signatureStore")
+      .then((m) => m.getPersistedSignaturesSummary())
+      .then(setSavedSigSummary)
+      .catch(() => setSavedSigSummary({ count: 0, bytes: 0 }));
   };
 
   useEffect(() => {
@@ -69,9 +82,9 @@ export function AboutModal({ onClose, onSavedWorkspaceCleared }: AboutModalProps
         <div className="mt-3 space-y-3 text-xs leading-relaxed text-ink-soft">
           <p>
             <strong className="text-ink">100% client-side:</strong> All PDF reading, merging,
-            splitting, rotating, redacting, OCR, and exporting happen directly inside your browser.
-            Files and passwords are never uploaded. Optional workspace autosave is off by default
-            and stays on this device.
+            splitting, rotating, signing, redacting, OCR, and exporting happen directly inside your
+            browser. Files and passwords are never uploaded. Optional workspace autosave and saved
+            signatures are off by default and stay on this device.
           </p>
           <p>
             <strong className="text-ink">No tracking, no cookies, no other companies:</strong> fonts
@@ -107,6 +120,41 @@ export function AboutModal({ onClose, onSavedWorkspaceCleared }: AboutModalProps
             <p className="mt-1 text-[11px] text-ink-soft">
               Off by default. Passwords are never saved. A saved workspace is deleted the next time
               you open pdfDoco after 7 days, or now with the button above.
+            </p>
+          </div>
+
+          <div className="rounded-control border border-line bg-page p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-medium text-ink">
+                Saved Signatures{" "}
+                <span className="tabular font-mono text-[11px] font-normal text-ink-soft">
+                  (
+                  {savedSigSummary.count === 0
+                    ? "none"
+                    : `${savedSigSummary.count} · ${formatMb(savedSigSummary.bytes)}`}
+                  )
+                </span>
+              </p>
+              {savedSigSummary.count > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void import("../state/signatureStore")
+                      .then((m) => m.clearPersistedSignatures())
+                      .then(() => {
+                        refresh();
+                        onSavedSignaturesCleared?.();
+                      });
+                  }}
+                  className="rounded-control px-2 py-0.5 text-[11px] font-medium text-over hover:bg-over-bg"
+                >
+                  Clear saved signatures
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-[11px] text-ink-soft">
+              Off by default. Signatures stay only in memory for this tab unless you tick
+              &ldquo;Remember on this device&rdquo; when creating one.
             </p>
           </div>
 

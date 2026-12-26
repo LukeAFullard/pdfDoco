@@ -56,6 +56,7 @@ import { CrossDocSearchIndex } from "./search/searchEngine";
 import type { CleanScanExportRaster } from "./pdf/exportPdf";
 import type { BatesIndexRow, ZipContinuationState } from "./pdf/zipContinuation";
 import type { SavedWorkspaceSummary } from "./state/autosave";
+import type { SavedSignature } from "./state/signatureStore";
 import type { XRayReport } from "./xray/types";
 import { toExactArrayBuffer } from "./util/bytes";
 import { onSwUpdateReady } from "./pwaUpdate";
@@ -181,7 +182,12 @@ function getInitialTheme(): "light" | "dark" {
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+  if (tag === "INPUT") {
+    const type = (target as HTMLInputElement).type;
+    if (["file", "checkbox", "radio", "range", "button"].includes(type)) return false;
+    return true;
+  }
+  return tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
@@ -226,6 +232,7 @@ export default function App() {
     pageIds: string[];
     packId: ModelPackId;
   } | null>(null);
+  const [signatures, setSignatures] = useState<SavedSignature[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -356,6 +363,59 @@ export default function App() {
       });
     });
   }, [pushToast]);
+
+  // Opt-in signatures load: only opens IndexedDB if the user previously ticked "Remember on this device".
+  useEffect(() => {
+    let cancelled = false;
+    void import("./state/signatureStore")
+      .then((m) => m.loadPersistedSignatures())
+      .then((rows) => {
+        if (!cancelled && rows.length > 0) setSignatures(rows);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSaveSignature = useCallback(
+    (sig: SavedSignature, remember: boolean) => {
+      setSignatures((prev) => [sig, ...prev.filter((s) => s.id !== sig.id)]);
+      if (remember) {
+        void import("./state/signatureStore")
+          .then((m) => m.savePersistedSignature(sig))
+          .then((ok) => {
+            if (ok) {
+              setSignatures((prev) =>
+                prev.map((s) => (s.id === sig.id ? { ...s, persisted: true } : s))
+              );
+            } else {
+              pushToast(
+                "Could not save signature to browser storage — keeping it for this tab only.",
+                "warning"
+              );
+            }
+          })
+          .catch(() => {
+            pushToast(
+              "Could not save signature to browser storage — keeping it for this tab only.",
+              "warning"
+            );
+          });
+      }
+    },
+    [pushToast]
+  );
+
+  const handleDeleteSignature = useCallback((id: string) => {
+    setSignatures((prev) => {
+      const target = prev.find((s) => s.id === id);
+      if (target?.persisted) {
+        void import("./state/signatureStore").then((m) => m.deletePersistedSignature(id));
+      }
+      return prev.filter((s) => s.id !== id);
+    });
+  }, []);
 
   const handleQuotaExceeded = useCallback(() => {
     setAutosaveEnabled(false);
@@ -704,6 +764,7 @@ export default function App() {
             pages: result.pages,
             links: result.links,
             formWidgets: result.formWidgets,
+            formFields: result.formFields,
             docInfo: result.docInfo,
             liteParsePages: new Map(),
             outline: result.outline,
@@ -851,22 +912,22 @@ export default function App() {
   // Global drag-and-drop listeners
   useEffect(() => {
     const onDragEnter = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes("Files")) return;
+      if (isNativeDialogOpen() || !e.dataTransfer?.types.includes("Files")) return;
       e.preventDefault();
       dragDepthRef.current++;
       setIsDraggingOver(true);
     };
     const onDragOver = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes("Files")) return;
+      if (isNativeDialogOpen() || !e.dataTransfer?.types.includes("Files")) return;
       e.preventDefault();
     };
     const onDragLeave = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes("Files")) return;
+      if (isNativeDialogOpen() || !e.dataTransfer?.types.includes("Files")) return;
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
       if (dragDepthRef.current === 0) setIsDraggingOver(false);
     };
     const onDrop = (e: DragEvent) => {
-      if (!e.dataTransfer?.files?.length) return;
+      if (isNativeDialogOpen() || !e.dataTransfer?.files?.length) return;
       e.preventDefault();
       dragDepthRef.current = 0;
       setIsDraggingOver(false);
@@ -924,6 +985,13 @@ export default function App() {
       if ((mod && e.key.toLowerCase() === "z" && e.shiftKey) || (mod && e.key.toLowerCase() === "y")) {
         e.preventDefault();
         dispatch({ type: "REDO" });
+        return;
+      }
+      if (!mod && !e.altKey && e.key.toLowerCase() === "s" && !peekPageId && flatPages.length > 0) {
+        e.preventDefault();
+        const target = state.selectedIds[0] ?? flatPages[0].page.id;
+        setStudioMode("fill-sign");
+        setPeekPageId(target);
         return;
       }
       if (!mod && !e.altKey && e.key.toLowerCase() === "m" && !peekPageId && flatPages.length > 0) {
@@ -1093,6 +1161,11 @@ export default function App() {
         const hasRedactions = allExportPages.some((p) => p.redactions.length > 0);
         const hasCleanScans = allExportPages.some((p) => Boolean(p.cleanScan));
         const hasOcrOverlays = allExportPages.some((p) => Boolean(p.ocrOverlay?.length));
+        const hasFillSign = allExportPages.some(
+          (p) =>
+            (p.fillItems?.length ?? 0) > 0 ||
+            Boolean(p.formValues && Object.keys(p.formValues).length > 0)
+        );
 
         let latestSources = state.sources;
         if (hasRedactions || hasCleanScans) {
@@ -1110,7 +1183,7 @@ export default function App() {
 
         const [{ exportGroupsToPdfBytes, triggerDownload }, fontMod] = await Promise.all([
           import("./pdf/exportPdf"),
-          hasRedactions || hasCleanScans || hasOcrOverlays || state.stamps?.enabled
+          hasRedactions || hasCleanScans || hasOcrOverlays || hasFillSign || state.stamps?.enabled
             ? import("./pdf/unicodeFont")
             : Promise.resolve(null),
         ]);
@@ -1127,6 +1200,9 @@ export default function App() {
                   name: filename.replace(/\.pdf$/i, ""),
                   colorToken: groupsToExport[0].colorToken,
                   pages: allExportPages,
+                  keepFormFieldsEditable: groupsToExport.every((g) =>
+                    Boolean(g.keepFormFieldsEditable)
+                  ),
                 };
           const outName = filename.toLowerCase().endsWith("-redacted.pdf")
             ? filename
@@ -1368,6 +1444,13 @@ export default function App() {
         const hasAnyClean = state.groups.some((g) => g.pages.some((p) => Boolean(p.cleanScan)));
         const hasAnyRedact = state.groups.some((g) => g.pages.some((p) => p.redactions.length > 0));
         const hasAnyOcr = state.groups.some((g) => g.pages.some((p) => Boolean(p.ocrOverlay?.length)));
+        const hasAnyFillSign = state.groups.some((g) =>
+          g.pages.some(
+            (p) =>
+              (p.fillItems?.length ?? 0) > 0 ||
+              Boolean(p.formValues && Object.keys(p.formValues).length > 0)
+          )
+        );
 
         let latestSources = state.sources;
         if (hasAnyRedact || hasAnyClean) {
@@ -1386,7 +1469,7 @@ export default function App() {
 
         const [{ exportGroupsAsZip, triggerDownload }, fontMod] = await Promise.all([
           import("./pdf/exportPdf"),
-          hasAnyClean || hasAnyRedact || hasAnyOcr || state.stamps?.enabled
+          hasAnyClean || hasAnyRedact || hasAnyOcr || hasAnyFillSign || state.stamps?.enabled
             ? import("./pdf/unicodeFont")
             : Promise.resolve(null),
         ]);
@@ -1473,6 +1556,7 @@ export default function App() {
           pages: result.pages,
           links: result.links,
           formWidgets: result.formWidgets,
+          formFields: result.formFields,
           docInfo: result.docInfo,
           liteParsePages: new Map(),
           outline: result.outline,
@@ -1797,6 +1881,7 @@ export default function App() {
           onRotateRight={() =>
             dispatch({ type: "ROTATE_PAGES", pageIds: state.selectedIds, delta: 90 })
           }
+          onFillSign={() => openPageTool("fill-sign", state.selectedIds[0])}
           onMagicCopy={() => openPageTool("magic-copy", state.selectedIds[0])}
           onCrop={() => openPageTool("crop", state.selectedIds[0])}
           onRedact={() => openPageTool("redact", state.selectedIds[0])}
@@ -1820,6 +1905,7 @@ export default function App() {
               mode={studioMode}
               sources={state.sources}
               selectedIds={state.selectedIds}
+              signatures={signatures}
               highlightRects={activePeekHighlights}
               stamps={state.stamps}
               smallerFile={smallerFile}
@@ -1843,6 +1929,22 @@ export default function App() {
               onDeleteRedaction={(pageId, index) =>
                 dispatch({ type: "DELETE_REDACTION", pageId, index })
               }
+              onSaveSignature={handleSaveSignature}
+              onDeleteSignature={handleDeleteSignature}
+              onAddFillItem={(pageId, item) => dispatch({ type: "ADD_FILL_ITEM", pageId, item })}
+              onUpdateFillItem={(pageId, itemId, patch, recordHistory) =>
+                dispatch({ type: "UPDATE_FILL_ITEM", pageId, itemId, patch, recordHistory })
+              }
+              onDeleteFillItem={(pageId, itemId) =>
+                dispatch({ type: "DELETE_FILL_ITEM", pageId, itemId })
+              }
+              onSetFormValue={(groupId, sourceId, fieldName, value) =>
+                dispatch({ type: "SET_FORM_VALUE", groupId, sourceId, fieldName, value })
+              }
+              onSetKeepFormFieldsEditable={(groupId, keepEditable) =>
+                dispatch({ type: "SET_KEEP_FORM_FIELDS_EDITABLE", groupId, keepEditable })
+              }
+              onDownloadGroup={(g, filename) => void handleExportGroups([g], filename)}
               onApplyCleanScan={(pageIds, opts) =>
                 dispatch({
                   type: "SET_CLEAN_SCAN",
@@ -2216,6 +2318,9 @@ export default function App() {
           onSavedWorkspaceCleared={() => {
             setSavedWorkspaceBanner(null);
             savedSourceIdsRef.current.clear();
+          }}
+          onSavedSignaturesCleared={() => {
+            setSignatures((prev) => prev.map((s) => ({ ...s, persisted: false })));
           }}
         />
       )}
